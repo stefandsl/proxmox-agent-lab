@@ -52,7 +52,8 @@ Comandi:
   install       esegue il piano:  install --plan-id <id> --yes
   status        stato delle VM e dei servizi
   diagnose      rapporto di diagnosi (sola lettura)
-  credentials   come fare il primo accesso alla dashboard
+  credentials   come fare il primo accesso alla dashboard (--reset se la password e persa)
+  acceptance    prova di accettazione: agente, vista, persistenza, isolamento, reset
   rollback      anteprima o esecuzione:  rollback --mode last|disposable|purge [--apply]
   init          scrive solo l'inventario, con le domande guidate
   verify        scarica e verifica il rilascio, poi si ferma
@@ -89,7 +90,7 @@ else
   COMMAND="guided"
 fi
 case "$COMMAND" in
-  guided | plan | install | status | diagnose | credentials | rollback | init | verify | version) ;;
+  guided | plan | install | status | diagnose | credentials | acceptance | rollback | init | verify | version) ;;
   *) die "$EXIT_BAD_INPUT" "Comando sconosciuto: $COMMAND  (vedi --help)" ;;
 esac
 

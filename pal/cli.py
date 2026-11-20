@@ -8,7 +8,7 @@ import uuid
 
 from . import __version__, guided, inventory, ops, preflight, term
 from .backend import LiveRunner, Pve
-from .errors import (EXIT_BLOCKED, EXIT_INTERNAL, EXIT_NAMES, EXIT_OK, BadInput, Blocked, PalError, PermissionProblem)
+from .errors import (EXIT_BLOCKED, EXIT_INTERNAL, EXIT_NAMES, EXIT_OK, EXIT_READINESS, BadInput, Blocked, PalError, PermissionProblem)
 from .provision import Installer
 from .state import State
 
@@ -40,7 +40,9 @@ def build_parser():
     ins.add_argument("--yes", action="store_true", help="non chiedere conferma (richiede --plan-id)")
     sub.add_parser("status", help="stato delle risorse e dei servizi")
     sub.add_parser("diagnose", help="raccoglie un rapporto di diagnosi (sola lettura)")
-    sub.add_parser("credentials", help="mostra come fare il primo accesso alla dashboard")
+    cred = sub.add_parser("credentials", help="mostra come fare il primo accesso alla dashboard")
+    cred.add_argument("--reset", action="store_true", help="genera una nuova password iniziale (password dimenticata)")
+    sub.add_parser("acceptance", help="prova di accettazione deterministica: agente, vista, persistenza, isolamento, reset")
     rb = sub.add_parser("rollback", help="anteprima o esecuzione di un rollback")
     rb.add_argument("--mode", choices=("last", "disposable", "purge"), default="last")
     rb.add_argument("--apply", action="store_true", help="esegue. Senza questa opzione mostra solo l'anteprima.")
@@ -215,8 +217,18 @@ def cmd_diagnose(args):
 
 def cmd_credentials(args):
     _, pve, inv, state, _ = _context(args)
-    _say(ops.credentials(pve, inv, state))
+    _say(ops.credentials(pve, inv, state, args.reset))
     return EXIT_OK
+
+
+def cmd_acceptance(args):
+    _, pve, inv, state, _ = _context(args)
+    _say("Prova di accettazione in corso (crea due desktop usa e getta, pochi minuti) ...")
+    passed, text = ops.acceptance(pve, inv, state)
+    _say(text.rstrip())
+    _say("")
+    _say("Esito: %s" % ("tutte le prove superate." if passed else "almeno una prova non superata. Eseguire 'diagnose'."))
+    return EXIT_OK if passed else EXIT_READINESS
 
 
 def cmd_rollback(args):
@@ -242,7 +254,7 @@ def cmd_rollback(args):
 
 
 COMMANDS = {"plan": cmd_plan, "install": cmd_install, "status": cmd_status, "diagnose": cmd_diagnose,
-            "credentials": cmd_credentials, "rollback": cmd_rollback, "init": cmd_guided, "guided": cmd_guided}
+            "credentials": cmd_credentials, "acceptance": cmd_acceptance, "rollback": cmd_rollback, "init": cmd_guided, "guided": cmd_guided}
 
 
 def main(argv=None, ui=None):

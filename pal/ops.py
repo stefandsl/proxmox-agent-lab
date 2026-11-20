@@ -6,7 +6,7 @@ import time
 
 from . import nodeprep, preflight
 from .errors import BadInput, Blocked, PalError, RollbackIncomplete
-from .provision import CMD_CREDENTIALS, CMD_HEALTH, Installer
+from .provision import CMD_ACCEPTANCE, CMD_CREDENTIALS, CMD_HEALTH, Installer
 
 RESOURCE_TYPE_VM = "VM Proxmox (QEMU)"
 RESOURCE_TYPE_DESKTOP = "desktop in container (Docker, dentro la VM applicazione)"
@@ -206,9 +206,17 @@ def status(pve, inv, state, facts):
     return (0 if healthy else 7), "\n".join(lines)
 
 
-def credentials(pve, inv, state):
+def acceptance(pve, inv, state):
+    """Run the deterministic acceptance test inside the application VM. Return (passed, text)."""
     helper = _shell(pve, inv, state)
-    res = helper.ssh(inv["vms"][0], CMD_CREDENTIALS, timeout=60)
+    res = helper.ssh(inv["vms"][0], CMD_ACCEPTANCE, timeout=3600)
+    text = (res.out or "") + (("\n" + res.err) if res.err and not res.ok else "")
+    return res.ok and "PAL_ACCEPT_RESULT" in text and " fail=0" in text, text
+
+
+def credentials(pve, inv, state, reset=False):
+    helper = _shell(pve, inv, state)
+    res = helper.ssh(inv["vms"][0], CMD_CREDENTIALS + (" --reset" if reset else ""), timeout=60)
     if not res.ok:
         raise PalError("Impossibile leggere le credenziali dalla VM: %s" % (res.err or res.out).strip()[-200:])
     return res.out

@@ -378,6 +378,16 @@ class InstallAndRecovery(Base):
         code, text = self.lab.run("status")
         self.assertEqual(code, 7, text)
 
+    def test_acceptance_command_reports_and_sets_the_exit_code(self):
+        self.assertEqual(self.lab.install()[0], 0)
+        code, text = self.lab.run("acceptance")
+        self.assertEqual(code, 0, text)
+        self.assertIn("PAL_ACCEPT_RESULT pass=8 fail=0", text)
+        self.lab.edit(lambda s: s["guests"]["10.77.0.10"].update(acceptance_fail="isolation.network"))
+        code, text = self.lab.run("acceptance")
+        self.assertEqual(code, 7, text)
+        self.assertIn("PAL_ACCEPT isolation.network FAIL", text)
+
     def test_diagnose_and_credentials(self):
         self.assertEqual(self.lab.install()[0], 0)
         code, text = self.lab.run("diagnose")

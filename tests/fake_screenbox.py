@@ -25,7 +25,7 @@ TOOLS = ["desktop_screenshot", "desktop_look", "desktop_click", "desktop_type", 
 HOME = "/home/screenbox"
 
 
-def png(color, width=320, height=200):
+def png(color, width=480, height=300):
     """A small PNG with a vertical gradient of the given colour (big enough to look like a real screen)."""
     r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
     rows = b""
@@ -51,6 +51,7 @@ class Fake:
         self.assign = {}        # desktop -> agent
         self.calls = []
         self.create_delay = 0.3
+        self.open_targets = set()
         self.sockets = set()
 
     # ---- auth ---------------------------------------------------------------
@@ -124,7 +125,9 @@ class Fake:
             if action not in ("pause", "resume", "unpause", "stop", "start"):
                 return web.json_response({"error": "Invalid action: %s" % action}, status=400)
             if d and action == "stop" and d["state"] in ("running", "paused"):
-                d.update(self.fresh_container(), state="stopped")   # processes end, RAM state is lost
+                kept = d["tmp"]                                   # the container file system stays
+                d.update(self.fresh_container(), state="stopped")   # running programs (RAM) are lost
+                d["tmp"] = kept
             elif d and action == "start" and d["state"] == "stopped":
                 d["state"] = "running"
             return web.json_response({"ok": True, "action": action})
@@ -135,6 +138,13 @@ class Fake:
             if d["state"] != "running":
                 return web.Response(status=503, text="Screenshot unavailable")
             return web.Response(body=png(d["page"]["bg"]), content_type="image/jpeg")
+        if path == "/api/desktop/ip":
+            did = request.query.get("id", "")
+            if did not in self.desktops:
+                return web.json_response({"error": "Not found"}, status=404)
+            n = sorted(self.desktops).index(did)
+            return web.json_response({"id": did, "ip": "172.30.0.%d" % (130 + n),
+                                      "networks": {"pal_desktops": "172.30.0.%d" % (130 + n), "bridge": "172.17.0.%d" % (2 + n)}})
         if path == "/api/agent/register":
             agent = body.get("agent_id", "").strip()
             if not agent:
@@ -207,12 +217,12 @@ class Fake:
         if d is None:
             return "Desktop '%s' not found" % did, True, []
         owner = self.assign.get(did)
-        if role != "admin" and owner and owner != agent:
+        if getattr(self, "assign_enforced", True) and role != "admin" and owner and owner != agent:
             return "Desktop '%s' is assigned to agent '%s'. Only admin can reassign." % (did, owner), True, []
         if d["state"] != "running":
             return "Desktop '%s' is not running (state: %s)" % (did, d["state"]), True, []
         if name == "desktop_shell":
-            return self._shell(d, args.get("command", "")), False, []
+            return self._shell(d, args.get("command", ""), did), False, []
         if name == "desktop_file":
             return self._file(d, args), False, []
         if name == "desktop_screenshot":
@@ -224,10 +234,19 @@ class Fake:
                 d["typed"] = ""
                 if url.startswith("file://"):
                     exists = self._read(d, url[7:]) is not None
-                    d["page"] = {"url": url, "title": "Demo" if exists else "File not found", "text": "before" if exists else "ERR_FILE_NOT_FOUND", "bg": "#ffffff" if exists else "#444444"}
+                    d["page"] = {"url": url, "title": "Demo" if exists else "File not found", "text": "before" if exists else "ERR_FILE_NOT_FOUND",
+                                 "bg": "#ffffff" if exists else "#444444", "doc_title": "pal demo" if exists else ""}
                 else:
                     d["page"] = {"url": url, "title": url, "text": "", "bg": "#dddddd"}
                 return json.dumps({"navigated": True, "url": url}), False, []
+            if action == "eval":
+                script = args.get("script", "")
+                if "backgroundColor" in script:
+                    bg = d["page"]["bg"]
+                    return "rgb(%d, %d, %d)" % tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5)), False, []
+                if "document.title" in script:
+                    return d["page"].get("doc_title", ""), False, []
+                return d["page"]["text"], False, []
             if action in ("page_read", "page_map", "page_info"):
                 return json.dumps({"u": d["page"]["url"], "t": d["page"]["title"], "text": d["page"]["text"]}), False, []
             return json.dumps({"ok": True}), False, []
@@ -236,7 +255,7 @@ class Fake:
             return json.dumps({"typed": True}), False, []
         if name == "desktop_key":
             if args.get("keys", "").lower() in ("return", "enter") and d["page"]["title"] == "Demo":
-                d["page"].update(text="RECEIVED " + d["typed"], bg="#00c853")
+                d["page"].update(text="RECEIVED " + d["typed"], bg="#00c853", doc_title="done")
             return json.dumps({"pressed": args.get("keys")}), False, []
         if name == "desktop_click":
             return json.dumps({"clicked": [args.get("x"), args.get("y")]}), False, []
@@ -272,9 +291,20 @@ class Fake:
             return json.dumps({"output": "\n".join(sorted(p for p in list(d["home"]) + list(d["tmp"]) if p.startswith(prefix)))})
         return json.dumps({"error": "Unknown file action: %s" % action})
 
-    def _shell(self, d, command):
+    def _shell(self, d, command, did=""):
         """A tiny interpreter for the commands the console and the tests send."""
         out = []
+        if command.startswith("for t in "):          # the network probe of the acceptance test
+            targets = command[len("for t in "):].split(";", 1)[0].split()
+            opened = self.open_targets
+            return "\n".join(("OPEN " if t in opened else "closed ") + t for t in targets) + "\nclosed dns-socket-proxy"
+        if "/dev/tcp/1.1.1.1/443" in command:
+            return "up"
+        if command.startswith("ls /data/screenbox"):
+            return "desktops\n---\n%s\n---\ndb-hidden" % did
+        if command == "echo $DESKTOP_ID":
+            return did
+        command = command.replace(" 2>&1", "")
         for part in [p.strip() for p in re.split(r"&&|;", command) if p.strip()]:
             m = re.match(r"mkdir -p (\S+)$", part)
             if m:

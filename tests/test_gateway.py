@@ -31,7 +31,7 @@ except ImportError:  # pragma: no cover
 
 import fake_screenbox  # noqa: E402
 from mcpclient import McpClient, McpError  # noqa: E402
-from palgw import admin, policy  # noqa: E402
+from palgw import acceptance, admin, policy  # noqa: E402
 from palgw.app import COOKIE, Config, create_app  # noqa: E402
 from palgw.store import Store  # noqa: E402
 
@@ -296,7 +296,8 @@ class Lifecycle(Base):
         self.assertTrue(agent.call("desktop_shell", {"desktop_id": "desk-1", "command": "cat ~/workspace/m.txt"})[0], "a stopped desktop takes no commands")
         self.assertEqual(browser.json("POST", "/lab/api/desktops/desk-1/start", {})[0], 200)
         self.assertEqual(agent.call("desktop_shell", {"desktop_id": "desk-1", "command": "cat ~/workspace/m.txt"})[1], "marker-42")
-        self.assertIn("No such file", agent.call("desktop_shell", {"desktop_id": "desk-1", "command": "cat /tmp/scratch.txt"})[1])
+        self.assertEqual(agent.call("desktop_shell", {"desktop_id": "desk-1", "command": "cat /tmp/scratch.txt"})[1], "ram-only",
+                         "the container file system is disk too: it survives a stop")
 
     def test_export_then_reset_to_clean_baseline_keeps_the_export_and_the_key(self):
         browser = self.stack.operator()
@@ -537,6 +538,53 @@ class HealthCommands(Base):
         self.assertIn("Desktop in container Docker nella VM pal-app, agente assegnato", text)
         self.assertIn("state=initial-password", text)
         self.assertEqual(len(self.stack.fake.desktops), 1)
+
+
+class AcceptanceScript(Base):
+    """The acceptance test itself, run against the fake. It must pass here and must be able to fail."""
+
+    def run_acceptance(self):
+        os.environ.update({"PAL_DATA": os.path.join(self.stack.dir, "pal"), "PAL_UPSTREAM_API": "http://127.0.0.1:%d" % self.stack.fake_port,
+                           "SCREENBOX_API_TOKEN": TOKEN, "PAL_LAB_GATEWAY": "10.77.0.1"})
+        for name in ("PAL_DATA", "PAL_UPSTREAM_API", "SCREENBOX_API_TOKEN", "PAL_LAB_GATEWAY"):
+            self.addCleanup(os.environ.pop, name, None)
+        admin.BASE = self.stack.base
+        acceptance.RESULTS.clear()
+        out = io.StringIO()
+        real, sys.stdout = sys.stdout, out
+        try:
+            code = acceptance.main()
+        finally:
+            sys.stdout = real
+        return code, out.getvalue()
+
+    def test_all_checks_pass_and_disposable_desktops_are_removed(self):
+        code, text = self.run_acceptance()
+        self.assertEqual(code, 0, text)
+        for name in ("agent.control", "viewer.same_session", "concurrency", "persistence.stop", "isolation.scope",
+                     "isolation.network", "isolation.volume", "reset.clean"):
+            self.assertIn("PAL_ACCEPT %s PASS" % name, text)
+        self.assertIn("PAL_ACCEPT_RESULT pass=8 fail=0", text)
+        self.assertEqual(self.stack.fake.desktops, {}, "no leftover desktop")
+        self.assertEqual(self.stack.gateway.store.exports(), [], "no leftover export")
+
+    def test_scope_check_fails_when_the_policy_is_removed(self):
+        original = policy.check_payload
+        policy.check_payload = lambda desktop_id, payload: (True, [])
+        self.stack.fake.assign_enforced = False
+        try:
+            code, text = self.run_acceptance()
+        finally:
+            policy.check_payload = original
+        self.assertEqual(code, 1, text)
+        self.assertIn("PAL_ACCEPT isolation.scope FAIL", text)
+
+    def test_network_check_fails_when_a_port_is_reachable(self):
+        self.stack.fake.open_targets = {"172.30.0.10:8080"}
+        code, text = self.run_acceptance()
+        self.assertEqual(code, 1, text)
+        self.assertIn("PAL_ACCEPT isolation.network FAIL", text)
+        self.assertIn("OPEN 172.30.0.10:8080", text)
 
 
 class PolicyUnit(unittest.TestCase):

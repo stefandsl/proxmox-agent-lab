@@ -30,6 +30,7 @@ CMD_UNPACK = "sudo bash /tmp/pal-upload/unpack.sh"
 CMD_SETUP = "sudo bash /opt/pal/current/guest/setup.sh"
 CMD_HEALTH = "sudo /opt/pal/current/guest/health.sh"
 CMD_CREDENTIALS = "sudo /opt/pal/current/guest/credentials.sh"
+CMD_ACCEPTANCE = "sudo /opt/pal/current/guest/acceptance.sh"
 
 DEADLINES = {"ssh": 420, "cloud_init": 900, "setup": 5400, "backend": 300, "agent": 180, "frontend": 180, "desktop": 420, "console_from_node": 120}
 
@@ -446,6 +447,7 @@ class Installer:
             "PAL_FIRST_DESKTOP": desk["first_desktop_id"],
             "PAL_DESKTOP_EGRESS": desk["egress"],
             "PAL_LAB_CIDR": self.inv["network"]["cidr"],
+            "PAL_LAB_GATEWAY": self.inv["network"]["gateway"],
             "PAL_SCREENBOX_COMMIT": self.lock["screenbox"]["commit"],
             "PAL_SCREENBOX_TREE_SHA256": self.lock["screenbox"]["tree_sha256"],
         }

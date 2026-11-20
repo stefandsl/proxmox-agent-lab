@@ -471,6 +471,13 @@ class SimRunner:
                 out = "PAL_HEALTH %s ok\n" % check
             else:
                 rc, out = 1, "PAL_HEALTH %s fail\n" % check
+        elif cmd.startswith("sudo /opt/pal/current/guest/acceptance.sh"):
+            names = ("agent.control", "viewer.same_session", "concurrency", "persistence.stop", "isolation.scope",
+                     "isolation.network", "isolation.volume", "reset.clean")
+            bad = guest.get("acceptance_fail", "")
+            out = "".join("PAL_ACCEPT %s %s simulated\n" % (n, "FAIL" if n == bad else "PASS") for n in names)
+            out += "PAL_ACCEPT_RESULT pass=%d fail=%d\n" % (len(names) - (1 if bad else 0), 1 if bad else 0)
+            rc = 1 if bad else 0
         elif cmd.startswith("sudo /opt/pal/current/guest/credentials.sh"):
             out = "username=operator\nprimo_accesso=SIM-%s\n" % guest.get("secrets_id", "none")[:8]
         elif cmd.startswith("sudo /opt/pal/current/guest/release.sh previous"):
@@ -485,4 +492,4 @@ class SimRunner:
         else:
             rc, out = 127, "comando remoto non simulato: %s" % cmd
         self._save(state)
-        return Result(rc, out, "" if rc == 0 else out)
+        return Result(rc, out, "")
