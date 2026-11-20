@@ -1,0 +1,28 @@
+# Secrets and live state never enter Git.
+*.env
+!*.env.example
+.env
+secrets/
+*.key
+*.pem
+id_ed25519*
+*.token
+inventory.toml
+inventory.*.toml
+!inventory.example.toml
+state/
+manifest.json
+journal.jsonl
+
+# Build and test output
+dist/
+out/
+tmp/
+.tmp/
+__pycache__/
+*.pyc
+.pytest_cache/
+evidence/raw/
+node_modules/
+playwright-report/
+test-results/

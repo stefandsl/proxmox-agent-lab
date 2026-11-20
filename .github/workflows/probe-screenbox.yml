@@ -1,0 +1,49 @@
+name: probe-screenbox
+# Runs the real upstream stack at the pinned revision and records how it behaves.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/probe-screenbox.yml"
+      - "tests/probe/**"
+permissions:
+  contents: read
+env:
+  SCREENBOX_REPO: https://github.com/dklymentiev/screenbox.git
+  SCREENBOX_COMMIT: 4ed01c4cda3e65f5d49515e6a1522dfda36fd36a
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned upstream
+        run: |
+          git init -q sb
+          cd sb
+          git remote add origin "$SCREENBOX_REPO"
+          git fetch -q --depth 1 origin "$SCREENBOX_COMMIT"
+          git checkout -q FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$SCREENBOX_COMMIT"
+      - name: Build and start upstream
+        run: |
+          cd sb
+          ./setup.sh </dev/null
+      - name: Probe
+        run: |
+          set -a
+          . sb/.env
+          set +a
+          python3 tests/probe/probe.py
+      - name: Logs
+        if: always()
+        run: |
+          cd sb
+          docker compose ps
+          docker compose logs --no-color --tail 60 2>&1 | sed -E 's/[0-9a-f]{64}/<hex64>/g'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-report
+          path: probe-report.json
+          if-no-files-found: warn
