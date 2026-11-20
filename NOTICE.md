@@ -1,0 +1,32 @@
+# Notices
+
+This repository holds original integration code for a private lab. It is not open source.
+It installs and talks to the third-party components below. Their licenses stay with them.
+
+## Components used and how
+
+| Component | Revision | License | How it is used | Copied into this repository |
+|---|---|---|---|---|
+| [Screenbox](https://github.com/dklymentiev/screenbox) | 0.16.1, commit `4ed01c4cda3e65f5d49515e6a1522dfda36fd36a` | AGPL-3.0 | Desktop runtime, MCP server, upstream dashboard. Downloaded at install time, verified against `lock/upstream.lock.json`, built inside the application VM. Used unmodified. | No |
+| noVNC (inside the Screenbox dashboard) | as shipped in the Screenbox revision | MPL-2.0 | Browser VNC client served by the upstream dashboard. | No |
+| pako (inside noVNC) | as shipped | MIT and zlib | Used by noVNC. | No |
+| Debian 13 genericcloud image | build `20261116-2664` | Debian (DFSG, per package) | Operating system of the application VM. Downloaded and verified by SHA-512. | No |
+| Docker Engine, Compose plugin, containerd | from Docker's apt repository | Apache-2.0 | Container engine inside the application VM. | No |
+| aiohttp and its dependencies | pinned in `guest/gateway/requirements.lock` | Apache-2.0 (aiohttp), see each package | Web framework of the lab console. Installed in the gateway image. | No |
+| Python base image | `python:3.12-slim` by digest | PSF and Debian | Base of the gateway image. | No |
+
+## AGPL-3.0 note for Screenbox
+
+- The lab runs Screenbox **unmodified** at the pinned commit. The source is public at that commit.
+- The lab console (`guest/gateway`) is a separate program. It talks to Screenbox over HTTP and WebSocket only.
+- If someone changes Screenbox itself and lets other people use it over a network, AGPL-3.0 section 13 requires offering
+  them the changed source. Keep such changes as patches under `guest/patches/` with this notice, and publish them to those users.
+- Files inspected for this integration at the pinned commit: `docker-compose.yml`, `setup.sh`, `docker/Dockerfile`,
+  `docker/mcp/Dockerfile`, `docker/proxy/Dockerfile`, `dashboard/Dockerfile`, `dashboard/server.py`, `dashboard/config.py`,
+  `src/screenbox/access.py`, `auth.py`, `auth_middleware.py`, `request_context.py`, `http_api.py`, `manager.py`, `docker/entrypoint.sh`.
+  All are AGPL-3.0 (root `LICENSE`).
+
+## Functional reference
+
+Orgo's public documentation was used as a reference for user-visible behaviour only. No Orgo code, text or asset is included.
+The lab needs no Orgo account and no paid model key.
