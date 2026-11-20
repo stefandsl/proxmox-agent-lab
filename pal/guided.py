@@ -155,7 +155,7 @@ def suggest(pve):
         snip = next((s for s in stores if s.get("type") in nodeprep.SNIPPET_CAPABLE), None)
         enable_snippets = snip is not None
     if snip is None:
-        raise BadInput("Nessuno storage puo contenere snippet cloud-init (serve uno storage di tipo directory, per esempio 'local').")
+        raise BadInput("Nessuno storage può contenere snippet cloud-init (serve uno storage di tipo directory, per esempio 'local').")
     free_mb = int(status.get("memory", {}).get("free", 0)) // (1024 * 1024)
     cpus = int(status.get("cpuinfo", {}).get("cpus", 4))
     desktops = 3
@@ -211,8 +211,8 @@ def advanced(ui, v):
 def render_inventory(v):
     dns = ", ".join('"%s"' % d.strip() for d in v["dns"].split(",") if d.strip())
     lines = [
-        "# Inventario del lab, scritto dalla modalita guidata. Non contiene segreti.",
-        "# Definisce il perimetro: l'installer tocca solo cio che e scritto qui.",
+        "# Inventario del lab, scritto dalla modalità guidata. Non contiene segreti.",
+        "# Definisce il perimetro: l'installer tocca solo ciò che è scritto qui.",
         "[deployment]", 'name = "lab"', "",
         "[target]", 'node = "%s"' % v["node"], 'cluster = "%s"' % v["cluster"], 'management_bridge = "%s"' % v["mgmt"], "",
         "[network]", 'bridge = "%s"' % v["bridge"], 'cidr = "%s"' % v["cidr"], 'gateway = "%s"' % v["gateway"], "dns = [%s]" % dns,
@@ -243,7 +243,7 @@ def summary(v):
 def run(pve, inventory_path, ui):
     """Ask, write the inventory and return its path. Raises Cancelled when the operator stops."""
     if os.path.isfile(inventory_path):
-        if ui.yesno("Esiste gia un inventario in %s.\nUsarlo cosi com'e?" % inventory_path, True):
+        if ui.yesno("Esiste già un inventario in %s.\nUsarlo così com'è?" % inventory_path, True):
             return inventory_path
         if not ui.yesno("Sostituirlo con uno nuovo? Il file attuale viene conservato con estensione .bak.", False):
             raise Cancelled()

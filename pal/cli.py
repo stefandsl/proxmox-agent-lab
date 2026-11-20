@@ -48,8 +48,8 @@ def build_parser():
     rb.add_argument("--apply", action="store_true", help="esegue. Senza questa opzione mostra solo l'anteprima.")
     rb.add_argument("--erase-user-data", action="store_true", help="conferma la cancellazione definitiva dei dati utente")
     rb.add_argument("--confirm", default="", help="nome dell'installazione, obbligatorio con --mode purge --apply")
-    sub.add_parser("guided", help="modalita guidata: domande, piano, installazione")
-    sub.add_parser("init", help="scrive solo l'inventario, con le stesse domande della modalita guidata")
+    sub.add_parser("guided", help="modalità guidata: domande, piano, installazione")
+    sub.add_parser("init", help="scrive solo l'inventario, con le stesse domande della modalità guidata")
     sub.add_parser("version")
     return p
 
@@ -59,7 +59,7 @@ def _runner(args):
         from .sim import SimRunner
         return SimRunner(args.simulate)
     if os.environ.get("PAL_SIMULATE"):
-        raise BadInput("PAL_SIMULATE e impostata ma manca --simulate: la simulazione va chiesta in modo esplicito.")
+        raise BadInput("PAL_SIMULATE è impostata ma manca --simulate: la simulazione va chiesta in modo esplicito.")
     return LiveRunner()
 
 
@@ -128,7 +128,7 @@ def cmd_install(args):
             return EXIT_BLOCKED
         if args.plan_id:
             if args.plan_id != plan["plan_id"]:
-                raise Blocked("Il piano e cambiato rispetto a quello approvato (%s, ora %s)." % (args.plan_id, plan["plan_id"]),
+                raise Blocked("Il piano è cambiato rispetto a quello approvato (%s, ora %s)." % (args.plan_id, plan["plan_id"]),
                               hint="Rileggere il piano qui sopra e ripetere install con il nuovo identificativo.")
         else:
             if not sys.stdin.isatty():
@@ -191,11 +191,11 @@ def cmd_guided(args):
         if plan["blocked"]:
             return EXIT_BLOCKED
         try:
-            go = ui.yesno("Il piano e pronto (id %s).\nProcedere con l'installazione?" % plan["plan_id"], True)
+            go = ui.yesno("Il piano è pronto (id %s).\nProcedere con l'installazione?" % plan["plan_id"], True)
         except guided.Cancelled:
             go = False
         if not go:
-            _say("Installazione non avviata. Per eseguirla piu tardi: install --plan-id %s --yes" % plan["plan_id"])
+            _say("Installazione non avviata. Per eseguirla più tardi: install --plan-id %s --yes" % plan["plan_id"])
             return EXIT_OK
         results = _execute(args, runner, pve, inv, state, lock, facts, plan)
     _handover(inv, state, facts, results)

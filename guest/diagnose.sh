@@ -18,7 +18,7 @@ section() { printf '\n--- %s ---\n' "$1"; }
   getent hosts download.docker.com >/dev/null && echo "DNS ok" || echo "DNS KO"
   section "cloud-init"
   cloud-init status 2>&1 | head -3
-  section "unita systemd"
+  section "unità systemd"
   systemctl is-active docker pal-firewall pal-stack qemu-guest-agent 2>&1 | paste -sd' '
   systemctl --no-pager --failed 2>&1 | head -8
   section "container"

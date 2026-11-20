@@ -36,7 +36,7 @@ die() {
   local code="$1"
   shift
   printf '\nERRORE: %s\n' "$*" >&2
-  printf 'Codice di uscita: %s. Nessun programma del rilascio e stato eseguito.\n' "$code" >&2
+  printf 'Codice di uscita: %s. Nessun programma del rilascio è stato eseguito.\n' "$code" >&2
   exit "$code"
 }
 
@@ -44,15 +44,15 @@ usage() {
   cat <<'EOF'
 Uso:  bash bootstrap.sh --ref <commit> [opzioni] [comando] [opzioni del comando]
 
-Senza comando parte la modalita guidata: poche domande, il piano, poi l'installazione.
+Senza comando parte la modalità guidata: poche domande, il piano, poi l'installazione.
 
 Comandi:
-  guided        modalita guidata (predefinita)
+  guided        modalità guidata (predefinita)
   plan          mostra cosa verrebbe fatto. Non modifica nulla.
   install       esegue il piano:  install --plan-id <id> --yes
   status        stato delle VM e dei servizi
   diagnose      rapporto di diagnosi (sola lettura)
-  credentials   come fare il primo accesso alla dashboard (--reset se la password e persa)
+  credentials   come fare il primo accesso alla dashboard (--reset se la password è persa)
   acceptance    prova di accettazione: agente, vista, persistenza, isolamento, reset
   rollback      anteprima o esecuzione:  rollback --mode last|disposable|purge [--apply]
   init          scrive solo l'inventario, con le domande guidate
@@ -113,7 +113,7 @@ if ! "$PYTHON" -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11
 fi
 if [ -z "$SIMULATE" ]; then
   [ "$(id -u)" -eq 0 ] || die "$EXIT_PERMISSION" "Eseguire come root nella shell del nodo Proxmox."
-  command -v pveversion >/dev/null 2>&1 || die "$EXIT_UNSUPPORTED" "Questo host non e un nodo Proxmox VE (pveversion assente)."
+  command -v pveversion >/dev/null 2>&1 || die "$EXIT_UNSUPPORTED" "Questo host non è un nodo Proxmox VE (pveversion assente)."
   command -v qm >/dev/null 2>&1 || die "$EXIT_UNSUPPORTED" "Comando qm assente: nodo Proxmox VE incompleto."
 else
   INSTALL_ROOT="$SIMULATE/install-root"
@@ -130,7 +130,7 @@ check_auth_file() {
     MINGW* | MSYS* | CYGWIN*) ;; # development hosts without POSIX file modes
     *)
       if [ -n "$(find "$AUTH_FILE" -perm /077 2>/dev/null)" ]; then
-        die "$EXIT_PERMISSION" "$AUTH_FILE e leggibile da altri utenti. Eseguire: chmod 600 $AUTH_FILE"
+        die "$EXIT_PERMISSION" "$AUTH_FILE è leggibile da altri utenti. Eseguire: chmod 600 $AUTH_FILE"
       fi
       ;;
   esac
@@ -154,7 +154,7 @@ fetch_private() {
   if [ "$code" != "200" ]; then
     rm -f "$2.part"
     case "$code" in
-      401) die "$EXIT_PERMISSION" "GitHub ha rifiutato la credenziale (HTTP 401). Il token e errato o scaduto." ;;
+      401) die "$EXIT_PERMISSION" "GitHub ha rifiutato la credenziale (HTTP 401). Il token è errato o scaduto." ;;
       403) die "$EXIT_PERMISSION" "Accesso negato da GitHub (HTTP 403). Il token non ha il permesso 'Contents: read' su ${PAL_OWNER_REPO}." ;;
       404) die "$EXIT_PERMISSION" "Non trovato (HTTP 404): token senza accesso a ${PAL_OWNER_REPO}, oppure commit o file inesistente." ;;
       *) die "$EXIT_INTEGRITY" "Risposta inattesa da GitHub (HTTP $code)." ;;
@@ -180,7 +180,7 @@ RELEASE_DIR="${INSTALL_ROOT}/releases/${PAL_VERSION}-${PAL_PAYLOAD_SHA256:0:12}"
 PAYLOAD="${RELEASE_DIR}/pal-payload.tar.gz"
 
 if [ -f "$PAYLOAD" ] && [ "$(sha256sum "$PAYLOAD" | cut -d' ' -f1)" = "$PAL_PAYLOAD_SHA256" ] && [ -f "$RELEASE_DIR/pal/__main__.py" ]; then
-  say "Rilascio ${PAL_VERSION} gia presente e verificato: ${RELEASE_DIR}"
+  say "Rilascio ${PAL_VERSION} già presente e verificato: ${RELEASE_DIR}"
 else
   if [ -n "$BUNDLE" ]; then
     [ -f "$BUNDLE" ] || die "$EXIT_BAD_INPUT" "Bundle non trovato: $BUNDLE"

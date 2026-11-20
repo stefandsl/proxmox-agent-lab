@@ -1,5 +1,5 @@
 # Inventario di esempio del lab. Copiare in /root/pal-inventory.toml e adattare.
-# Questo file definisce IL PERIMETRO: l'installer tocca solo cio che e scritto qui.
+# Questo file definisce IL PERIMETRO: l'installer tocca solo ciò che è scritto qui.
 # Non contiene segreti. Le righe marcate (!) vanno sempre verificate sul nodo.
 
 [deployment]
@@ -12,7 +12,7 @@ management_bridge = "vmbr0"       # (!) bridge con l'IP di gestione del nodo. Ma
 # forbidden_bridges = ["vmbr2"]   # altri bridge che l'installer deve rifiutare
 
 [network]
-bridge = "vmbr1"                  # (!) bridge ISOLATO del lab, gia esistente
+bridge = "vmbr1"                  # (!) bridge ISOLATO del lab, già esistente
 cidr = "10.77.0.0/24"             # rete del lab
 gateway = "10.77.0.1"             # di norma l'indirizzo del nodo sul bridge del lab
 dns = ["10.77.0.1"]
@@ -36,7 +36,7 @@ autostart = true                  # la VM riparte da sola al riavvio del nodo
 operator_ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISOSTITUIRE_CON_LA_PROPRIA_CHIAVE_PUBBLICA operatore@pc"
 operator_username = "operator"    # utente della dashboard
 console_port = 8080
-# Chi puo aprire la dashboard sulla VM. Predefinito: solo il nodo (accesso via tunnel SSH).
+# Chi può aprire la dashboard sulla VM. Predefinito: solo il nodo (accesso via tunnel SSH).
 # Con una VPN del lab aggiungere la rete dei client VPN, per esempio "10.88.0.0/24".
 # console_allowed_sources = ["10.77.0.1"]
 
@@ -50,7 +50,7 @@ egress = "internet"               # "internet" oppure "none" (desktop senza usci
 node_memory_mb = 4096             # RAM che l'installer lascia libera al nodo
 node_disk_gb = 10
 
-# --- Facoltativo: usare un template cloud-init gia autorizzato invece dell'immagine scaricata ---
+# --- Facoltativo: usare un template cloud-init già autorizzato invece dell'immagine scaricata ---
 # [image]
 # template_vmid = 9000
 

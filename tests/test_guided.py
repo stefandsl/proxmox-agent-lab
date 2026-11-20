@@ -143,7 +143,7 @@ class Guided(unittest.TestCase):
         self.assertEqual(self.guided(True, True, False)[0], 0)
         code, text, ui = self.guided(True, True)
         self.assertEqual(code, 0, text)
-        self.assertIn("Esiste gia un inventario", ui.asked[0][1])
+        self.assertIn("Esiste già un inventario", ui.asked[0][1])
         self.assertIn("INSTALLAZIONE COMPLETATA", text)
 
     def test_lab_network_avoids_networks_already_on_the_node(self):
@@ -190,7 +190,7 @@ class NodeChanges(unittest.TestCase):
         self.lab.edit(lambda s: s["faults"].append({"match": "ifup vmbr1", "times": 1, "rc": 1, "err": "error: vmbr1: bridge port missing"}))
         code, text = self.lab.install()
         self.assertEqual(code, 6, text)
-        self.assertIn("e stato ripristinato dalla copia", text)
+        self.assertIn("è stato ripristinato dalla copia", text)
         self.assertEqual(self.interfaces(), self.original, "byte-identical restore")
         self.assertFalse(os.path.exists(os.path.join(self.lab.sim.sbin_dir, "pal-lab-net-lab")))
         self.assertEqual(self.lab.qm_ops(), [], "no VM was created")

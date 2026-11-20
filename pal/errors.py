@@ -21,8 +21,8 @@ EXIT_NAMES = {
     EXIT_BLOCKED: "bloccato dal preflight (nessuna modifica eseguita)",
     EXIT_PROVISION: "provisioning fallito",
     EXIT_READINESS: "servizi non pronti",
-    EXIT_INTEGRITY: "verifica di integrita fallita",
-    EXIT_LOCKED: "un'altra installazione e in corso",
+    EXIT_INTEGRITY: "verifica di integrità fallita",
+    EXIT_LOCKED: "un'altra installazione è in corso",
     EXIT_ROLLBACK_INCOMPLETE: "rollback incompleto",
 }
 

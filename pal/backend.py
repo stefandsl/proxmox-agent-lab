@@ -86,7 +86,7 @@ class Pve:
             raise Unsupported("Versione Proxmox VE non riconosciuta: %s" % res.out.strip()[:80])
         ver = (int(match.group(1)), int(match.group(2)))
         if ver[0] not in SUPPORTED_MAJOR or ver < MIN_VERSION:
-            raise Unsupported("Proxmox VE %d.%d non e supportato. Versioni supportate: 8.1+ e 9.x." % ver)
+            raise Unsupported("Proxmox VE %d.%d non è supportato. Versioni supportate: 8.1+ e 9.x." % ver)
         return ver, res.out.strip()
 
     def hostname(self):

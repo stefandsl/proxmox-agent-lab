@@ -55,7 +55,7 @@ def _ip(problems, path, value):
     try:
         return ipaddress.ip_address(value)
     except ValueError:
-        problems.append("%s: '%s' non e un indirizzo IP" % (path, value))
+        problems.append("%s: '%s' non è un indirizzo IP" % (path, value))
         return None
 
 
@@ -131,7 +131,7 @@ def parse(text):
         net["net"] = ipaddress.ip_network(cidr, strict=True)
         _check(p, net["net"].version == 4 and net["net"].prefixlen <= 30, "network.cidr: serve una rete IPv4 con prefisso <= /30")
     except ValueError:
-        p.append("network.cidr: '%s' non e una rete valida (esempio 10.77.0.0/24)" % cidr)
+        p.append("network.cidr: '%s' non è una rete valida (esempio 10.77.0.0/24)" % cidr)
     net["cidr"] = cidr
     net["gateway"] = rd.get("network.gateway", str, "")
     gw = _ip(p, "network.gateway", net["gateway"]) if net["gateway"] else None
@@ -149,8 +149,8 @@ def parse(text):
     _check(p, len(net["dns"]) >= 1, "network.dns: serve almeno un DNS")
     inv["network"] = net
     _check(p, net["bridge"] != inv["management_bridge"] or not net["bridge"],
-           "network.bridge: non puo coincidere con target.management_bridge")
-    _check(p, net["bridge"] not in inv["forbidden_bridges"], "network.bridge: e elencato in target.forbidden_bridges")
+           "network.bridge: non può coincidere con target.management_bridge")
+    _check(p, net["bridge"] not in inv["forbidden_bridges"], "network.bridge: è elencato in target.forbidden_bridges")
 
     inv["storage"] = {
         "vm_disks": rd.get("storage.vm_disks", str, ""),
@@ -200,7 +200,7 @@ def parse(text):
         try:
             acc["console_allowed_sources"].append(str(ipaddress.ip_network(item, strict=False)))
         except (ValueError, TypeError):
-            p.append("access.console_allowed_sources[%d]: non e un IP o una rete" % i)
+            p.append("access.console_allowed_sources[%d]: non è un IP o una rete" % i)
     _check(p, len(acc["console_allowed_sources"]) >= 1, "access.console_allowed_sources: serve almeno una sorgente")
     inv["access"] = acc
 

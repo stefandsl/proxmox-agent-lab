@@ -32,8 +32,8 @@ case "$state" in
     ;;
   password-changed)
     rm -f "$PAL_ETC/first-login"
-    echo "La password iniziale e gia stata cambiata dall'operatore e non e piu leggibile."
-    echo "Se e stata dimenticata, rieseguire il comando con: credentials --reset"
+    echo "La password iniziale è già stata cambiata dall'operatore e non è più leggibile."
+    echo "Se è stata dimenticata, rieseguire il comando con: credentials --reset"
     ;;
   *)
     echo "Account operatore assente: rieseguire install."

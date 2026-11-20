@@ -1,0 +1,162 @@
+name: ci
+# fixture:        lint, engine, guided mode and console tests on a simulated node and a fake backend.
+# real-services:  the real stack (pinned Screenbox + lab console) on the runner's Docker, then the
+#                 deterministic acceptance test, the firewall checks and a browser run.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: ShellCheck
+        run: shellcheck -x -S style bootstrap.sh guest/*.sh tests/test_distribution.sh
+      - name: Console dependencies (hash-locked)
+        run: pip install --require-hashes --only-binary=:all: -r guest/gateway/requirements.lock
+      - name: Engine, guided mode and console tests
+        run: python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway
+      - name: Engine also runs on the oldest supported Python (Proxmox VE 8 ships 3.11)
+        run: |
+          sudo apt-get -qq install -y python3.11 >/dev/null 2>&1 || echo "python3.11 not available on this runner: skipped"
+          if command -v python3.11 >/dev/null; then python3.11 -m unittest tests.test_engine tests.test_guided; fi
+      - name: Compose file is valid
+        run: |
+          printf 'SCREENBOX_API_TOKEN=x\nPAL_SCREENBOX_TAG=ci\nPAL_RELEASE_TAG=ci\nPAL_CONSOLE_BIND=127.0.0.1\n' > /tmp/ci.env
+          docker compose --env-file /tmp/ci.env -f guest/compose/docker-compose.yml config --quiet
+      - name: Release payload is deterministic
+        run: |
+          python - <<'EOF'
+          import hashlib, sys
+          sys.path.insert(0, "release")
+          import release
+          digests = []
+          for name in ("/tmp/a.tar.gz", "/tmp/b.tar.gz"):
+              release.build_payload(name)
+              digests.append(hashlib.sha256(open(name, "rb").read()).hexdigest())
+          assert digests[0] == digests[1], digests
+          print("payload sha256", digests[0])
+          EOF
+
+  real-services:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      PAL_PORT: "8080"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and verify the pinned upstream source
+        run: |
+          python3 - <<'EOF'
+          import json, subprocess, sys
+          sys.path.insert(0, ".")
+          from pal.integrity import tree_sha256
+          lock = json.load(open("lock/upstream.lock.json"))["screenbox"]
+          subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location", "--output", "/tmp/screenbox.tar.gz", lock["archive_url"]], check=True)
+          digest, count = tree_sha256("/tmp/screenbox.tar.gz")
+          assert digest == lock["tree_sha256"], (digest, lock["tree_sha256"])
+          print("upstream verified:", lock["commit"], count, "files")
+          EOF
+      - name: Lay out the release as the installer does
+        run: |
+          set -euo pipefail
+          IP="$(ip -4 -o addr show scope global | awk '$2 !~ /docker|br-/ {print $4; exit}' | cut -d/ -f1)"
+          echo "PAL_IP=$IP" >> "$GITHUB_ENV"
+          sudo install -d -m 0755 /opt/pal/releases/ci/upstream /etc/pal /var/lib/pal
+          sudo cp -r pal guest lock VERSION NOTICE.md /opt/pal/releases/ci/
+          sudo tar -xzf /tmp/screenbox.tar.gz -C /opt/pal/releases/ci/upstream --strip-components=1
+          sudo ln -sfn /opt/pal/releases/ci /opt/pal/current
+          COMMIT="$(python3 -c 'import json; print(json.load(open("lock/upstream.lock.json"))["screenbox"]["commit"])')"
+          sudo tee /etc/pal/install.env >/dev/null <<EOF
+          PAL_DEPLOYMENT=ci
+          PAL_RELEASE=ci
+          PAL_CONSOLE_PORT=${PAL_PORT}
+          PAL_CONSOLE_BIND=${IP}
+          PAL_CONSOLE_ALLOWED_SOURCES=${IP}/32,10.200.1.2/32
+          PAL_OPERATOR_USERNAME=operator
+          PAL_MAX_DESKTOPS=3
+          PAL_DESKTOP_MEMORY_MB=2048
+          PAL_FIRST_DESKTOP=desk-1
+          PAL_DESKTOP_EGRESS=internet
+          PAL_LAB_CIDR=10.200.0.0/16
+          PAL_LAB_GATEWAY=10.200.1.1
+          PAL_SCREENBOX_COMMIT=${COMMIT}
+          EOF
+          echo '{"deployment": "ci", "node": "ci-runner", "vms": [{"vmid": 9100, "name": "ci-runner", "role": "app", "ip": "'"$IP"'", "resource_type": "proxmox-vm"}]}' | sudo tee /etc/pal/inventory.json >/dev/null
+      - name: Guest setup (real Docker, real images, first desktop)
+        run: sudo bash /opt/pal/current/guest/setup.sh
+      - name: Health
+        run: sudo bash /opt/pal/current/guest/health.sh all
+      - name: Second setup changes nothing and keeps the secrets
+        run: |
+          before="$(sudo sha256sum /etc/pal/secrets.env | cut -d' ' -f1)"
+          sudo bash /opt/pal/current/guest/setup.sh | tee /tmp/setup2.log
+          grep -q 'PAL_SETUP_RESULT=unchanged' /tmp/setup2.log
+          grep -q 'PAL_SECRETS=kept' /tmp/setup2.log
+          test "$before" = "$(sudo sha256sum /etc/pal/secrets.env | cut -d' ' -f1)"
+      - name: Acceptance (agent control, viewer, persistence, isolation, reset)
+        run: sudo bash /opt/pal/current/guest/acceptance.sh | tee /tmp/acceptance.log
+      - name: Console port is open only to the allowed sources
+        run: |
+          set -euo pipefail
+          # Two network namespaces act as two other machines of the lab: one allowed, one not.
+          for n in 2 3; do
+            sudo ip netns add "peer$n"
+            sudo ip link add "veth$n" type veth peer name eth0 netns "peer$n"
+            sudo ip addr add "10.200.$((n - 1)).1/24" dev "veth$n"
+            sudo ip link set "veth$n" up
+            sudo ip netns exec "peer$n" ip addr add "10.200.$((n - 1)).2/24" dev eth0
+            sudo ip netns exec "peer$n" ip link set eth0 up
+            sudo ip netns exec "peer$n" ip route add default via "10.200.$((n - 1)).1"
+          done
+          sudo sysctl -q -w net.ipv4.ip_forward=1
+          sudo ip netns exec peer2 curl --fail --silent --max-time 8 "http://${PAL_IP}:${PAL_PORT}/lab/healthz" | grep -q gateway
+          echo "allowed source 10.200.1.2: reached the console"
+          if sudo ip netns exec peer3 curl --silent --max-time 6 "http://${PAL_IP}:${PAL_PORT}/lab/healthz"; then
+            echo "FAIL: source 10.200.2.2 is not allowed but reached the console"; exit 1
+          fi
+          echo "other source 10.200.2.2: refused"
+      - name: Listening sockets (only the console is published)
+        run: |
+          sudo ss -Htlnp | awk '{print $4, $6}' | sort | tee /tmp/listen.txt
+          ! grep -E '(^|[^0-9])0\.0\.0\.0:(8080|16000|2375|5900)|\*:(16000|2375|5900)' /tmp/listen.txt
+      - name: Stack and firewall come back after a Docker restart
+        run: |
+          sudo systemctl restart docker
+          sleep 20
+          sudo systemctl is-active pal-firewall
+          for i in $(seq 1 30); do sudo bash /opt/pal/current/guest/health.sh all && break; sleep 10; done
+          sudo bash /opt/pal/current/guest/health.sh all
+          sudo bash /opt/pal/current/guest/firewall.sh --show | grep -q 'PAL-CONSOLE'
+      - name: Browser run (login, create a desktop from the frontend, open it)
+        run: |
+          pip install --quiet playwright==1.49.1
+          python -m playwright install --with-deps chromium >/dev/null
+          sudo cat /etc/pal/first-login > /tmp/first-login
+          PAL_URL="http://${PAL_IP}:${PAL_PORT}" PAL_FIRST_LOGIN_FILE=/tmp/first-login python tests/ui_real.py
+          rm -f /tmp/first-login
+      - name: Diagnosis (always)
+        if: always()
+        run: sudo bash /opt/pal/current/guest/diagnose.sh > /tmp/diagnose.txt 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-services-evidence
+          path: |
+            /tmp/acceptance.log
+            /tmp/diagnose.txt
+            /tmp/listen.txt
+            /tmp/ui-*.png
+          if-no-files-found: warn

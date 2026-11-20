@@ -120,7 +120,7 @@ class Installer:
                     self.manifest["vms"].setdefault(str(vmid), {"vmid": vmid, "name": rec.get("name", ""), "role": rec.get("role", ""),
                                                                "created_by_run": rec.get("run")})
                     self._journal(step, "done", target=target, note="adopted after interrupted run")
-                    _log(term.warn("[RIPRESA] la VM %d esisteva gia da un'esecuzione interrotta: viene adottata." % vmid))
+                    _log(term.warn("[RIPRESA] la VM %d esisteva già da un'esecuzione interrotta: viene adottata." % vmid))
                 else:
                     self._journal(step, "abandoned", target=target, note="nothing was created")
             else:
@@ -196,7 +196,7 @@ class Installer:
             os.unlink(tmp)
             self._journal("image", "failed", target=dest, note="digest mismatch")
             raise IntegrityFailed("L'immagine cloud scaricata non corrisponde al digest fissato nel rilascio.",
-                                  hint="Atteso sha512 %s..., ottenuto %s.... Il file e stato eliminato." % (spec["sha512"][:16], actual[:16]))
+                                  hint="Atteso sha512 %s..., ottenuto %s.... Il file è stato eliminato." % (spec["sha512"][:16], actual[:16]))
         os.replace(tmp, dest)
         self._journal("image", "done", target=dest)
         self._note("immagine", os.path.basename(dest), "creata", "scaricata e verificata (sha512)")
@@ -304,7 +304,7 @@ class Installer:
             live["guest_details"][vmid] = {"description": cfg.get("description", ""), "smbios1": cfg.get("smbios1", "")}
         owner, why = preflight.ownership(vm, live, self.manifest)
         if owner == "foreign":
-            raise Blocked("VMID non utilizzabile: %s." % why, hint="Nessuna risorsa estranea e stata modificata.")
+            raise Blocked("VMID non utilizzabile: %s." % why, hint="Nessuna risorsa estranea è stata modificata.")
         changed = []
         created = False
         if owner == "free" and vm["role"] == "full-desktop" and not preflight.template_ready(vm, live):
@@ -349,7 +349,7 @@ class Installer:
         else:
             if "scsi0" not in cfg:
                 if image is None:
-                    raise ProvisionFailed("La VM %s non ha un disco e non c'e un'immagine da importare." % label)
+                    raise ProvisionFailed("La VM %s non ha un disco e non c'è un'immagine da importare." % label)
                 self.pve.qm("set", vmid, "--scsi0", "%s:0,import-from=%s,discard=on,ssd=1" % (self.inv["storage"]["vm_disks"], image), timeout=3600)
                 changed.append("disco")
                 cfg = self.pve.vm_config(node, vmid) or {}
@@ -426,11 +426,11 @@ class Installer:
         res = self.ssh(vm, CMD_CLOUD_INIT, timeout=self.deadlines["cloud_init"])
         if res.rc not in (0, 2):
             tail = self.ssh(vm, CMD_CLOUD_INIT_LOG, timeout=30).out
-            raise ProvisionFailed("cloud-init non e terminato correttamente nella VM %s.\n%s" % (vm["name"], tail[-800:]))
+            raise ProvisionFailed("cloud-init non è terminato correttamente nella VM %s.\n%s" % (vm["name"], tail[-800:]))
         ident = self.ssh(vm, CMD_IDENTITY, timeout=30).out
         if "deployment_id=%s" % self.manifest["deployment_id"] not in ident or "vmid=%d" % vm["vmid"] not in ident:
-            raise ProvisionFailed("La macchina che risponde su %s non e la VM %d di questa installazione." % (vm["ip"], vm["vmid"]),
-                                  hint="Un altro host usa lo stesso indirizzo. Nessun file e stato trasferito.")
+            raise ProvisionFailed("La macchina che risponde su %s non è la VM %d di questa installazione." % (vm["ip"], vm["vmid"]),
+                                  hint="Un altro host usa lo stesso indirizzo. Nessun file è stato trasferito.")
 
     def guest_env(self, node_ip):
         acc, desk = self.inv["access"], self.inv["desktops"]
@@ -484,7 +484,7 @@ class Installer:
         sums = self.ssh(vm, CMD_SHA256).out
         for name, digest in expected.items():
             if not re.search(r"^%s\s+\S*/%s$" % (digest, re.escape(name)), sums, re.M):
-                raise IntegrityFailed("Il file %s e arrivato alterato nella VM." % name)
+                raise IntegrityFailed("Il file %s è arrivato alterato nella VM." % name)
         self._journal("guest_setup", "intent", target=str(vm["vmid"]))
         res = self.ssh(vm, CMD_UNPACK, timeout=600)
         if not res.ok:
@@ -495,7 +495,7 @@ class Installer:
         write_private(log_path, (res.out or "") + "\n--- stderr ---\n" + (res.err or ""))
         if not res.ok:
             self._journal("guest_setup", "failed", target=str(vm["vmid"]), note="setup rc=%d" % res.rc)
-            raise ProvisionFailed("La configurazione della VM applicazione e fallita (codice %d).\n%s" % (res.rc, (res.err or res.out).strip()[-600:]),
+            raise ProvisionFailed("La configurazione della VM applicazione è fallita (codice %d).\n%s" % (res.rc, (res.err or res.out).strip()[-600:]),
                                   hint="Log completo: %s. Dopo la correzione rieseguire lo stesso comando install." % log_path)
         self._journal("guest_setup", "done", target=str(vm["vmid"]))
         outcome = "riusata" if "PAL_SETUP_RESULT=unchanged" in res.out else ("riparata" if "PAL_SETUP_RESULT=updated" in res.out else "creata")

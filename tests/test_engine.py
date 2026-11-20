@@ -224,7 +224,7 @@ class HostProtection(Base):
 
     def test_unsupported_pve_has_its_own_exit_code(self):
         self.lab.edit(lambda s: s.update(version="pve-manager/7.4-17/513c62be (running kernel: 5.15.108-1-pve)"))
-        self.blocked("non e supportato", expected_exit=4)
+        self.blocked("non è supportato", expected_exit=4)
 
     def test_not_root_has_its_own_exit_code(self):
         self.lab.edit(lambda s: s.update(is_root=False))
@@ -279,7 +279,7 @@ class InstallAndRecovery(Base):
             fh.write(text.replace("cores = 4", "cores = 2"))
         code, text = self.lab.run("install", "--plan-id", stale, "--yes")
         self.assertEqual(code, 5, text)
-        self.assertIn("Il piano e cambiato", text)
+        self.assertIn("Il piano è cambiato", text)
         self.assertEqual(self.lab.pve_writes(), [])
 
     def test_noninteractive_install_needs_a_plan_id(self):
@@ -361,7 +361,7 @@ class InstallAndRecovery(Base):
         uploads_before = len([o for o in self.lab.sim.ops() if o["argv"][0] == "scp"])
         code, text = self.lab.install()
         self.assertEqual(code, 6, text)
-        self.assertIn("non e la VM 9100 di questa installazione", text)
+        self.assertIn("non è la VM 9100 di questa installazione", text)
         self.assertEqual(len([o for o in self.lab.sim.ops() if o["argv"][0] == "scp"]), uploads_before, "nothing is transferred")
 
     def test_guest_reboot_brings_services_back(self):

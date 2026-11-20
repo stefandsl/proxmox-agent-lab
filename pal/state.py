@@ -138,14 +138,14 @@ class State:
                 try:
                     fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except OSError:
-                    raise Locked("Un'altra installazione usa gia %s. Attendere che termini." % self.root)
+                    raise Locked("Un'altra installazione usa già %s. Attendere che termini." % self.root)
             except ImportError:  # Windows development hosts only
                 import msvcrt
                 try:
                     handle.seek(0)
                     msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
                 except OSError:
-                    raise Locked("Un'altra installazione usa gia %s. Attendere che termini." % self.root)
+                    raise Locked("Un'altra installazione usa già %s. Attendere che termini." % self.root)
             handle.seek(0)
             handle.truncate()
             handle.write("%d %s\n" % (os.getpid(), _now()))

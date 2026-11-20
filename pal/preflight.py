@@ -80,14 +80,14 @@ def ownership(vm, facts, manifest):
     if guest["type"] != "qemu":
         return "foreign", "il VMID %d appartiene a un container LXC" % vm["vmid"]
     if manifest is None:
-        return "foreign", "il VMID %d e gia occupato da '%s' e non esiste uno stato locale di questa installazione" % (vm["vmid"], guest["name"])
+        return "foreign", "il VMID %d è già occupato da '%s' e non esiste uno stato locale di questa installazione" % (vm["vmid"], guest["name"])
     tag = deployment_tag(manifest["deployment"])
     tags = [t for t in guest["tags"].replace(",", ";").split(";") if t]
     details = facts.get("guest_details", {}).get(vm["vmid"], {})
     marker = ID_MARK + " " + manifest["deployment_id"]
     recorded = manifest.get("vms", {}).get(str(vm["vmid"]), {})
     if tag not in tags or marker not in details.get("description", ""):
-        return "foreign", "il VMID %d ('%s') non porta l'identita di questa installazione" % (vm["vmid"], guest["name"])
+        return "foreign", "il VMID %d ('%s') non porta l'identità di questa installazione" % (vm["vmid"], guest["name"])
     uuid = recorded.get("smbios_uuid")
     if uuid and uuid not in details.get("smbios1", ""):
         return "foreign", "il VMID %d ha un UUID diverso da quello registrato" % vm["vmid"]
@@ -110,7 +110,7 @@ def evaluate(inv, facts, manifest):
         out.append(_finding("block", "E_NOT_ROOT", "L'installer deve essere eseguito come root sul nodo.", "Usare la shell root del nodo Proxmox."))
     if facts["hostname"] != inv["node"]:
         out.append(_finding("block", "E_NODE_MISMATCH",
-                            "Questo host si chiama '%s' ma l'inventario e per il nodo '%s'." % (facts["hostname"], inv["node"]),
+                            "Questo host si chiama '%s' ma l'inventario è per il nodo '%s'." % (facts["hostname"], inv["node"]),
                             "Eseguire il comando sul nodo giusto oppure correggere target.node."))
         return out
     if facts["cluster"] != inv["cluster"]:
@@ -134,14 +134,14 @@ def evaluate(inv, facts, manifest):
     else:
         if bridge in facts["default_route_devices"] or lab.get("gateway"):
             out.append(_finding("block", "E_BRIDGE_PRODUCTION_ROUTE",
-                                "Il bridge '%s' porta la rotta di default del nodo: non e una rete di lab isolata." % bridge,
+                                "Il bridge '%s' porta la rotta di default del nodo: non è una rete di lab isolata." % bridge,
                                 "Usare un bridge dedicato al lab, senza gateway del nodo."))
         if not int(lab.get("active", 0) or 0):
-            out.append(_finding("block", "E_BRIDGE_DOWN", "Il bridge '%s' non e attivo." % bridge, "Attivarlo con ifreload -a."))
+            out.append(_finding("block", "E_BRIDGE_DOWN", "Il bridge '%s' non è attivo." % bridge, "Attivarlo con ifreload -a."))
         node_ip = _bridge_ip(lab)
         if node_ip is None or node_ip not in inv["network"]["net"]:
             out.append(_finding("block", "E_NO_LAB_ADDRESS",
-                                "Il nodo non ha un indirizzo nella rete %s sul bridge '%s': non puo raggiungere i guest." % (inv["network"]["cidr"], bridge),
+                                "Il nodo non ha un indirizzo nella rete %s sul bridge '%s': non può raggiungere i guest." % (inv["network"]["cidr"], bridge),
                                 "Assegnare al bridge un indirizzo della rete del lab (di norma il gateway %s)." % inv["network"]["gateway"]))
 
     stores = facts["storages"]
@@ -167,13 +167,13 @@ def evaluate(inv, facts, manifest):
                                 "Scegliere un VMID libero nell'inventario. L'installer non tocca risorse non sue."))
             continue
         if state == "free" and vm["role"] == "full-desktop" and not template_ready(vm, facts):
-            out.append(_finding("warn", "W_TEMPLATE_MISSING", "Il template %d per '%s' non esiste o non e un template: questa VM verra saltata." % (vm["template_vmid"], vm["name"]),
+            out.append(_finding("warn", "W_TEMPLATE_MISSING", "Il template %d per '%s' non esiste o non è un template: questa VM verrà saltata." % (vm["template_vmid"], vm["name"]),
                                 "Il resto dell'installazione Linux procede. Per Windows serve il template preparato e licenziato."))
             continue
         if state == "free":
             need_disk += vm["disk_gb"] * GIB
             if facts["ping"].get(vm["ip"]):
-                out.append(_finding("block", "E_IP_IN_USE", "L'indirizzo %s risponde gia al ping ma la VM '%s' non esiste ancora." % (vm["ip"], vm["name"]),
+                out.append(_finding("block", "E_IP_IN_USE", "L'indirizzo %s risponde già al ping ma la VM '%s' non esiste ancora." % (vm["ip"], vm["name"]),
                                     "Scegliere un indirizzo libero nella rete del lab."))
         if state == "free" or vm_state != "running":
             need_mem += vm["memory_mb"] * MIB
@@ -182,17 +182,17 @@ def evaluate(inv, facts, manifest):
     if tmpl_id is not None:
         tmpl = facts["guests"].get(tmpl_id)
         if tmpl is None or not tmpl["template"]:
-            out.append(_finding("block", "E_TEMPLATE_MISSING", "image.template_vmid %d non e un template esistente." % tmpl_id, ""))
+            out.append(_finding("block", "E_TEMPLATE_MISSING", "image.template_vmid %d non è un template esistente." % tmpl_id, ""))
 
     reserve_mem = inv["reserve"]["node_memory_mb"] * MIB
     if need_mem and facts["memory_free"] - need_mem < reserve_mem:
-        out.append(_finding("block", "E_MEMORY", "RAM libera insufficiente: servono %d MB piu %d MB di riserva per il nodo, liberi %d MB."
+        out.append(_finding("block", "E_MEMORY", "RAM libera insufficiente: servono %d MB più %d MB di riserva per il nodo, liberi %d MB."
                             % (need_mem // MIB, reserve_mem // MIB, facts["memory_free"] // MIB),
                             "Ridurre memory_mb nell'inventario o liberare RAM sul nodo."))
     if need_cores > facts["cpus"]:
         out.append(_finding("block", "E_CPU", "Una VM chiede %d core, il nodo ne ha %d." % (need_cores, facts["cpus"]), "Ridurre cores."))
     if disks is not None and need_disk and int(disks.get("avail", 0)) - need_disk < inv["reserve"]["node_disk_gb"] * GIB:
-        out.append(_finding("block", "E_STORAGE_SPACE", "Spazio insufficiente su '%s': servono %d GB piu %d GB di riserva, liberi %d GB."
+        out.append(_finding("block", "E_STORAGE_SPACE", "Spazio insufficiente su '%s': servono %d GB più %d GB di riserva, liberi %d GB."
                             % (inv["storage"]["vm_disks"], need_disk // GIB, inv["reserve"]["node_disk_gb"], int(disks.get("avail", 0)) // GIB),
                             "Ridurre disk_gb o liberare spazio."))
     if tmpl_id is None and facts["rootfs_avail"] < IMAGE_SPACE_BYTES:
@@ -201,7 +201,7 @@ def evaluate(inv, facts, manifest):
     if lab is not None:
         node_ip = _bridge_ip(lab)
         if node_ip is not None and str(node_ip) == inv["network"]["gateway"] and facts.get("ip_forward") == "0":
-            out.append(_finding("warn", "W_NO_FORWARDING", "Il nodo e il gateway del lab ma l'inoltro IP e disattivato: i guest non avranno uscita verso Internet.",
+            out.append(_finding("warn", "W_NO_FORWARDING", "Il nodo è il gateway del lab ma l'inoltro IP è disattivato: i guest non avranno uscita verso Internet.",
                                 "Vedi README.it.md, sezione Prerequisiti di rete (NAT del lab)."))
     return out
 
@@ -306,7 +306,7 @@ def render_plan(plan, simulated=False):
                         a["cores"], a["memory_mb"], a["disk_gb"], ("  stato attuale: " + a["current"]) if a["current"] else ""))
     t = plan["totals"]
     lines.append("")
-    lines.append("Stima nuove risorse: %d VM, %d MB RAM, %d GB disco, piu circa 1 GB per l'immagine cloud." % (t["new_vms"], t["memory_mb"], t["disk_gb"]))
+    lines.append("Stima nuove risorse: %d VM, %d MB RAM, %d GB disco, più circa 1 GB per l'immagine cloud." % (t["new_vms"], t["memory_mb"], t["disk_gb"]))
     lines.append("Dentro la VM applicazione: Docker, backend, dashboard, endpoint agenti e un desktop di prova (container, non VM).")
     blocks = [f for f in plan["findings"] if f["level"] == "block"]
     warns = [f for f in plan["findings"] if f["level"] == "warn"]
@@ -319,11 +319,11 @@ def render_plan(plan, simulated=False):
                 lines.append("      -> %s" % f["hint"])
     lines.append("")
     if blocks:
-        lines.append("BLOCCATO: nessuna modifica verra eseguita.")
+        lines.append("BLOCCATO: nessuna modifica verrà eseguita.")
         for f in blocks:
             lines.append("  x %s  %s" % (f["code"], f["message"]))
             if f["hint"]:
                 lines.append("      -> %s" % f["hint"])
     else:
-        lines.append("Esito: il piano e eseguibile. Questo comando non ha modificato nulla.")
+        lines.append("Esito: il piano è eseguibile. Questo comando non ha modificato nulla.")
     return "\n".join(lines)

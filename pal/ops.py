@@ -241,7 +241,7 @@ def diagnose(pve, inv, state, facts):
     for vm in inv["vms"]:
         owner, why = preflight.ownership(vm, facts, manifest) if facts.get("guests") is not None else ("?", "")
         cfg = pve.vm_config(node, vm["vmid"]) or {}
-        out.append("VM %d %s: proprieta=%s stato=%s %s" % (vm["vmid"], vm["name"], owner, pve.vm_status(node, vm["vmid"]), why))
+        out.append("VM %d %s: proprietà=%s stato=%s %s" % (vm["vmid"], vm["name"], owner, pve.vm_status(node, vm["vmid"]), why))
         for key in ("net0", "ipconfig0", "scsi0", "ide2", "cicustom", "boot", "memory", "cores", "onboot", "tags"):
             if key in cfg:
                 out.append("    %s: %s" % (key, cfg[key]))
@@ -303,7 +303,7 @@ def handover(inv, state, results, node_address, entry):
         "   Log nella VM:          sudo journalctl -u pal-stack   e   sudo docker compose -p pal logs",
         "",
         "6) Recupero:",
-        "   Rieseguire lo stesso comando 'install': riusa cio che e sano e ripara il resto.",
+        "   Rieseguire lo stesso comando 'install': riusa ciò che è sano e ripara il resto.",
         "   Anteprima rollback:    %s rollback --mode last" % entry,
         "",
         "Accesso amministrativo alla VM, indipendente dalla dashboard (dal nodo):",

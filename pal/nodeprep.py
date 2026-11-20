@@ -113,10 +113,10 @@ def bridge_findings(inv, facts):
         except ValueError:
             continue
         if other.overlaps(net["net"]):
-            out.append(("block", "E_CIDR_OVERLAP", "La rete del lab %s si sovrappone a %s (%s) gia presente sul nodo." % (net["cidr"], iface, cidr),
+            out.append(("block", "E_CIDR_OVERLAP", "La rete del lab %s si sovrappone a %s (%s) già presente sul nodo." % (net["cidr"], iface, cidr),
                         "Scegliere un'altra rete per il lab, per esempio 10.78.0.0/24."))
     if re.search(r"^iface %s\b" % re.escape(net["bridge"]), facts.get("interfaces_text", ""), re.M):
-        out.append(("block", "E_BRIDGE_DEFINED", "'%s' e gia definito in /etc/network/interfaces ma non e attivo." % net["bridge"],
+        out.append(("block", "E_BRIDGE_DEFINED", "'%s' è già definito in /etc/network/interfaces ma non è attivo." % net["bridge"],
                     "Attivarlo (ifup %s) oppure scegliere un altro nome." % net["bridge"]))
     return out
 
@@ -131,7 +131,7 @@ def create_bridge(pve, inv, state, manifest, journal):
     with open(path, "r", encoding="utf-8") as fh:
         original = fh.read()
     if begin in original:
-        raise ProvisionFailed("Il blocco di rete del lab esiste gia in %s ma il bridge %s non e attivo." % (path, net["bridge"]),
+        raise ProvisionFailed("Il blocco di rete del lab esiste già in %s ma il bridge %s non è attivo." % (path, net["bridge"]),
                               hint="Provare: ifup %s. Se fallisce, eseguire 'rollback --mode purge' e ripetere." % net["bridge"])
     backup = "%s.pal-backup-%s" % (path, time.strftime("%Y%m%d-%H%M%S", time.gmtime()))
     journal("node_bridge", "intent", target=net["bridge"], backup=backup)
@@ -156,7 +156,7 @@ def create_bridge(pve, inv, state, manifest, journal):
         state.save(manifest)
         journal("node_bridge", "failed", target=net["bridge"], note=(res.err or res.out).strip()[:200])
         raise ProvisionFailed("Creazione del bridge %s non riuscita: %s" % (net["bridge"], (res.err or res.out).strip()[:300] or "il bridge non risulta attivo"),
-                              hint="Il file %s e stato ripristinato dalla copia %s. Le altre interfacce non sono state toccate." % (path, backup))
+                              hint="Il file %s è stato ripristinato dalla copia %s. Le altre interfacce non sono state toccate." % (path, backup))
     journal("node_bridge", "done", target=net["bridge"])
 
 
@@ -170,7 +170,7 @@ def remove_bridge(pve, change):
             text = fh.read()
         cleaned = re.sub(r"\n*# BEGIN proxmox-agent-lab [^\n]*\n.*?# END proxmox-agent-lab [^\n]*\n?", "\n", text, flags=re.S)
         if cleaned == text and re.search(r"^iface %s\b" % re.escape(change["bridge"]), text, re.M):
-            return ("il blocco marcato non e piu in %s (il file e stato riscritto, per esempio dalla GUI): "
+            return ("il blocco marcato non è più in %s (il file è stato riscritto, per esempio dalla GUI): "
                     "rimuovere a mano il bridge %s dalla rete del nodo" % (path, change["bridge"]))
         replace_file(path, cleaned.rstrip("\n") + "\n")
         if os.path.isfile(change["helper"]):

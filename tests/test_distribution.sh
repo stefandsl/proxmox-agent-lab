@@ -79,7 +79,7 @@ cp "$T/root/pal-bootstrap.sh" "$T/good-bootstrap.sh"
 
 # 2. Second run reuses the verified release, no second download.
 bash -c "$(published "$PLAN_CMD")" >"$T/2.log" 2>&1
-if grep -q 'gia presente e verificato' "$T/2.log"; then ok "second run reuses the verified release"; else ko "release not reused"; fi
+if grep -q 'già presente e verificato' "$T/2.log"; then ok "second run reuses the verified release"; else ko "release not reused"; fi
 
 # 3. Wrong token: nothing is executed.
 rm -rf "$T/root/pal-bootstrap.sh" "$T/sim"
