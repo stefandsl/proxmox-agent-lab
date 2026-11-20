@@ -1,0 +1,431 @@
+"""Simulated Proxmox node and guests for rehearsal and tests.
+
+Selected only with the explicit --simulate option. It answers the same command
+lines the live runner sends, keeps its state in a JSON file and records every
+command, so tests can prove what the installer did and did not do.
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import uuid
+
+from .backend import Result
+
+MUTATING = ("qm",)
+
+
+def _read(path):
+    if not path or not os.path.isfile(path):
+        return ""
+    with open(path, "r", encoding="utf-8") as fh:
+        return fh.read()
+
+
+class SimCrash(BaseException):
+    """Simulates the installer process dying in the middle of a step."""
+
+
+def default_state(node="pve-lab-01"):
+    gib = 1024 ** 3
+    return {
+        "node": node, "cluster": "", "version": "pve-manager/8.3.2/3e76eec21c4a14a7 (running kernel: 6.8.12-5-pve)",
+        "memory": {"total": 64 * gib, "free": 48 * gib}, "cpus": 16, "rootfs_avail": 60 * gib, "ip_forward": "1",
+        "storages": [
+            {"storage": "local", "type": "dir", "content": "iso,vztmpl,backup,snippets", "avail": 60 * gib, "total": 100 * gib, "active": 1, "enabled": 1},
+            {"storage": "local-lvm", "type": "lvmthin", "content": "images,rootdir", "avail": 400 * gib, "total": 500 * gib, "active": 1, "enabled": 1},
+        ],
+        "networks": [
+            {"iface": "vmbr0", "type": "bridge", "active": 1, "address": "192.168.1.10", "cidr": "192.168.1.10/24", "gateway": "192.168.1.1"},
+            {"iface": "vmbr1", "type": "bridge", "active": 1, "address": "10.77.0.1", "cidr": "10.77.0.1/24"},
+        ],
+        "default_route_dev": "vmbr0", "pingable": ["10.77.0.1"],
+        "vms": {}, "guests": {}, "faults": [], "downloads": {},
+    }
+
+
+class SimRunner:
+    simulated = True
+
+    def __init__(self, directory):
+        self.dir = directory
+        self.state_path = os.path.join(directory, "pve.json")
+        self.ops_path = os.path.join(directory, "ops.jsonl")
+        os.makedirs(directory, exist_ok=True)
+        if not os.path.isfile(self.state_path):
+            self._save(default_state())
+
+    # ------------------------------------------------------------- storage
+    def _load(self):
+        with open(self.state_path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+
+    def _save(self, state):
+        tmp = self.state_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, indent=1, sort_keys=True)
+        os.replace(tmp, self.state_path)
+
+    def ops(self):
+        if not os.path.isfile(self.ops_path):
+            return []
+        with open(self.ops_path, "r", encoding="utf-8") as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+
+    def _record(self, argv, rc):
+        with open(self.ops_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"argv": argv, "rc": rc, "mutating": argv[0] in MUTATING}) + "\n")
+
+    # --------------------------------------------------------------- faults
+    def _fault(self, state, argv):
+        line = " ".join(str(a) for a in argv)
+        for fault in state["faults"]:
+            if fault.get("times", 0) > 0 and fault["match"] in line:
+                fault["times"] -= 1
+                self._save(state)
+                return fault
+        return None
+
+    # ------------------------------------------------------------------ run
+    def run(self, argv, input_text=None, timeout=120):
+        argv = [str(a) for a in argv]
+        state = self._load()
+        fault = self._fault(state, argv)
+        if fault and not fault.get("after"):
+            self._record(argv, fault.get("rc", 1))
+            if fault.get("crash"):
+                raise SimCrash(fault["match"])
+            return Result(fault.get("rc", 1), "", fault.get("err", "simulated failure"))
+        handler = getattr(self, "_cmd_" + argv[0].replace("-", "_"), None)
+        if handler is None:
+            self._record(argv, 127)
+            return Result(127, "", "%s: comando non simulato" % argv[0])
+        state = self._load()
+        result = handler(state, argv[1:], fault or {})
+        self._record(argv, result.rc)
+        if fault and fault.get("after") and fault.get("crash"):
+            raise SimCrash(fault["match"])
+        return result
+
+    def http(self, method, url, headers=None, body=None, timeout=10):
+        state = self._load()
+        match = re.match(r"http://([\d.]+):(\d+)(/.*)", url)
+        guest = state["guests"].get(match.group(1)) if match else None
+        with open(self.ops_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"argv": ["http", method, url], "rc": 0, "mutating": False}) + "\n")
+        if not guest or not guest.get("services_up"):
+            return 0, "connection refused"
+        if match.group(3) == "/lab/healthz":
+            return 200, '{"gateway": "ok"}'
+        return 404, "not found"
+
+    # ---------------------------------------------------------- node reads
+    def _cmd_pveversion(self, state, args, fault):
+        return Result(0, state["version"] + "\n")
+
+    def _cmd_hostname(self, state, args, fault):
+        return Result(0, state["node"] + "\n")
+
+    def _cmd_cat(self, state, args, fault):
+        if args == ["/proc/sys/net/ipv4/ip_forward"]:
+            return Result(0, state.get("ip_forward", "1") + "\n")
+        return Result(1, "", "cat: not simulated")
+
+    def _cmd_ip(self, state, args, fault):
+        return Result(0, json.dumps([{"dst": "default", "dev": state["default_route_dev"], "gateway": "192.168.1.1"}]))
+
+    def _cmd_ping(self, state, args, fault):
+        ip = args[-1]
+        alive = ip in state["pingable"] or ip in state["guests"]
+        return Result(0 if alive else 1)
+
+    def _resources(self, state):
+        out = []
+        for vmid, vm in sorted(state["vms"].items(), key=lambda kv: int(kv[0])):
+            out.append({"vmid": int(vmid), "name": vm["config"].get("name", ""), "type": vm.get("type", "qemu"), "node": state["node"],
+                        "status": vm["status"], "tags": vm["config"].get("tags", ""), "template": vm.get("template", 0),
+                        "id": "%s/%s" % (vm.get("type", "qemu"), vmid)})
+        return out
+
+    def _cmd_pvesh(self, state, args, fault):
+        if len(args) < 2 or args[0] != "get":
+            return Result(1, "", "pvesh: only get is simulated")
+        path, node = args[1], state["node"]
+        if path == "/cluster/status":
+            items = [{"type": "node", "name": node, "local": 1, "online": 1}]
+            if state["cluster"]:
+                items.insert(0, {"type": "cluster", "name": state["cluster"], "nodes": 1, "quorate": 1})
+            return Result(0, json.dumps(items))
+        if path == "/cluster/resources":
+            return Result(0, json.dumps(self._resources(state)))
+        if path == "/nodes/%s/status" % node:
+            mem = state["memory"]
+            return Result(0, json.dumps({"memory": {"total": mem["total"], "free": mem["free"], "used": mem["total"] - mem["free"]},
+                                         "cpuinfo": {"cpus": state["cpus"]}, "rootfs": {"avail": state["rootfs_avail"]}}))
+        if path == "/nodes/%s/storage" % node:
+            return Result(0, json.dumps(state["storages"]))
+        if path == "/nodes/%s/network" % node:
+            return Result(0, json.dumps(state["networks"]))
+        match = re.match(r"/nodes/%s/qemu/(\d+)/(config|status/current)$" % re.escape(node), path)
+        if match:
+            vm = state["vms"].get(match.group(1))
+            if vm is None or vm.get("type", "qemu") != "qemu":
+                return Result(2, "", "Configuration file 'nodes/%s/qemu-server/%s.conf' does not exist" % (node, match.group(1)))
+            if match.group(2) == "config":
+                return Result(0, json.dumps(vm["config"]))
+            return Result(0, json.dumps({"status": vm["status"], "vmid": int(match.group(1))}))
+        return Result(2, "", "pvesh: path '%s' non simulato" % path)
+
+    def _storage(self, state, name):
+        return next((s for s in state["storages"] if s["storage"] == name), None)
+
+    def _snippet_path(self, state, volid):
+        match = re.match(r"([^:]+):snippets/([A-Za-z0-9._-]+)$", volid)
+        if not match:
+            return None
+        store = self._storage(state, match.group(1))
+        if store is None or "snippets" not in store["content"].split(","):
+            return None
+        return os.path.join(self.dir, "storage", match.group(1), "snippets", match.group(2))
+
+    def _cmd_pvesm(self, state, args, fault):
+        if len(args) == 2 and args[0] == "path":
+            path = self._snippet_path(state, args[1])
+            if path is None:
+                return Result(255, "", "unable to parse volume ID or storage does not support snippets '%s'" % args[1])
+            return Result(0, path + "\n")
+        return Result(1, "", "pvesm: not simulated")
+
+    # ------------------------------------------------------------ local io
+    def _cmd_ssh_keygen(self, state, args, fault):
+        path = args[args.index("-f") + 1]
+        comment = args[args.index("-C") + 1] if "-C" in args else ""
+        body = hashlib.sha256(os.urandom(16)).hexdigest()
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("-----BEGIN OPENSSH PRIVATE KEY-----\nSIM%s\n-----END OPENSSH PRIVATE KEY-----\n" % body)
+        with open(path + ".pub", "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISIM%s %s\n" % (body[:40], comment))
+        return Result(0)
+
+    def _cmd_curl(self, state, args, fault):
+        out, url = args[args.index("--output") + 1], args[-1]
+        if not url.startswith("https://"):
+            return Result(1, "", "curl: (1) Protocol not allowed")
+        if "Authorization" in " ".join(args):
+            return Result(1, "", "simulator: a public download must not carry credentials")
+        source = state["downloads"].get(url)
+        if source is None:
+            return Result(22, "", "curl: (22) The requested URL returned error: 404")
+        if fault.get("corrupt"):
+            with open(out, "wb") as fh:
+                fh.write(b"corrupted download")
+            return Result(0)
+        shutil.copyfile(source, out)
+        return Result(0)
+
+    # ------------------------------------------------------------------ qm
+    @staticmethod
+    def _opts(args):
+        opts, i = {}, 0
+        while i < len(args):
+            if args[i].startswith("--") and i + 1 < len(args):
+                opts[args[i][2:]] = args[i + 1]
+                i += 2
+            else:
+                i += 1
+        return opts
+
+    def _cmd_qm(self, state, args, fault):
+        verb = args[0]
+        if verb == "disk":
+            verb, args = "resize", args[1:]
+        vmid = args[1] if verb != "clone" else args[2]
+        vm = state["vms"].get(vmid)
+        if verb == "create":
+            if vm is not None:
+                return Result(255, "", "unable to create VM %s - VM %s already exists on node '%s'" % (vmid, vmid, state["node"]))
+            cfg = self._opts(args[2:])
+            cfg["smbios1"] = "uuid=%s" % uuid.uuid4()
+            state["vms"][vmid] = {"config": cfg, "status": "stopped", "type": "qemu"}
+        elif verb == "clone":
+            src = state["vms"].get(args[1])
+            if src is None or not src.get("template"):
+                return Result(255, "", "source VM %s is not a template" % args[1])
+            if vm is not None:
+                return Result(255, "", "unable to create VM %s - VM %s already exists" % (vmid, vmid))
+            cfg = dict(src["config"])
+            cfg.update({"name": self._opts(args[3:]).get("name", ""), "smbios1": "uuid=%s" % uuid.uuid4()})
+            cfg.pop("tags", None)
+            cfg.pop("description", None)
+            state["vms"][vmid] = {"config": cfg, "status": "stopped", "type": "qemu", "cloned_from": args[1]}
+        elif vm is None:
+            return Result(2, "", "Configuration file 'nodes/%s/qemu-server/%s.conf' does not exist" % (state["node"], vmid))
+        elif verb == "set":
+            for key, val in self._opts(args[2:]).items():
+                if key == "scsi0" and "import-from=" in val:
+                    src = re.search(r"import-from=([^,]+)", val).group(1)
+                    if not os.path.isfile(src):
+                        return Result(255, "", "import-from: file '%s' does not exist" % src)
+                    val = "%s:vm-%s-disk-0,discard=on,size=3G,ssd=1" % (val.split(":")[0], vmid)
+                elif key == "ide2" and val.endswith(":cloudinit"):
+                    val = "%s:vm-%s-cloudinit,media=cdrom" % (val.split(":")[0], vmid)
+                elif key == "cicustom":
+                    path = self._snippet_path(state, val.split("=", 1)[1])
+                    if path is None or not os.path.isfile(path):
+                        return Result(255, "", "volume '%s' does not exist" % val)
+                vm["config"][key] = val
+        elif verb == "resize":
+            vm["config"]["scsi0"] = re.sub(r"size=\d+[MGT]", "size=%s" % args[3], vm["config"].get("scsi0", ""))
+        elif verb == "start":
+            if vm["status"] == "running":
+                return Result(255, "", "VM %s already running" % vmid)
+            if "scsi0" not in vm["config"] and not vm.get("cloned_from"):
+                return Result(255, "", "VM %s has no boot disk" % vmid)
+            vm["status"] = "running"
+            self._boot_guest(state, vmid, vm)
+        elif verb in ("stop", "shutdown"):
+            vm["status"] = "stopped"
+            for guest in state["guests"].values():
+                if guest["vmid"] == int(vmid):
+                    guest["up"] = False
+        elif verb == "destroy":
+            if vm["status"] == "running":
+                return Result(255, "", "VM %s is running - destroy failed" % vmid)
+            del state["vms"][vmid]
+            state["guests"] = {ip: g for ip, g in state["guests"].items() if g["vmid"] != int(vmid)}
+        else:
+            return Result(1, "", "qm %s: non simulato" % verb)
+        self._save(state)
+        return Result(0)
+
+    def _boot_guest(self, state, vmid, vm):
+        cfg = vm["config"]
+        ip = re.search(r"ip=([\d.]+)/", cfg.get("ipconfig0", ""))
+        if not ip:
+            return
+        guest = next((g for g in state["guests"].values() if g["vmid"] == int(vmid)), None)
+        if guest is None:
+            guest = {"vmid": int(vmid), "uploads": {}, "setup_runs": 0, "services_up": False, "releases": []}
+            path = self._snippet_path(state, cfg.get("cicustom", "user=x").split("=", 1)[1]) or ""
+            text = _read(path)
+            guest["identity"] = "\n".join(line.strip() for line in text.splitlines() if re.match(r"\s+(deployment|deployment_id|vmid|role)=", line))
+            guest["authorized"] = re.findall(r"^\s+- (ssh-\S+ \S+)", text, re.M)
+            host = re.search(r"ed25519_public: (ssh-ed25519 \S+)", text)
+            guest["host_key"] = host.group(1) if host else ""
+            guest["boot_delay"] = state.get("boot_delay", 0)
+        guest["up"] = True
+        # Services start on boot only when a previous setup enabled them.
+        guest["services_up"] = bool(guest.get("setup_runs"))
+        state["guests"] = {k: g for k, g in state["guests"].items() if g["vmid"] != int(vmid)}
+        state["guests"][ip.group(1)] = guest
+
+    # ----------------------------------------------------------- ssh / scp
+    @staticmethod
+    def _opt_value(args, name):
+        for i, arg in enumerate(args):
+            if arg == "-o" and i + 1 < len(args) and args[i + 1].startswith(name + "="):
+                return args[i + 1].split("=", 1)[1]
+        return ""
+
+    def _login(self, state, args, target):
+        ip = target.split("@", 1)[1].split(":", 1)[0]
+        guest = state["guests"].get(ip)
+        if guest is None or not guest.get("up"):
+            return None, Result(255, "", "ssh: connect to host %s port 22: Connection timed out" % ip)
+        if guest.get("boot_delay", 0) > 0:
+            guest["boot_delay"] -= 1
+            self._save(state)
+            return None, Result(255, "", "ssh: connect to host %s port 22: Connection refused" % ip)
+        known = self._opt_value(args, "UserKnownHostsFile")
+        pinned = _read(known)
+        if "%s %s" % (ip, guest["host_key"]) not in pinned:
+            return None, Result(255, "", "Host key verification failed.")
+        key = args[args.index("-i") + 1]
+        pub = " ".join(_read(key + ".pub").split()[:2])
+        if pub not in guest["authorized"]:
+            return None, Result(255, "", "Permission denied (publickey).")
+        return guest, None
+
+    def _cmd_scp(self, state, args, fault):
+        src, dest = args[-2], args[-1]
+        guest, err = self._login(state, args, dest)
+        if err:
+            return err
+        name = dest.rsplit("/", 1)[1]
+        with open(src, "rb") as fh:
+            digest = hashlib.sha256(fh.read()).hexdigest()
+        guest["uploads"][name] = "0" * 64 if fault.get("corrupt") else digest
+        if name == "install.env":
+            guest["env"] = _read(src)
+        if name == "unpack.sh":
+            rel = re.search(r"rel=/opt/pal/releases/(\S+)", _read(src))
+            guest["pending_release"] = rel.group(1) if rel else "?"
+        self._save(state)
+        return Result(0)
+
+    def _cmd_ssh(self, state, args, fault):
+        sep = args.index("--")
+        guest, err = self._login(state, args, args[sep - 1])
+        if err:
+            return err
+        cmd = " ".join(args[sep + 1:])
+        out, rc = "", 0
+        if cmd == "true":
+            pass
+        elif cmd.startswith("sudo cloud-init status"):
+            out = "status: done\n"
+        elif cmd.startswith("sudo tail -n 30 /var/log/cloud-init"):
+            out = "Cloud-init finished\n"
+        elif cmd == "cat /etc/pal/identity":
+            out = guest["identity"] + "\n"
+        elif cmd.startswith("rm -rf /tmp/pal-upload"):
+            guest["uploads"] = {}
+        elif cmd.startswith("sha256sum /tmp/pal-upload"):
+            out = "".join("%s  /tmp/pal-upload/%s\n" % (d, n) for n, d in sorted(guest["uploads"].items()))
+        elif cmd == "sudo bash /tmp/pal-upload/unpack.sh":
+            if "payload.tar.gz" not in guest["uploads"]:
+                rc, out = 1, "payload missing"
+            else:
+                guest["previous_release"] = guest.get("release")
+                guest["release"] = guest.get("pending_release", "?")
+                guest["releases"].append(guest["release"])
+                out = "PAL_UNPACK ok\n"
+        elif cmd == "sudo bash /opt/pal/current/guest/setup.sh":
+            unchanged = guest.get("setup_release") == guest.get("release") and guest.get("services_up")
+            if not guest.get("secrets_id"):
+                guest["secrets_id"] = uuid.uuid4().hex
+                out += "PAL_SECRETS=generated\n"
+            else:
+                out += "PAL_SECRETS=kept\n"
+            first = not guest["setup_runs"]
+            guest["setup_runs"] += 1
+            guest["setup_release"] = guest.get("release")
+            guest["services_up"] = True
+            env = dict(line.split("=", 1) for line in guest.get("env", "").splitlines() if "=" in line)
+            guest.setdefault("desktops", [])
+            if env.get("PAL_FIRST_DESKTOP") and env["PAL_FIRST_DESKTOP"] not in guest["desktops"]:
+                guest["desktops"].append(env["PAL_FIRST_DESKTOP"])
+            out += "PAL_SETUP_RESULT=%s\n" % ("created" if first else ("unchanged" if unchanged else "updated"))
+        elif cmd.startswith("sudo /opt/pal/current/guest/health.sh"):
+            check = cmd.rsplit(" ", 1)[1]
+            if guest.get("services_up"):
+                out = "PAL_HEALTH %s ok\n" % check
+            else:
+                rc, out = 1, "PAL_HEALTH %s fail\n" % check
+        elif cmd.startswith("sudo /opt/pal/current/guest/credentials.sh"):
+            out = "username=operator\nprimo_accesso=SIM-%s\n" % guest.get("secrets_id", "none")[:8]
+        elif cmd.startswith("sudo /opt/pal/current/guest/release.sh previous"):
+            if not guest.get("previous_release"):
+                rc, out = 1, "no previous release"
+            else:
+                guest["release"], guest["previous_release"] = guest["previous_release"], guest["release"]
+                guest["setup_release"] = guest["release"]
+                out = "PAL_RELEASE switched\n"
+        elif cmd.startswith("sudo /opt/pal/current/guest/diagnose.sh"):
+            out = "simulated guest diagnosis: services_up=%s desktops=%s\n" % (guest.get("services_up"), guest.get("desktops"))
+        else:
+            rc, out = 127, "comando remoto non simulato: %s" % cmd
+        self._save(state)
+        return Result(rc, out, "" if rc == 0 else out)

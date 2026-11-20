@@ -1,0 +1,293 @@
+"""Command line of the installer engine. The launcher (bootstrap.sh) calls this."""
+
+import argparse
+import json
+import os
+import sys
+import uuid
+
+from . import __version__, inventory, ops, preflight
+from .backend import LiveRunner, Pve
+from .errors import (EXIT_BLOCKED, EXIT_INTERNAL, EXIT_NAMES, EXIT_OK, BadInput, Blocked, PalError, PermissionProblem)
+from .provision import Installer
+from .state import State
+
+DEFAULT_STATE_ROOT = "/var/lib/proxmox-agent-lab"
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def _say(text=""):
+    print(text, flush=True)
+
+
+def _err(text):
+    print(text, file=sys.stderr, flush=True)
+
+
+def build_parser():
+    p = argparse.ArgumentParser(prog="pal", description="Installer del lab agenti su Proxmox VE.")
+    p.add_argument("--inventory", default=os.environ.get("PAL_INVENTORY", "/root/pal-inventory.toml"), help="file inventario (TOML)")
+    p.add_argument("--state-root", default=os.environ.get("PAL_STATE_ROOT", DEFAULT_STATE_ROOT))
+    p.add_argument("--simulate", metavar="DIR", default=None,
+                   help="usa un nodo simulato in DIR. Solo per prove e addestramento: non tocca Proxmox.")
+    p.add_argument("--release", default=os.environ.get("PAL_RELEASE", "dev"))
+    p.add_argument("--payload", default=os.environ.get("PAL_PAYLOAD", ""))
+    p.add_argument("--lock", default=os.environ.get("PAL_LOCK", os.path.join(os.path.dirname(HERE), "lock", "upstream.lock.json")))
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("plan", help="mostra cosa verrebbe fatto, senza modificare nulla")
+    ins = sub.add_parser("install", help="esegue il piano")
+    ins.add_argument("--plan-id", default=None, help="identificativo stampato da 'plan'")
+    ins.add_argument("--yes", action="store_true", help="non chiedere conferma (richiede --plan-id)")
+    sub.add_parser("status", help="stato delle risorse e dei servizi")
+    sub.add_parser("diagnose", help="raccoglie un rapporto di diagnosi (sola lettura)")
+    sub.add_parser("credentials", help="mostra come fare il primo accesso alla dashboard")
+    rb = sub.add_parser("rollback", help="anteprima o esecuzione di un rollback")
+    rb.add_argument("--mode", choices=("last", "disposable", "purge"), default="last")
+    rb.add_argument("--apply", action="store_true", help="esegue. Senza questa opzione mostra solo l'anteprima.")
+    rb.add_argument("--erase-user-data", action="store_true", help="conferma la cancellazione definitiva dei dati utente")
+    rb.add_argument("--confirm", default="", help="nome dell'installazione, obbligatorio con --mode purge --apply")
+    init = sub.add_parser("init", help="crea l'inventario con domande guidate")
+    init.add_argument("--force", action="store_true")
+    sub.add_parser("version")
+    return p
+
+
+def _runner(args):
+    if args.simulate:
+        from .sim import SimRunner
+        return SimRunner(args.simulate)
+    if os.environ.get("PAL_SIMULATE"):
+        raise BadInput("PAL_SIMULATE e impostata ma manca --simulate: la simulazione va chiesta in modo esplicito.")
+    return LiveRunner()
+
+
+def _is_root(runner):
+    if runner.simulated:
+        return bool(runner._load().get("is_root", True))
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def _context(args, need_lock_file=False):
+    runner = _runner(args)
+    if runner.simulated:
+        _say("*** SIMULAZIONE: nodo simulato in %s. Nessun Proxmox reale viene letto o modificato. ***" % args.simulate)
+        if args.state_root == DEFAULT_STATE_ROOT:
+            # A simulation never writes into the live state directory.
+            args.state_root = os.path.join(args.simulate, "state")
+    if not _is_root(runner):
+        raise PermissionProblem("Questo comando va eseguito come root sul nodo Proxmox.", hint="Aprire la shell root del nodo e ripetere il comando.")
+    inv = inventory.load(args.inventory)
+    pve = Pve(runner)
+    state = State(args.state_root, inv["deployment"])
+    lock = {}
+    if need_lock_file:
+        try:
+            with open(args.lock, "r", encoding="utf-8") as fh:
+                lock = json.load(fh)
+        except (OSError, ValueError) as err:
+            raise BadInput("Lockfile delle dipendenze non leggibile (%s): %s" % (args.lock, err))
+    return runner, pve, inv, state, lock
+
+
+def _facts(pve, inv, runner):
+    facts = preflight.collect_facts(pve, inv, True)
+    facts["ip_forward"] = runner.run(["cat", "/proc/sys/net/ipv4/ip_forward"]).out.strip()
+    return facts
+
+
+def _plan(pve, inv, state, runner, release):
+    facts = _facts(pve, inv, runner)
+    manifest = state.load()
+    findings = preflight.evaluate(inv, facts, manifest)
+    return facts, preflight.build_plan(inv, facts, manifest, findings, release)
+
+
+def cmd_plan(args):
+    runner, pve, inv, state, _ = _context(args)
+    _, plan = _plan(pve, inv, state, runner, args.release)
+    _say(preflight.render_plan(plan, runner.simulated))
+    if plan["blocked"]:
+        return EXIT_BLOCKED
+    _say("")
+    _say("Per eseguire questo piano:  install --plan-id %s" % plan["plan_id"])
+    return EXIT_OK
+
+
+def cmd_install(args):
+    runner, pve, inv, state, lock = _context(args, need_lock_file=True)
+    if not args.payload or not os.path.isfile(args.payload):
+        raise BadInput("Payload del rilascio non trovato. Avviare l'installazione tramite bootstrap.sh.")
+    if args.yes and not args.plan_id:
+        raise BadInput("--yes richiede --plan-id: eseguire prima 'plan' e riportare l'identificativo.")
+    with state.lock():
+        facts, plan = _plan(pve, inv, state, runner, args.release)
+        _say(preflight.render_plan(plan, runner.simulated))
+        if plan["blocked"]:
+            return EXIT_BLOCKED
+        if args.plan_id:
+            if args.plan_id != plan["plan_id"]:
+                raise Blocked("Il piano e cambiato rispetto a quello approvato (%s, ora %s)." % (args.plan_id, plan["plan_id"]),
+                              hint="Rileggere il piano qui sopra e ripetere install con il nuovo identificativo.")
+        else:
+            if not sys.stdin.isatty():
+                raise BadInput("Esecuzione non interattiva: serve --plan-id (stampato da 'plan').")
+            answer = input("\nPer procedere digitare il nome del nodo (%s): " % inv["node"]).strip()
+            if answer != inv["node"]:
+                _say("Conferma non valida. Nessuna modifica eseguita.")
+                return EXIT_BLOCKED
+        _say("")
+        _say("Esecuzione del piano %s ..." % plan["plan_id"])
+        sleep = (lambda s: None) if runner.simulated else None
+        installer = Installer(pve, inv, state, args.release, lock, args.payload, **({"sleep": sleep} if sleep else {}))
+        results = installer.run(facts)
+    mgmt = facts["networks"].get(inv["management_bridge"], {})
+    node_address = mgmt.get("address") or facts["hostname"]
+    _say(ops.handover(inv, state, results, node_address, os.environ.get("PAL_ENTRY", "pal")))
+    return EXIT_OK
+
+
+def cmd_status(args):
+    runner, pve, inv, state, _ = _context(args)
+    code, text = ops.status(pve, inv, state, _facts(pve, inv, runner))
+    _say(text)
+    return code
+
+
+def cmd_diagnose(args):
+    runner, pve, inv, state, _ = _context(args)
+    _say(ops.diagnose(pve, inv, state, _facts(pve, inv, runner)))
+    return EXIT_OK
+
+
+def cmd_credentials(args):
+    _, pve, inv, state, _ = _context(args)
+    _say(ops.credentials(pve, inv, state))
+    return EXIT_OK
+
+
+def cmd_rollback(args):
+    runner, pve, inv, state, _ = _context(args)
+    with state.lock():
+        facts = _facts(pve, inv, runner)
+        plan = ops.rollback_plan(inv, state, facts, args.mode)
+        _say(ops.render_rollback(plan, runner.simulated))
+        if not args.apply:
+            _say("")
+            _say("Questa era solo l'anteprima. Per eseguire aggiungere --apply.")
+            return EXIT_OK
+        if args.mode == "purge" and args.confirm != inv["deployment"]:
+            raise BadInput("La rimozione completa richiede --confirm %s." % inv["deployment"])
+        if not plan["objects"]:
+            return EXIT_OK
+        removed, kept = ops.rollback_apply(pve, inv, state, plan, args.erase_user_data, uuid.uuid4().hex[:12])
+    _say("")
+    _say("Rollback eseguito: %d oggetti rimossi o ripristinati." % len(removed))
+    if kept:
+        _say("Stato e registro conservati in %s" % kept)
+    return EXIT_OK
+
+
+def cmd_init(args):
+    runner = _runner(args)
+    if os.path.exists(args.inventory) and not args.force:
+        raise BadInput("%s esiste gia. Usare --force per sovrascriverlo." % args.inventory)
+    if not sys.stdin.isatty():
+        raise BadInput("'init' pone domande: serve un terminale interattivo. In alternativa copiare inventory.example.toml.")
+    pve = Pve(runner)
+    pve.version()
+    node = pve.hostname()
+    cluster, _ = pve.cluster()
+    nets = [n for n in pve.networks(node) if n.get("type") in ("bridge", "OVSBridge")]
+    stores = pve.storages(node)
+    route = pve.default_route_devices()
+
+    def ask(question, default):
+        answer = input("%s [%s]: " % (question, default)).strip()
+        return answer or str(default)
+
+    _say("Nodo rilevato: %s   cluster: %s" % (node, cluster or "(nessuno)"))
+    _say("Bridge: " + ", ".join("%s%s" % (n["iface"], " (rotta di default)" if n["iface"] in route else "") for n in nets))
+    mgmt = route[0] if route else (nets[0]["iface"] if nets else "vmbr0")
+    lab_default = next((n["iface"] for n in nets if n["iface"] not in route and not n.get("gateway")), "vmbr1")
+    bridge = ask("Bridge isolato del lab", lab_default)
+    lab = next((n for n in nets if n["iface"] == bridge), {})
+    gw = lab.get("address", "10.77.0.1")
+    cidr_default = "%s.0/24" % ".".join(gw.split(".")[:3])
+    cidr = ask("Rete del lab (CIDR)", cidr_default)
+    gateway = ask("Gateway del lab", gw)
+    app_ip = ask("IP della VM applicazione", "%s.10" % ".".join(gateway.split(".")[:3]))
+    _say("Storage: " + ", ".join("%s (%s)" % (s["storage"], s.get("content", "")) for s in stores))
+    disks = ask("Storage per i dischi VM", next((s["storage"] for s in stores if "images" in s.get("content", "")), "local-lvm"))
+    snippets = ask("Storage per gli snippet cloud-init", next((s["storage"] for s in stores if "snippets" in s.get("content", "")), "local"))
+    vmid = ask("VMID della VM applicazione", 9100)
+    key = ask("Chiave pubblica SSH dell'operatore (una riga)", "")
+    user = ask("Nome utente per la dashboard", "operator")
+    text = INVENTORY_TEMPLATE % {"node": node, "cluster": cluster, "mgmt": mgmt, "bridge": bridge, "cidr": cidr, "gateway": gateway,
+                                 "disks": disks, "snippets": snippets, "vmid": vmid, "ip": app_ip, "key": key, "user": user}
+    inventory.parse(text)
+    with open(args.inventory, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    _say("Inventario scritto in %s. Passo successivo: plan." % args.inventory)
+    return EXIT_OK
+
+
+INVENTORY_TEMPLATE = """# Inventario del lab. Generato da 'init'. Non contiene segreti.
+[deployment]
+name = "lab"
+
+[target]
+node = "%(node)s"
+cluster = "%(cluster)s"
+management_bridge = "%(mgmt)s"
+
+[network]
+bridge = "%(bridge)s"
+cidr = "%(cidr)s"
+gateway = "%(gateway)s"
+dns = ["%(gateway)s"]
+mode = "static"
+
+[storage]
+vm_disks = "%(disks)s"
+snippets = "%(snippets)s"
+
+[vm.app]
+vmid = %(vmid)s
+name = "pal-app"
+ip = "%(ip)s"
+cores = 4
+memory_mb = 8192
+disk_gb = 64
+
+[access]
+operator_ssh_public_key = "%(key)s"
+operator_username = "%(user)s"
+
+[desktops]
+max = 3
+memory_mb = 2048
+first_desktop_id = "desk-1"
+"""
+
+
+COMMANDS = {"plan": cmd_plan, "install": cmd_install, "status": cmd_status, "diagnose": cmd_diagnose,
+            "credentials": cmd_credentials, "rollback": cmd_rollback, "init": cmd_init}
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    if args.command == "version":
+        _say("proxmox-agent-lab %s (rilascio %s)" % (__version__, args.release))
+        return EXIT_OK
+    try:
+        return COMMANDS[args.command](args)
+    except PalError as err:
+        _err("")
+        _err("ERRORE (%s): %s" % (EXIT_NAMES.get(err.code, "errore"), err))
+        if err.hint:
+            _err("  -> %s" % err.hint)
+        _err("Codice di uscita: %d" % err.code)
+        return err.code
+    except KeyboardInterrupt:
+        _err("\nInterrotto. Rieseguire lo stesso comando: l'installer riprende da dove si era fermato.")
+        return EXIT_INTERNAL

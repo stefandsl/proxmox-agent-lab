@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "comment": "Pinned inputs of one release. The installer verifies every download against this file.",
+  "screenbox": {
+    "role": "desktop runtime, MCP server, upstream dashboard",
+    "repository": "https://github.com/dklymentiev/screenbox",
+    "version": "0.16.1",
+    "commit": "4ed01c4cda3e65f5d49515e6a1522dfda36fd36a",
+    "license": "AGPL-3.0",
+    "archive_url": "https://codeload.github.com/dklymentiev/screenbox/tar.gz/4ed01c4cda3e65f5d49515e6a1522dfda36fd36a",
+    "tree_sha256": "fd75795da498fc1e31b0b030dd06d48a8d6607b03d905f7a4429400fb2d97d67",
+    "tree_files": 261,
+    "modified": false,
+    "build_inputs": {
+      "mcp_and_dashboard_base": "python:3.12-slim@sha256:ccc7089399c8bb65dd1fb3ed6d55efa538a3f5e7fca3f5988ac3b5b87e593bf0",
+      "socket_proxy_base": "python:3.12-slim (upstream does not pin a digest)",
+      "desktop_base": "debian:bookworm-slim (upstream does not pin a digest)"
+    }
+  },
+  "cloud_image": {
+    "role": "operating system of the application VM",
+    "name": "Debian 13 (trixie) genericcloud amd64",
+    "url": "https://cloud.debian.org/images/cloud/trixie/20261116-2664/debian-13-genericcloud-amd64-20261116-2664.qcow2",
+    "sha512": "37cb32b320820417eb04b335afcf489bfb4cecce4a957190d09cb2bffbe02b56a1cadd62d78c6ead92aa7839d5ea65e4260f994bbb4b54490df59fdf11ee1d97",
+    "checksum_source": "https://cloud.debian.org/images/cloud/trixie/20261116-2664/SHA512SUMS read over HTTPS on 2026-11-20, then pinned here"
+  },
+  "docker": {
+    "role": "container engine inside the application VM",
+    "apt_repository": "https://download.docker.com/linux/debian",
+    "apt_key_fingerprint": "9DC858229FC7DD38854AE2D88D81803C0EBFCD88",
+    "packages": ["docker-ce", "docker-ce-cli", "containerd.io", "docker-compose-plugin"]
+  },
+  "gateway": {
+    "role": "lab console and access gateway (original code of this repository)",
+    "base_image": "python:3.12-slim@sha256:ccc7089399c8bb65dd1fb3ed6d55efa538a3f5e7fca3f5988ac3b5b87e593bf0",
+    "requirements": "guest/gateway/requirements.lock"
+  }
+}

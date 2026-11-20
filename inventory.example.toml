@@ -1,0 +1,78 @@
+# Inventario di esempio del lab. Copiare in /root/pal-inventory.toml e adattare.
+# Questo file definisce IL PERIMETRO: l'installer tocca solo cio che e scritto qui.
+# Non contiene segreti. Le righe marcate (!) vanno sempre verificate sul nodo.
+
+[deployment]
+name = "lab"                      # nome breve dell'installazione (lettere minuscole, cifre, trattini)
+
+[target]
+node = "pve-lab-01"               # (!) risultato del comando: hostname
+cluster = ""                      # (!) nome del cluster, oppure "" per un nodo singolo
+management_bridge = "vmbr0"       # (!) bridge con l'IP di gestione del nodo. Mai usato per i guest del lab.
+# forbidden_bridges = ["vmbr2"]   # altri bridge che l'installer deve rifiutare
+
+[network]
+bridge = "vmbr1"                  # (!) bridge ISOLATO del lab, gia esistente
+cidr = "10.77.0.0/24"             # rete del lab
+gateway = "10.77.0.1"             # di norma l'indirizzo del nodo sul bridge del lab
+dns = ["10.77.0.1"]
+mode = "static"
+
+[storage]
+vm_disks = "local-lvm"            # (!) storage con contenuto "images"
+snippets = "local"                # (!) storage con contenuto "snippets" (per cloud-init)
+# image_cache = "/var/lib/proxmox-agent-lab/cache"
+
+[vm.app]                          # la VM che ospita Docker, backend, dashboard e i desktop
+vmid = 9100                       # (!) VMID libero
+name = "pal-app"
+ip = "10.77.0.10"                 # (!) indirizzo libero nella rete del lab
+cores = 4
+memory_mb = 8192                  # minimo: desktops.max x desktops.memory_mb + 2048
+disk_gb = 64
+autostart = true                  # la VM riparte da sola al riavvio del nodo
+
+[access]
+operator_ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISOSTITUIRE_CON_LA_PROPRIA_CHIAVE_PUBBLICA operatore@pc"
+operator_username = "operator"    # utente della dashboard
+console_port = 8080
+# Chi puo aprire la dashboard sulla VM. Predefinito: solo il nodo (accesso via tunnel SSH).
+# Con una VPN del lab aggiungere la rete dei client VPN, per esempio "10.88.0.0/24".
+# console_allowed_sources = ["10.77.0.1"]
+
+[desktops]
+max = 3                           # desktop contemporanei
+memory_mb = 2048                  # RAM per desktop
+first_desktop_id = "desk-1"       # desktop di prova creato dall'installer
+egress = "internet"               # "internet" oppure "none" (desktop senza uscita di rete)
+
+[reserve]
+node_memory_mb = 4096             # RAM che l'installer lascia libera al nodo
+node_disk_gb = 10
+
+# --- Facoltativo: usare un template cloud-init gia autorizzato invece dell'immagine scaricata ---
+# [image]
+# template_vmid = 9000
+
+# --- Facoltativo: VM aggiuntive (servizio o diagnostica usa e getta) ---
+# [[extra_vm]]
+# role = "diagnostic"             # "diagnostic" (usa e getta, non riparte al boot) oppure "service"
+# vmid = 9190
+# name = "pal-diag"
+# ip = "10.77.0.90"
+# cores = 2
+# memory_mb = 2048
+# disk_gb = 16
+
+# --- Facoltativo: profilo desktop completo (clone di un template Proxmox, Linux o Windows) ---
+# Per Windows serve il template preparato e licenziato da Stefan. Se manca, il resto resta utilizzabile.
+# [[full_desktop]]
+# name = "pal-win-1"
+# vmid = 9200
+# template_vmid = 9001
+# os = "windows"                  # "linux" oppure "windows"
+# protocol = "rdp"                # "rdp" oppure "vnc"
+# ip = "10.77.0.50"               # indirizzo che il template usera (serve al gateway di accesso)
+# cores = 4
+# memory_mb = 8192
+# disk_gb = 80
