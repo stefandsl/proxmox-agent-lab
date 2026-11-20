@@ -1,0 +1,85 @@
+#!/bin/bash
+# Firewall of the application VM. Idempotent. Run by setup.sh and by pal-firewall.service at boot.
+#
+# What it guarantees (each line is checked by guest/acceptance):
+#   1. Only the allowed sources reach the published console port.
+#   2. A desktop cannot open a connection to another desktop.
+#   3. A desktop cannot open a connection to the backend, the dashboard, the Docker API proxy or this VM.
+#   4. A desktop cannot reach the lab network, the Proxmox node or any private range.
+#   5. Backend and dashboard can reach the desktops (control, screen stream).
+#
+# Desktop containers sit on two bridges: docker0 (their default route) and pal-desk.
+set -euo pipefail
+
+ENV_FILE="${PAL_ENV_FILE:-/etc/pal/install.env}"
+# shellcheck disable=SC1090
+. "$ENV_FILE"
+
+DESK_IF="pal-desk"
+DESK_RANGE="172.30.0.128/25"
+MCP_IP="172.30.0.10"
+DASH_IP="172.30.0.11"
+PRIVATE_NETS="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10"
+
+ipt() { iptables -w 10 "$@"; }
+
+if [ "${1:-}" = "--show" ]; then
+  for chain in PAL-FWD PAL-CONSOLE PAL-IN; do ipt -S "$chain" 2>/dev/null || echo "# chain $chain missing"; done
+  exit 0
+fi
+
+# Bridged traffic must pass through iptables, or rules 2 and 3 would see nothing.
+modprobe br_netfilter
+sysctl -q -w net.bridge.bridge-nf-call-iptables=1
+printf 'br_netfilter\n' >/etc/modules-load.d/pal.conf
+printf 'net.bridge.bridge-nf-call-iptables = 1\n' >/etc/sysctl.d/90-pal.conf
+
+for chain in PAL-FWD PAL-CONSOLE PAL-IN; do
+  ipt -N "$chain" 2>/dev/null || ipt -F "$chain"
+done
+ipt -N DOCKER-USER 2>/dev/null || true
+
+# ---- 1. console exposure ------------------------------------------------------------------
+IFS=',' read -r -a SOURCES <<<"${PAL_CONSOLE_ALLOWED_SOURCES}"
+for src in "${SOURCES[@]}"; do
+  [ -n "$src" ] && ipt -A PAL-CONSOLE -s "$src" -j RETURN
+done
+ipt -A PAL-CONSOLE -j DROP
+ipt -A PAL-FWD -p tcp -m conntrack --ctstate NEW --ctorigdst "$PAL_CONSOLE_BIND" --ctorigdstport "$PAL_CONSOLE_PORT" -j PAL-CONSOLE
+
+# ---- 5. control plane to desktops, and the replies -----------------------------------------
+for ip in "$MCP_IP" "$DASH_IP"; do
+  ipt -A PAL-FWD -i "$DESK_IF" -o "$DESK_IF" -s "$ip" -d "$DESK_RANGE" -j ACCEPT
+  ipt -A PAL-FWD -i "$DESK_IF" -o "$DESK_IF" -s "$DESK_RANGE" -d "$ip" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+done
+
+# ---- 2 and 3. nothing else moves between containers on the desktop bridges -------------------
+ipt -A PAL-FWD -i "$DESK_IF" -o "$DESK_IF" -j DROP
+ipt -A PAL-FWD -i docker0 -o docker0 -j DROP
+ipt -A PAL-FWD -i docker0 -o "$DESK_IF" -j DROP
+ipt -A PAL-FWD -i "$DESK_IF" -o docker0 -j DROP
+
+# ---- 4. desktops never reach private networks -------------------------------------------------
+for net in $PAL_LAB_CIDR $PRIVATE_NETS; do
+  ipt -A PAL-FWD -i docker0 -d "$net" -j DROP
+  ipt -A PAL-FWD -i "$DESK_IF" -s "$DESK_RANGE" -d "$net" -j DROP
+done
+if [ "${PAL_DESKTOP_EGRESS:-internet}" = "none" ]; then
+  ipt -A PAL-FWD -i docker0 -j DROP
+  ipt -A PAL-FWD -i "$DESK_IF" -s "$DESK_RANGE" -j DROP
+fi
+ipt -A PAL-FWD -j RETURN
+
+# ---- 3. desktops never open a connection to this VM ---------------------------------------------
+ipt -A PAL-IN -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+ipt -A PAL-IN -i docker0 -j DROP
+ipt -A PAL-IN -i "$DESK_IF" -j DROP
+ipt -A PAL-IN -j RETURN
+
+ipt -C DOCKER-USER -j PAL-FWD 2>/dev/null || ipt -I DOCKER-USER 1 -j PAL-FWD
+ipt -C INPUT -j PAL-IN 2>/dev/null || ipt -I INPUT 1 -j PAL-IN
+# DOCKER-USER is only reached from FORWARD once Docker runs. Keep a direct hook as well, so the
+# rules hold in the seconds before Docker has rebuilt its own chains.
+ipt -C FORWARD -j PAL-FWD 2>/dev/null || ipt -I FORWARD 1 -j PAL-FWD
+
+echo "PAL_FIREWALL ok sources=${PAL_CONSOLE_ALLOWED_SOURCES} egress=${PAL_DESKTOP_EGRESS:-internet}"

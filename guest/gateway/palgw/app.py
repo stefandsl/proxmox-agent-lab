@@ -204,7 +204,7 @@ class Gateway:
         key = await self.ensure_identity(desktop_id, label)
         stage(3)
         if not await self.wait_ready(desktop_id):
-            raise UpstreamError("Il desktop e stato creato ma lo schermo non risponde ancora. Riprovare tra un minuto.")
+            raise UpstreamError("Il desktop è stato creato ma lo schermo non risponde ancora. Riprovare tra un minuto.")
         try:
             await self.up.shell(desktop_id, "mkdir -p /home/screenbox/workspace", 20)
         except UpstreamError:
@@ -429,7 +429,7 @@ async def api_password(request):
         return json_error(400, "La nuova password deve essere diversa da quella attuale.")
     ok = await asyncio.get_event_loop().run_in_executor(None, g.store.check_password, username, current)
     if not ok:
-        return json_error(401, "La password attuale non e corretta.")
+        return json_error(401, "La password attuale non è corretta.")
     await asyncio.get_event_loop().run_in_executor(None, g.store.set_password, username, new, False)
     g.store.end_all_sessions()
     token = g.store.new_session(username)
@@ -461,8 +461,8 @@ async def api_create(request):
     if not policy.DESKTOP_ID_RE.match(desktop_id):
         return json_error(400, "Nome non valido: usare lettere minuscole, cifre e trattini (massimo 31 caratteri).")
     if any(d["id"] == desktop_id for d in await g.up.list()):
-        return json_error(409, "Esiste gia un desktop con questo nome.")
-    stages = ["Controllo capacita", "Creazione del container", "Identita dell'agente", "Avvio dello schermo"]
+        return json_error(409, "Esiste già un desktop con questo nome.")
+    stages = ["Controllo capacità", "Creazione del container", "Identità dell'agente", "Avvio dello schermo"]
     job = g.start_job("create", desktop_id, stages, lambda stage: g.job_create(desktop_id, label, stage), request["session"]["username"])
     return web.json_response(job_view(job), status=202)
 

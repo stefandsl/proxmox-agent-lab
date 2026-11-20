@@ -1,0 +1,143 @@
+#!/bin/bash
+# Configure the application VM. Run by the installer over SSH, as root, after the
+# verified release was unpacked to /opt/pal/current. Safe to run again: it keeps
+# existing secrets and data, and does nothing when nothing changed.
+#
+# Output markers read by the installer:
+#   PAL_SECRETS=generated|kept
+#   PAL_SETUP_RESULT=created|updated|unchanged
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=guest/lib.sh
+. "$HERE/lib.sh"
+[ "$(id -u)" -eq 0 ] || fail "setup.sh must run as root"
+[ -f "$PAL_ETC/install.env" ] || fail "missing $PAL_ETC/install.env (the installer writes it)"
+# shellcheck disable=SC1091
+. "$PAL_ETC/install.env"
+install -d -m 0755 "$PAL_VAR"
+export DEBIAN_FRONTEND=noninteractive
+APT_OPTS=(-o DPkg::Lock::Timeout=300 -o Acquire::Retries=3 -y -q)
+DOCKER_FPR="9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
+FIRST_RUN=1
+[ -f "$PAL_VAR/stack.fingerprint" ] && FIRST_RUN=0
+
+# ---- 1. outbound access (host prerequisite, checked before anything is changed) -------------
+if ! command -v docker >/dev/null 2>&1; then
+  log "Checking outbound access for package downloads"
+  if ! retry 4 5 curl --fail --silent --show-error --max-time 20 --output /dev/null https://download.docker.com/linux/debian/gpg; then
+    fail "no-egress: this VM cannot reach download.docker.com over HTTPS. Give the lab network an outbound route (NAT on the lab bridge) and DNS, then run install again. See README.it.md, 'Prerequisiti di rete'." 20
+  fi
+fi
+
+# ---- 2. packages ------------------------------------------------------------------------------
+if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
+  log "Installing Docker Engine and Compose"
+  retry 5 10 apt-get "${APT_OPTS[@]}" update
+  retry 3 10 apt-get "${APT_OPTS[@]}" install ca-certificates curl gnupg iptables qemu-guest-agent
+  install -m 0755 -d /etc/apt/keyrings
+  retry 4 5 curl --fail --silent --show-error --max-time 30 --output /etc/apt/keyrings/docker.asc.new https://download.docker.com/linux/debian/gpg
+  actual="$(gpg --show-keys --with-colons --fingerprint /etc/apt/keyrings/docker.asc.new | awk -F: '$1 == "fpr" {print $10; exit}')"
+  if [ "$actual" != "$DOCKER_FPR" ]; then
+    rm -f /etc/apt/keyrings/docker.asc.new
+    fail "The Docker repository key does not match the pinned fingerprint ($DOCKER_FPR). Nothing was installed."
+  fi
+  mv /etc/apt/keyrings/docker.asc.new /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+  # shellcheck disable=SC1091
+  codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian ${codename} stable" \
+    >/etc/apt/sources.list.d/docker.list
+  retry 5 10 apt-get "${APT_OPTS[@]}" update
+  retry 3 10 apt-get "${APT_OPTS[@]}" install docker-ce docker-ce-cli containerd.io docker-compose-plugin
+fi
+systemctl enable --now qemu-guest-agent >/dev/null 2>&1 || true
+major="$(docker version --format '{{.Server.Version}}' 2>/dev/null | cut -d. -f1 || echo 0)"
+[ "${major:-0}" -ge 26 ] || fail "Docker Engine 26 or later is required (found major version '${major}')."
+
+# ---- 3. Docker daemon settings ---------------------------------------------------------------
+# icc=false: containers on the default bridge cannot talk to each other.
+DAEMON_JSON='{
+  "icc": false,
+  "live-restore": true,
+  "log-driver": "json-file",
+  "log-opts": {"max-size": "10m", "max-file": "3"}
+}'
+if [ "$(cat /etc/docker/daemon.json 2>/dev/null || true)" != "$DAEMON_JSON" ]; then
+  log "Writing /etc/docker/daemon.json"
+  install -d -m 0755 /etc/docker
+  printf '%s\n' "$DAEMON_JSON" >/etc/docker/daemon.json
+  systemctl restart docker
+fi
+systemctl enable docker >/dev/null 2>&1
+
+# ---- 4. upstream source: verified by the installer, patched here, checked by digest ----------
+log "Applying recorded upstream patches"
+python3 "$HERE/patches/apply.py" "$PAL_CURRENT/upstream"
+
+# ---- 5. secrets (generated once, kept on every later run) ------------------------------------
+umask 077
+if [ -s "$PAL_ETC/secrets.env" ] && grep -Eq '^SCREENBOX_API_TOKEN=[0-9a-f]{64}$' "$PAL_ETC/secrets.env"; then
+  echo "PAL_SECRETS=kept"
+else
+  printf 'SCREENBOX_API_TOKEN=%s\n' "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" >"$PAL_ETC/secrets.env"
+  echo "PAL_SECRETS=generated"
+fi
+chmod 600 "$PAL_ETC/secrets.env"
+umask 022
+
+PATCH_ID="$(sha256sum "$HERE/patches/patches.json" | cut -c1-8)"
+{
+  cat "$PAL_ETC/install.env"
+  cat "$PAL_ETC/secrets.env"
+  printf 'PAL_SCREENBOX_TAG=%s-p%s\n' "${PAL_SCREENBOX_COMMIT:0:12}" "$PATCH_ID"
+  printf 'PAL_RELEASE_TAG=%s\n' "$(printf '%s' "$PAL_RELEASE" | tr -c 'A-Za-z0-9_.-' '-')"
+  printf 'PAL_HOST_VM=%s\n' "$(hostname)"
+} >"$PAL_ETC/stack.env.new"
+chmod 600 "$PAL_ETC/stack.env.new"
+mv "$PAL_ETC/stack.env.new" "$PAL_ETC/stack.env"
+
+# ---- 6. systemd units: firewall and stack come back after every boot --------------------------
+install -m 0644 "$HERE/systemd/pal-firewall.service" /etc/systemd/system/pal-firewall.service
+install -m 0644 "$HERE/systemd/pal-stack.service" /etc/systemd/system/pal-stack.service
+systemctl daemon-reload
+systemctl enable pal-firewall.service pal-stack.service >/dev/null 2>&1
+
+# ---- 7. build and start, only when something changed -----------------------------------------
+fingerprint="$( (cat "$COMPOSE_FILE" "$PAL_ETC/stack.env" "$HERE/patches/patches.json"; find "$HERE/gateway" -type f -print0 | sort -z | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1)"
+running="$(dc ps --status running --services 2>/dev/null | sort | tr '\n' ' ' || true)"
+if [ "$FIRST_RUN" -eq 0 ] && [ "$(cat "$PAL_VAR/stack.fingerprint")" = "$fingerprint" ] && [ "$running" = "dashboard gateway mcp socket-proxy " ]; then
+  RESULT="unchanged"
+  log "Stack unchanged and running"
+else
+  RESULT="updated"
+  [ "$FIRST_RUN" -eq 1 ] && RESULT="created"
+  if ! docker image inspect "screenbox:c-${PAL_SCREENBOX_COMMIT:0:12}" >/dev/null 2>&1; then
+    log "Building the desktop image (several minutes on the first run)"
+    dc --profile build build desktop-image
+    docker tag screenbox:latest "screenbox:c-${PAL_SCREENBOX_COMMIT:0:12}"
+  fi
+  log "Building service images"
+  dc build socket-proxy mcp dashboard gateway
+  log "Starting the stack"
+  dc up -d --remove-orphans
+  printf '%s\n' "$fingerprint" >"$PAL_VAR/stack.fingerprint"
+fi
+bash "$HERE/firewall.sh"
+
+# ---- 8. operator account and first desktop ---------------------------------------------------
+log "Waiting for the console"
+retry 60 3 dc exec -T gateway python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/lab/healthz', timeout=3)" \
+  || fail "The console container did not become healthy. Run diagnose."
+if [ "$(gw_admin operator-status | awk -F= '$1 == "state" {print $2}')" = "missing" ]; then
+  umask 077
+  pw="$(tr -dc 'a-hj-km-np-z2-9' </dev/urandom | head -c 20 | sed -E 's/(.{5})(.{5})(.{5})(.{5})/\1-\2-\3-\4/')"
+  printf '%s\n' "$pw" >"$PAL_ETC/first-login"
+  umask 022
+  gw_admin ensure-operator --username "$PAL_OPERATOR_USERNAME" --password-file /dev/stdin <"$PAL_ETC/first-login"
+fi
+log "Waiting for the backend"
+retry 60 5 gw_admin health backend >/dev/null || fail "The backend did not become ready. Run diagnose."
+gw_admin ensure-desktop "$PAL_FIRST_DESKTOP"
+
+echo "PAL_SETUP_RESULT=$RESULT"

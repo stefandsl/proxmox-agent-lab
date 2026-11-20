@@ -73,13 +73,13 @@ else
   ko "published plan command (rc=$rc)"; sed -E 's/(Bearer )[A-Za-z0-9_]+/\1<redacted>/' "$T/1.log" | tail -15
 fi
 actual="$(sha256sum "$T/root/pal-bootstrap.sh" | cut -d' ' -f1)"
-[ "$actual" = "$LAUNCHER_SHA" ] && ok "downloaded launcher digest equals the published digest" || ko "launcher digest $actual"
-grep -q 'Payload verificato' "$T/1.log" && ok "launcher verified the payload digest before unpacking" || ko "payload verification line missing"
+if [ "$actual" = "$LAUNCHER_SHA" ]; then ok "downloaded launcher digest equals the published digest"; else ko "launcher digest $actual"; fi
+if grep -q 'Payload verificato' "$T/1.log"; then ok "launcher verified the payload digest before unpacking"; else ko "payload verification line missing"; fi
 cp "$T/root/pal-bootstrap.sh" "$T/good-bootstrap.sh"
 
 # 2. Second run reuses the verified release, no second download.
 bash -c "$(published "$PLAN_CMD")" >"$T/2.log" 2>&1
-grep -q 'gia presente e verificato' "$T/2.log" && ok "second run reuses the verified release" || ko "release not reused"
+if grep -q 'gia presente e verificato' "$T/2.log"; then ok "second run reuses the verified release"; else ko "release not reused"; fi
 
 # 3. Wrong token: nothing is executed.
 rm -rf "$T/root/pal-bootstrap.sh" "$T/sim"
@@ -150,13 +150,17 @@ fi
 rm -f "$T/root/.config/pal/github.curlrc"
 bash "$T/good-bootstrap.sh" --bundle "$REPO_DIR/releases/$VERSION/pal-payload.tar.gz" --simulate "$T/sim9" --inventory "$T/inventory.toml" plan >"$T/9.log" 2>&1
 rc=$?
-[ "$rc" -eq 0 ] && grep -q 'Piano di installazione' "$T/9.log" && ok "local bundle, intact: verified and executed without a credential" || { ko "intact bundle (rc=$rc)"; tail -5 "$T/9.log"; }
+if [ "$rc" -eq 0 ] && grep -q 'Piano di installazione' "$T/9.log"; then
+  ok "local bundle, intact: verified and executed without a credential"
+else
+  ko "intact bundle (rc=$rc)"; tail -5 "$T/9.log"
+fi
 
 # 10. Credential file with extra curl options is refused.
 printf 'header = "Authorization: Bearer %s"\nurl = "https://example.invalid/"\n' "$(cat "$TOKEN_FILE")" >"$T/root/.config/pal/github.curlrc"
 bash "$T/good-bootstrap.sh" --ref "$REF" --auth-file "$T/root/.config/pal/github.curlrc" --simulate "$T/sim10" --inventory "$T/inventory.toml" plan >"$T/10.log" 2>&1
 rc=$?
-[ "$rc" -eq 3 ] && ! ran_release_code "$T/10.log" && ok "credential file with extra curl options: refused (exit 3)" || ko "auth file injection (rc=$rc)"
+if [ "$rc" -eq 3 ] && ! ran_release_code "$T/10.log"; then ok "credential file with extra curl options: refused (exit 3)"; else ko "auth file injection (rc=$rc)"; fi
 
 # 11. Static checks on the launcher: no redirect following with credentials, no token in arguments.
 if ! grep -Eq -- '--location|(^|[^-])-L( |$)' "$T/good-bootstrap.sh" && grep -q -- '--max-redirs 0' "$T/good-bootstrap.sh"; then

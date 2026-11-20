@@ -1,0 +1,15 @@
+[Unit]
+Description=proxmox-agent-lab stack (backend, dashboard, console)
+After=docker.service pal-firewall.service network-online.target
+Requires=docker.service
+Wants=pal-firewall.service network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/docker compose -p pal --env-file /etc/pal/stack.env -f /opt/pal/current/guest/compose/docker-compose.yml up -d --remove-orphans
+ExecStop=/usr/bin/docker compose -p pal --env-file /etc/pal/stack.env -f /opt/pal/current/guest/compose/docker-compose.yml stop
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

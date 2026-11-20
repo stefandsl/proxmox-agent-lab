@@ -79,7 +79,7 @@
     const kind = el("div", { class: "kind" }, [
       el("span", {}, [
         el("strong", { text: d.resource_type_label }),
-        " nella VM " + d.host_vm + ". Non e una VM Proxmox.",
+        " nella VM " + d.host_vm + ". Non è una VM Proxmox.",
       ]),
     ]);
     const meta = el("div", { class: "actions" }, [
@@ -225,7 +225,7 @@
     $("key-secret").hidden = true;
     $("key-error").textContent = "";
     $("key-intro").textContent = "Desktop " + d.id + ". Endpoint per l'agente: " + window.location.origin + "/mcp. "
-      + (d.has_agent_key ? "La chiave attuale non si puo rileggere: se e andata persa, generarne una nuova (la precedente smette di funzionare)." : "Nessuna chiave ancora generata.");
+      + (d.has_agent_key ? "La chiave attuale non si può rileggere: se è andata persa, generarne una nuova (la precedente smette di funzionare)." : "Nessuna chiave ancora generata.");
     $("dlg-key").showModal();
   }
 

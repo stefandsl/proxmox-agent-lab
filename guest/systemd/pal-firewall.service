@@ -1,0 +1,13 @@
+[Unit]
+Description=proxmox-agent-lab firewall (console exposure and desktop isolation)
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /opt/pal/current/guest/firewall.sh
+
+[Install]
+WantedBy=multi-user.target docker.service
