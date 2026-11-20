@@ -26,3 +26,4 @@ evidence/raw/
 node_modules/
 playwright-report/
 test-results/
+!releases/**/manifest.json
