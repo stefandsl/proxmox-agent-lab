@@ -1,0 +1,16 @@
+{
+  "comment": "Changes applied to the verified upstream Screenbox tree before the images are built. Each one is an exact text replacement, checked by digest before and after. Screenbox is AGPL-3.0: these changes are AGPL-3.0 too (see NOTICE.md).",
+  "patches": [
+    {
+      "id": "0001-desktop-mounts-own-dossier-only",
+      "file": "src/screenbox/manager.py",
+      "sha256_before": "510d68c04763db78a889bdf8ee181aa504a6b50f10fb98b7486a385da58a10c7",
+      "sha256_after": "5efe6aa4f517c4c9f95f11f23a7d8ea0ca05361aef0287f3160c7b11b46bde4f",
+      "old": "\"-v\", f\"{data_volume}:/data/screenbox\",",
+      "new": "\"--mount\", f\"type=volume,source={data_volume},target=/data/screenbox/desktops/{desktop_id},volume-subpath=desktops/{desktop_id}\",",
+      "why": "Upstream 0.16.1 mounts the whole shared data volume read-write into every desktop. The desktop user has the same uid as the MCP server, so a shell in desktop A can read the snapshots and logs of desktop B and edit screenbox.db (agent keys, assignments). The lab requires that an agent scoped to A cannot reach B. A desktop only needs its own dossier (profile.json, recordings), so it now gets only that folder, at the same path.",
+      "evidence": "Source reading at commit 4ed01c4c: manager.py create() mounts data_volume at /data/screenbox; globals.py puts screenbox.db in config.base_dir; docker/mcp/Dockerfile and docker/Dockerfile both use uid 1000. Runtime check: guest/acceptance, test 'isolation.shared_volume'.",
+      "needs": "Docker Engine 26.0 or later (volume-subpath)."
+    }
+  ]
+}

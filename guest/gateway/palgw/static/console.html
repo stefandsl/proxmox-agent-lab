@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lab agenti</title>
+  <link rel="stylesheet" href="/lab/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">LA</span>
+      <h1>Lab agenti</h1>
+    </div>
+    <span class="context" id="context"></span>
+    <span class="spacer"></span>
+    <div class="user">
+      <span class="muted small" id="whoami"></span>
+      <button class="quiet" id="open-password" type="button">Password</button>
+      <button id="logout" type="button">Esci</button>
+    </div>
+  </header>
+
+  <main>
+    <div class="banner error" id="backend-error" role="alert" hidden></div>
+
+    <section aria-labelledby="desktops-title">
+      <div class="section-head">
+        <div>
+          <h2 id="desktops-title">Desktop</h2>
+          <p class="muted small" id="desktops-sub"></p>
+        </div>
+        <button class="primary" id="open-create" type="button">Crea desktop</button>
+      </div>
+      <div class="grid" id="desktops" aria-live="polite"></div>
+    </section>
+
+    <section aria-labelledby="vms-title">
+      <div class="section-head">
+        <div>
+          <h2 id="vms-title">Infrastruttura Proxmox</h2>
+          <p class="muted small">Macchine virtuali create dall'installer sul nodo. I desktop qui sopra girano dentro la VM applicazione.</p>
+        </div>
+      </div>
+      <div class="panel"><div class="table-wrap">
+        <table>
+          <thead><tr><th>VMID</th><th>Nome</th><th>Tipo di risorsa</th><th>Ruolo</th><th>Indirizzo</th></tr></thead>
+          <tbody id="vms"></tbody>
+        </table>
+      </div></div>
+    </section>
+
+    <section aria-labelledby="exports-title">
+      <div class="section-head">
+        <div>
+          <h2 id="exports-title">File esportati</h2>
+          <p class="muted small">Copie di <code>~/workspace</code> conservate fuori dai desktop. Restano dopo reset ed eliminazione.</p>
+        </div>
+      </div>
+      <div class="panel"><div class="table-wrap">
+        <table>
+          <thead><tr><th>File</th><th>Desktop</th><th>Data</th><th>Dimensione</th><th class="right">Azioni</th></tr></thead>
+          <tbody id="exports"></tbody>
+        </table>
+      </div></div>
+    </section>
+
+    <details class="legend">
+      <summary>Cosa fa ogni azione</summary>
+      <dl id="legend"></dl>
+    </details>
+  </main>
+
+  <footer><span id="release"></span> · <a href="/index.html" target="_blank" rel="noopener">Dashboard avanzata (Screenbox)</a></footer>
+
+  <dialog id="dlg-create" aria-labelledby="create-title">
+    <form method="dialog" id="create-form" novalidate>
+      <div class="dialog-body">
+        <h2 id="create-title">Crea desktop</h2>
+        <div id="create-fields" class="fields">
+          <label>Nome
+            <span class="hint">Lettere minuscole, cifre e trattini. Esempio: desk-2</span>
+            <input type="text" id="create-id" maxlength="31" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+          </label>
+          <label>Descrizione <span class="hint">Facoltativa. Aiuta a distinguere i desktop.</span>
+            <input type="text" id="create-label" maxlength="60" autocomplete="off">
+          </label>
+          <div class="field-error" id="create-error" role="alert"></div>
+        </div>
+        <div id="create-progress" hidden>
+          <ol class="steps" id="create-steps" aria-live="polite"></ol>
+          <div class="field-error" id="create-job-error" role="alert"></div>
+        </div>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" id="create-cancel">Annulla</button>
+        <button type="submit" class="primary" id="create-submit">Crea</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-key" aria-labelledby="key-title">
+    <div class="dialog-body">
+      <h2 id="key-title">Accesso agente</h2>
+      <p id="key-intro"></p>
+      <div class="secret" id="key-secret" hidden>
+        <strong>Chiave dell'agente (mostrata una sola volta)</strong>
+        <pre id="key-value"></pre>
+        <button type="button" id="key-copy">Copia la chiave</button>
+        <strong>Configurazione MCP</strong>
+        <pre id="key-config"></pre>
+      </div>
+      <p class="muted small">La chiave vale solo per questo desktop. Con questa chiave un agente non puo vedere ne usare gli altri desktop.</p>
+      <div class="field-error" id="key-error" role="alert"></div>
+    </div>
+    <div class="dialog-foot">
+      <button type="button" id="key-rotate" class="danger">Genera una nuova chiave</button>
+      <button type="button" id="key-close" class="primary">Chiudi</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-confirm" aria-labelledby="confirm-title">
+    <form method="dialog" id="confirm-form" novalidate>
+      <div class="dialog-body">
+        <h2 id="confirm-title"></h2>
+        <p id="confirm-text"></p>
+        <label class="check" id="confirm-export-row" hidden>
+          <input type="checkbox" id="confirm-export" checked>
+          <span>Prima esporta <code>~/workspace</code> tra i file esportati</span>
+        </label>
+        <label>Per confermare digitare il nome del desktop
+          <input type="text" id="confirm-input" autocomplete="off" autocapitalize="none" spellcheck="false">
+        </label>
+        <div id="confirm-progress" hidden>
+          <ol class="steps" id="confirm-steps" aria-live="polite"></ol>
+        </div>
+        <div class="field-error" id="confirm-error" role="alert"></div>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" id="confirm-cancel">Annulla</button>
+        <button type="submit" class="danger solid" id="confirm-submit"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-password" aria-labelledby="password-title">
+    <form method="dialog" id="password-form" novalidate>
+      <div class="dialog-body">
+        <h2 id="password-title">Cambia password</h2>
+        <p class="banner info" id="password-forced" hidden>Primo accesso: scegliere una password personale prima di continuare.</p>
+        <label>Password attuale
+          <input type="password" id="password-current" autocomplete="current-password" required>
+        </label>
+        <label>Nuova password <span class="hint">Almeno 12 caratteri.</span>
+          <input type="password" id="password-new" autocomplete="new-password" minlength="12" required>
+        </label>
+        <label>Ripeti la nuova password
+          <input type="password" id="password-repeat" autocomplete="new-password" minlength="12" required>
+        </label>
+        <div class="field-error" id="password-error" role="alert"></div>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" id="password-cancel">Annulla</button>
+        <button type="submit" class="primary">Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/lab/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Accesso - Lab agenti</title>
+  <link rel="stylesheet" href="/lab/static/style.css">
+</head>
+<body>
+  <div class="login-page">
+    <form class="login-card" id="login-form" autocomplete="on" novalidate>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">LA</span>
+        <h1>Lab agenti</h1>
+      </div>
+      <p class="muted">Accesso riservato all'operatore del lab.</p>
+      <label>Nome utente
+        <input type="text" id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+      </label>
+      <label>Password
+        <input type="password" id="password" name="password" autocomplete="current-password" required>
+      </label>
+      <div class="field-error" id="login-error" role="alert" aria-live="assertive"></div>
+      <button class="primary" type="submit" id="login-submit">Accedi</button>
+      <p class="muted small">Primo accesso: la password iniziale si legge dal nodo Proxmox con il comando <code>credentials</code> dell'installer.</p>
+    </form>
+  </div>
+  <script src="/lab/static/login.js"></script>
+</body>
+</html>

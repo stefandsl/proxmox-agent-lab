@@ -1,0 +1,158 @@
+"""Persistent state of the gateway: operator account, sessions, desktop to agent mapping.
+
+SQLite in the pal-data volume. Secrets are stored as hashes only: the operator
+password with scrypt, session tokens and agent keys with SHA-256.
+"""
+
+import hashlib
+import hmac
+import os
+import secrets
+import sqlite3
+import threading
+import time
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS operator (
+  username TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL,
+  must_change INTEGER NOT NULL DEFAULT 1, changed_at REAL
+);
+CREATE TABLE IF NOT EXISTS session (
+  token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, csrf TEXT NOT NULL,
+  created REAL NOT NULL, seen REAL NOT NULL, internal INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS desktop (
+  id TEXT PRIMARY KEY, label TEXT NOT NULL DEFAULT '', agent_id TEXT NOT NULL,
+  key_hash TEXT, key_created REAL, created REAL NOT NULL, baseline_at REAL
+);
+CREATE TABLE IF NOT EXISTS export (
+  name TEXT PRIMARY KEY, desktop_id TEXT NOT NULL, created REAL NOT NULL, bytes INTEGER NOT NULL, note TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS audit (
+  ts REAL NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT ''
+);
+"""
+
+SESSION_IDLE = 12 * 3600
+SESSION_MAX = 7 * 86400
+SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32}
+
+
+def sha256(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _scrypt(password, salt):
+    return hashlib.scrypt(password.encode("utf-8"), salt=salt, **SCRYPT)
+
+
+class Store:
+    def __init__(self, path):
+        self.path = path
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.executescript(SCHEMA)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+    def _x(self, sql, args=()):
+        with self._lock:
+            return self._conn.execute(sql, args).fetchall()
+
+    # ---- operator -----------------------------------------------------------
+    def operator(self):
+        rows = self._x("SELECT username, must_change, changed_at FROM operator LIMIT 1")
+        return dict(rows[0]) if rows else None
+
+    def set_password(self, username, password, must_change):
+        salt = secrets.token_bytes(16)
+        self._x("DELETE FROM operator")
+        self._x("INSERT INTO operator(username, salt, hash, must_change, changed_at) VALUES(?,?,?,?,?)",
+                (username, salt, _scrypt(password, salt), 1 if must_change else 0, None if must_change else time.time()))
+
+    def check_password(self, username, password):
+        rows = self._x("SELECT salt, hash FROM operator WHERE username=?", (username,))
+        if not rows:
+            _scrypt(password, b"0" * 16)  # same work for an unknown user
+            return False
+        return hmac.compare_digest(_scrypt(password, rows[0]["salt"]), rows[0]["hash"])
+
+    # ---- sessions -----------------------------------------------------------
+    def new_session(self, username, internal=False):
+        token = secrets.token_urlsafe(32)
+        now = time.time()
+        self._x("INSERT INTO session(token_hash, username, csrf, created, seen, internal) VALUES(?,?,?,?,?,?)",
+                (sha256(token), username, secrets.token_urlsafe(24), now, now, 1 if internal else 0))
+        return token
+
+    def session(self, token):
+        if not token:
+            return None
+        rows = self._x("SELECT * FROM session WHERE token_hash=?", (sha256(token),))
+        if not rows:
+            return None
+        row, now = dict(rows[0]), time.time()
+        limit = 300 if row["internal"] else SESSION_IDLE
+        if now - row["seen"] > limit or now - row["created"] > SESSION_MAX:
+            self.end_session(token)
+            return None
+        if now - row["seen"] > 60:
+            self._x("UPDATE session SET seen=? WHERE token_hash=?", (now, row["token_hash"]))
+        return row
+
+    def end_session(self, token):
+        self._x("DELETE FROM session WHERE token_hash=?", (sha256(token),))
+
+    def end_all_sessions(self):
+        self._x("DELETE FROM session")
+
+    # ---- desktops -----------------------------------------------------------
+    def desktops(self):
+        return {r["id"]: dict(r) for r in self._x("SELECT * FROM desktop ORDER BY created")}
+
+    def desktop(self, desktop_id):
+        rows = self._x("SELECT * FROM desktop WHERE id=?", (desktop_id,))
+        return dict(rows[0]) if rows else None
+
+    def upsert_desktop(self, desktop_id, label, agent_id):
+        if self.desktop(desktop_id):
+            self._x("UPDATE desktop SET agent_id=? WHERE id=?", (agent_id, desktop_id))
+            if label:
+                self._x("UPDATE desktop SET label=? WHERE id=?", (label, desktop_id))
+        else:
+            now = time.time()
+            self._x("INSERT INTO desktop(id, label, agent_id, created, baseline_at) VALUES(?,?,?,?,?)", (desktop_id, label or "", agent_id, now, now))
+
+    def set_key(self, desktop_id, key):
+        self._x("UPDATE desktop SET key_hash=?, key_created=? WHERE id=?", (sha256(key), time.time(), desktop_id))
+
+    def mark_baseline(self, desktop_id):
+        self._x("UPDATE desktop SET baseline_at=? WHERE id=?", (time.time(), desktop_id))
+
+    def remove_desktop(self, desktop_id):
+        self._x("DELETE FROM desktop WHERE id=?", (desktop_id,))
+
+    def desktop_for_key(self, key):
+        rows = self._x("SELECT id FROM desktop WHERE key_hash=?", (sha256(key),))
+        return rows[0]["id"] if rows else None
+
+    # ---- exports and audit --------------------------------------------------
+    def add_export(self, name, desktop_id, size, note=""):
+        self._x("INSERT OR REPLACE INTO export(name, desktop_id, created, bytes, note) VALUES(?,?,?,?,?)", (name, desktop_id, time.time(), size, note))
+
+    def exports(self):
+        return [dict(r) for r in self._x("SELECT * FROM export ORDER BY created DESC")]
+
+    def remove_export(self, name):
+        self._x("DELETE FROM export WHERE name=?", (name,))
+
+    def audit(self, actor, action, target="", detail=""):
+        self._x("INSERT INTO audit(ts, actor, action, target, detail) VALUES(?,?,?,?,?)", (time.time(), actor, action, target, str(detail)[:500]))
+
+    def audit_tail(self, limit=50):
+        return [dict(r) for r in self._x("SELECT * FROM audit ORDER BY ts DESC LIMIT ?", (limit,))]

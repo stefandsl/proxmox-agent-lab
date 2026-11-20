@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Desktop - Lab agenti</title>
+  <link rel="stylesheet" href="/lab/static/style.css">
+</head>
+<body>
+  <div class="viewer">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">LA</span>
+        <h1 id="view-title">Desktop</h1>
+      </div>
+      <span class="context">Stessa sessione che vede l'agente. Mouse e tastiera sono attivi: si puo prendere il controllo in ogni momento.</span>
+      <span class="spacer"></span>
+      <a class="button" href="/lab/">Torna alla dashboard</a>
+    </header>
+    <iframe id="view-frame" title="Schermo del desktop" allow="clipboard-read; clipboard-write"></iframe>
+  </div>
+  <script src="/lab/static/view.js"></script>
+</body>
+</html>
