@@ -42,16 +42,19 @@ die() {
 
 usage() {
   cat <<'EOF'
-Uso:  bash bootstrap.sh --ref <commit> [opzioni] <comando> [opzioni del comando]
+Uso:  bash bootstrap.sh --ref <commit> [opzioni] [comando] [opzioni del comando]
+
+Senza comando parte la modalita guidata: poche domande, il piano, poi l'installazione.
 
 Comandi:
+  guided        modalita guidata (predefinita)
   plan          mostra cosa verrebbe fatto. Non modifica nulla.
   install       esegue il piano:  install --plan-id <id> --yes
   status        stato delle VM e dei servizi
   diagnose      rapporto di diagnosi (sola lettura)
   credentials   come fare il primo accesso alla dashboard
   rollback      anteprima o esecuzione:  rollback --mode last|disposable|purge [--apply]
-  init          crea l'inventario con domande guidate
+  init          scrive solo l'inventario, con le domande guidate
   verify        scarica e verifica il rilascio, poi si ferma
 
 Opzioni:
@@ -78,11 +81,15 @@ while [ "$#" -gt 0 ]; do
     *) break ;;
   esac
 done
-[ "$#" -ge 1 ] || { usage; exit "$EXIT_BAD_INPUT"; }
-COMMAND="$1"
-shift
+# No command: guided mode (questions, plan, install), like a community helper script.
+if [ "$#" -ge 1 ]; then
+  COMMAND="$1"
+  shift
+else
+  COMMAND="guided"
+fi
 case "$COMMAND" in
-  plan | install | status | diagnose | credentials | rollback | init | verify | version) ;;
+  guided | plan | install | status | diagnose | credentials | rollback | init | verify | version) ;;
   *) die "$EXIT_BAD_INPUT" "Comando sconosciuto: $COMMAND  (vedi --help)" ;;
 esac
 

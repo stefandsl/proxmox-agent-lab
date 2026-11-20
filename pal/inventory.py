@@ -137,7 +137,10 @@ def parse(text):
     gw = _ip(p, "network.gateway", net["gateway"]) if net["gateway"] else None
     if gw is not None and net["net"] is not None:
         _check(p, gw in net["net"], "network.gateway: non appartiene a network.cidr")
-    net["dns"] = rd.get("network.dns", list, [net["gateway"]] if net["gateway"] else [], required=False)
+    net["dns"] = rd.get("network.dns", list, ["1.1.1.1", "9.9.9.9"], required=False)
+    net["managed"] = rd.get("network.managed", bool, False, required=False)
+    net["uplink"] = rd.get("network.uplink", str, inv["management_bridge"], required=False)
+    _check(p, bool(IFACE_RE.match(net["uplink"] or "x" * 20)), "network.uplink: nome di interfaccia non valido")
     for i, item in enumerate(net["dns"]):
         if not isinstance(item, str):
             p.append("network.dns[%d]: deve essere una stringa" % i)
@@ -153,6 +156,7 @@ def parse(text):
         "vm_disks": rd.get("storage.vm_disks", str, ""),
         "snippets": rd.get("storage.snippets", str, ""),
         "image_cache": rd.get("storage.image_cache", str, "/var/lib/proxmox-agent-lab/cache", required=False),
+        "enable_snippets": rd.get("storage.enable_snippets", bool, False, required=False),
     }
     for key in ("vm_disks", "snippets"):
         _check(p, bool(STORAGE_RE.match(inv["storage"][key] or " ")), "storage.%s: nome di storage non valido" % key)
@@ -183,9 +187,9 @@ def parse(text):
     _check(p, app["disk_gb"] >= 32, "vm.app.disk_gb: minimo 32")
 
     acc = {}
-    acc["operator_ssh_public_key"] = rd.get("access.operator_ssh_public_key", str, "").strip()
-    _check(p, bool(SSH_KEY_RE.match(acc["operator_ssh_public_key"])),
-           "access.operator_ssh_public_key: incollare una chiave pubblica SSH su una riga (ssh-ed25519 AAAA...)")
+    acc["operator_ssh_public_key"] = rd.get("access.operator_ssh_public_key", str, "", required=False).strip()
+    _check(p, not acc["operator_ssh_public_key"] or bool(SSH_KEY_RE.match(acc["operator_ssh_public_key"])),
+           "access.operator_ssh_public_key: incollare una chiave pubblica SSH su una riga (ssh-ed25519 AAAA...) oppure lasciare vuoto")
     acc["operator_username"] = rd.get("access.operator_username", str, "operator", required=False)
     _check(p, bool(USER_RE.match(acc["operator_username"])), "access.operator_username: nome utente non valido")
     acc["console_port"] = rd.get("access.console_port", int, 8080, required=False)

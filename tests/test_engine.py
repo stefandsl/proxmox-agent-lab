@@ -110,12 +110,12 @@ class Lab:
     def state(self):
         return self.sim._load()
 
-    def run(self, *args, release="rel-1", extra_global=()):
+    def run(self, *args, release="rel-1", extra_global=(), ui=None):
         out, err = io.StringIO(), io.StringIO()
         argv = ["--simulate", self.dir, "--inventory", self.inventory, "--lock", self.lock, "--payload", self.payload,
                 "--release", release, *extra_global, *args]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(argv)
+            code = cli.main(argv, ui=ui)
         return code, out.getvalue() + err.getvalue()
 
     def plan_id(self, release="rel-1"):

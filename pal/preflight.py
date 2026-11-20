@@ -5,6 +5,7 @@ import ipaddress
 import json
 
 from . import inventory as inv_mod
+from . import nodeprep
 
 GIB = 1024 ** 3
 MIB = 1024 ** 2
@@ -58,6 +59,12 @@ def collect_facts(pve, inv, is_root):
                 "has_disk": "scsi0" in cfg, "has_cloudinit": any("cloudinit" in str(cfg.get(k, "")) for k in ("ide2", "ide0", "scsi1")),
                 "cicustom": cfg.get("cicustom", ""), "net0": cfg.get("net0", ""),
             }
+    facts["network_pending"] = pve.r.run(["test", "-e", pve.r.interfaces_path + ".new"]).ok
+    try:
+        with open(pve.r.interfaces_path, "r", encoding="utf-8") as fh:
+            facts["interfaces_text"] = fh.read()
+    except OSError:
+        facts["interfaces_text"] = ""
     facts["ping"] = {}
     for vm in inv["vms"]:
         if vm["ip"] and vm["vmid"] not in guests:
@@ -118,9 +125,12 @@ def evaluate(inv, facts, manifest):
         out.append(_finding("block", "E_MGMT_BRIDGE_UNKNOWN", "Il bridge di gestione '%s' non esiste su questo nodo." % mgmt,
                             "Correggere target.management_bridge con il bridge che porta l'IP di gestione."))
     lab = nets.get(bridge)
-    if lab is None or lab.get("type") not in ("bridge", "OVSBridge"):
+    if lab is None and inv["network"]["managed"]:
+        for level, code, message, hint in nodeprep.bridge_findings(inv, facts):
+            out.append(_finding(level, code, message, hint))
+    elif lab is None or lab.get("type") not in ("bridge", "OVSBridge"):
         out.append(_finding("block", "E_BRIDGE_MISSING", "Il bridge del lab '%s' non esiste." % bridge,
-                            "Creare il bridge isolato (vedi README.it.md, sezione Prerequisiti di rete)."))
+                            "Impostare network.managed = true per farlo creare all'installer, oppure crearlo a mano (README.it.md, Prerequisiti di rete)."))
     else:
         if bridge in facts["default_route_devices"] or lab.get("gateway"):
             out.append(_finding("block", "E_BRIDGE_PRODUCTION_ROUTE",
@@ -140,7 +150,10 @@ def evaluate(inv, facts, manifest):
     if disks is None or "images" not in str(disks.get("content", "")).split(","):
         out.append(_finding("block", "E_STORAGE_DISKS", "Lo storage '%s' non esiste o non accetta dischi VM (content images)." % inv["storage"]["vm_disks"],
                             "Scegliere uno storage con contenuto 'images' (pvesm status)."))
-    if snip is None or "snippets" not in str(snip.get("content", "")).split(","):
+    snippets_ok = snip is not None and "snippets" in str(snip.get("content", "")).split(",")
+    if not snippets_ok and inv["storage"]["enable_snippets"] and snip is not None and snip.get("type") in nodeprep.SNIPPET_CAPABLE:
+        pass  # the plan lists this as a change to the node
+    elif not snippets_ok:
         out.append(_finding("block", "E_STORAGE_SNIPPETS", "Lo storage '%s' non accetta snippet cloud-init." % inv["storage"]["snippets"],
                             "Abilitare gli snippet: pvesm set %s --content %s,snippets"
                             % (inv["storage"]["snippets"], (snip or {}).get("content", "iso,vztmpl,backup"))))
@@ -206,7 +219,26 @@ def _bridge_ip(net):
 def node_lab_ip(inv, facts):
     lab = facts.get("networks", {}).get(inv["network"]["bridge"])
     ip = _bridge_ip(lab) if lab else None
+    if ip is None and lab is None and inv["network"]["managed"]:
+        return inv["network"]["gateway"]  # the bridge the installer will create
     return str(ip) if ip else ""
+
+
+def node_changes(inv, facts):
+    """Changes to the node itself that this inventory asks for and that are still to do."""
+    out = []
+    if facts.get("hostname") != inv["node"]:
+        return out
+    net = inv["network"]
+    if net["managed"] and net["bridge"] not in facts["networks"]:
+        out.append({"kind": "bridge", "text": "CREA il bridge isolato %s (%s/%d, nessuna porta fisica) con uscita NAT verso %s. "
+                    "Aggiunge un blocco marcato a /etc/network/interfaces e attiva solo il nuovo bridge."
+                    % (net["bridge"], net["gateway"], net["net"].prefixlen, net["uplink"])})
+    snip = facts["storages"].get(inv["storage"]["snippets"])
+    if inv["storage"]["enable_snippets"] and snip is not None and "snippets" not in str(snip.get("content", "")).split(","):
+        out.append({"kind": "snippets", "text": "ABILITA il contenuto 'snippets' sullo storage %s (oggi: %s)."
+                    % (inv["storage"]["snippets"], snip.get("content", ""))})
+    return out
 
 
 def build_plan(inv, facts, manifest, findings, release):
@@ -238,10 +270,12 @@ def build_plan(inv, facts, manifest, findings, release):
         "node": facts["hostname"], "cluster": facts["cluster"], "pve": facts["pve_version"],
         "deployment_id": (manifest or {}).get("deployment_id", ""),
         "actions": [(a["verb"], a["vmid"]) for a in actions],
+        "node_changes": [c["kind"] for c in node_changes(inv, facts)],
         "blocks": sorted(f["code"] for f in findings if f["level"] == "block"),
     }
     plan_id = hashlib.sha256(json.dumps(seed, sort_keys=True).encode()).hexdigest()[:16]
     return {"plan_id": plan_id, "blocked": blocked, "actions": actions, "totals": totals, "findings": findings,
+            "node_changes": node_changes(inv, facts),
             "node": facts["hostname"], "pve": facts.get("pve_version_raw", ""), "release": release,
             "bridge": inv["network"]["bridge"], "cidr": inv["network"]["cidr"],
             "storage": inv["storage"]["vm_disks"], "node_lab_ip": node_lab_ip(inv, facts)}
@@ -259,6 +293,11 @@ def render_plan(plan, simulated=False):
     lines.append("  Nodo: %s   (%s)" % (plan["node"], plan["pve"]))
     lines.append("  Rilascio: %s" % plan["release"])
     lines.append("  Rete del lab: bridge %s, %s   Storage dischi: %s" % (plan["bridge"], plan["cidr"], plan["storage"]))
+    if plan.get("node_changes"):
+        lines.append("")
+        lines.append("Modifiche al nodo (richieste dall'inventario, annullabili con rollback --mode purge):")
+        for change in plan["node_changes"]:
+            lines.append("  * %s" % change["text"])
     lines.append("")
     lines.append("Risorse Proxmox (tipo: macchina virtuale QEMU):")
     for a in plan["actions"]:

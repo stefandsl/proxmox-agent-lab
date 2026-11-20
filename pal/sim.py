@@ -14,7 +14,22 @@ import uuid
 
 from .backend import Result
 
-MUTATING = ("qm",)
+MUTATING = ("qm", "ifup", "ifdown")
+DEFAULT_INTERFACES = """auto lo
+iface lo inet loopback
+
+iface eno1 inet manual
+
+auto vmbr0
+iface vmbr0 inet static
+\taddress 192.168.1.10/24
+\tgateway 192.168.1.1
+\tbridge-ports eno1
+\tbridge-stp off
+\tbridge-fd 0
+
+source /etc/network/interfaces.d/*
+"""
 
 
 def _read(path):
@@ -53,9 +68,14 @@ class SimRunner:
         self.dir = directory
         self.state_path = os.path.join(directory, "pve.json")
         self.ops_path = os.path.join(directory, "ops.jsonl")
+        self.interfaces_path = os.path.join(directory, "network-interfaces")
+        self.sbin_dir = os.path.join(directory, "sbin")
         os.makedirs(directory, exist_ok=True)
         if not os.path.isfile(self.state_path):
             self._save(default_state())
+        if not os.path.isfile(self.interfaces_path):
+            with open(self.interfaces_path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(DEFAULT_INTERFACES)
 
     # ------------------------------------------------------------- storage
     def _load(self):
@@ -76,7 +96,8 @@ class SimRunner:
 
     def _record(self, argv, rc):
         with open(self.ops_path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"argv": argv, "rc": rc, "mutating": argv[0] in MUTATING}) + "\n")
+            mutating = argv[0] in MUTATING or argv[:2] == ["pvesm", "set"]
+            fh.write(json.dumps({"argv": argv, "rc": rc, "mutating": mutating}) + "\n")
 
     # --------------------------------------------------------------- faults
     def _fault(self, state, argv):
@@ -133,6 +154,30 @@ class SimRunner:
             return Result(0, state.get("ip_forward", "1") + "\n")
         return Result(1, "", "cat: not simulated")
 
+    def _cmd_test(self, state, args, fault):
+        return Result(0 if len(args) == 2 and args[0] == "-e" and os.path.exists(args[1]) else 1)
+
+    def _cmd_ifup(self, state, args, fault):
+        name = args[-1]
+        text = _read(self.interfaces_path)
+        match = re.search(r"^iface %s inet static\n((?:\t.*\n)+)" % re.escape(name), text, re.M)
+        address = re.search(r"address (\S+)", match.group(1)) if match else None
+        if not address:
+            return Result(1, "", "ifup: unknown interface %s" % name)
+        helper = re.search(r"post-up (\S+) up", match.group(1))
+        if helper and not os.path.isfile(helper.group(1)):
+            return Result(1, "", "ifup: post-up helper missing")
+        state["networks"] = [n for n in state["networks"] if n["iface"] != name]
+        state["networks"].append({"iface": name, "type": "bridge", "active": 1, "address": address.group(1).split("/")[0], "cidr": address.group(1)})
+        state["pingable"].append(address.group(1).split("/")[0])
+        self._save(state)
+        return Result(0)
+
+    def _cmd_ifdown(self, state, args, fault):
+        state["networks"] = [n for n in state["networks"] if n["iface"] != args[-1]]
+        self._save(state)
+        return Result(0)
+
     def _cmd_ip(self, state, args, fault):
         return Result(0, json.dumps([{"dst": "default", "dev": state["default_route_dev"], "gateway": "192.168.1.1"}]))
 
@@ -158,6 +203,11 @@ class SimRunner:
             if state["cluster"]:
                 items.insert(0, {"type": "cluster", "name": state["cluster"], "nodes": 1, "quorate": 1})
             return Result(0, json.dumps(items))
+        if path == "/cluster/nextid":
+            vmid = 100
+            while str(vmid) in state["vms"]:
+                vmid += 1
+            return Result(0, json.dumps(str(vmid)))
         if path == "/cluster/resources":
             return Result(0, json.dumps(self._resources(state)))
         if path == "/nodes/%s/status" % node:
@@ -196,6 +246,13 @@ class SimRunner:
             if path is None:
                 return Result(255, "", "unable to parse volume ID or storage does not support snippets '%s'" % args[1])
             return Result(0, path + "\n")
+        if len(args) == 4 and args[0] == "set" and args[2] == "--content":
+            store = self._storage(state, args[1])
+            if store is None:
+                return Result(255, "", "storage '%s' does not exist" % args[1])
+            store["content"] = args[3]
+            self._save(state)
+            return Result(0)
         return Result(1, "", "pvesm: not simulated")
 
     # ------------------------------------------------------------ local io

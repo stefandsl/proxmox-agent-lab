@@ -31,6 +31,8 @@ class Result:
 
 class LiveRunner:
     simulated = False
+    interfaces_path = "/etc/network/interfaces"
+    sbin_dir = "/usr/local/sbin"
 
     def run(self, argv, input_text=None, timeout=120):
         env = dict(os.environ, LC_ALL="C", LANG="C")

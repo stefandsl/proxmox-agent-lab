@@ -6,7 +6,7 @@ import os
 import sys
 import uuid
 
-from . import __version__, inventory, ops, preflight
+from . import __version__, guided, inventory, ops, preflight, term
 from .backend import LiveRunner, Pve
 from .errors import (EXIT_BLOCKED, EXIT_INTERNAL, EXIT_NAMES, EXIT_OK, BadInput, Blocked, PalError, PermissionProblem)
 from .provision import Installer
@@ -46,8 +46,8 @@ def build_parser():
     rb.add_argument("--apply", action="store_true", help="esegue. Senza questa opzione mostra solo l'anteprima.")
     rb.add_argument("--erase-user-data", action="store_true", help="conferma la cancellazione definitiva dei dati utente")
     rb.add_argument("--confirm", default="", help="nome dell'installazione, obbligatorio con --mode purge --apply")
-    init = sub.add_parser("init", help="crea l'inventario con domande guidate")
-    init.add_argument("--force", action="store_true")
+    sub.add_parser("guided", help="modalita guidata: domande, piano, installazione")
+    sub.add_parser("init", help="scrive solo l'inventario, con le stesse domande della modalita guidata")
     sub.add_parser("version")
     return p
 
@@ -135,14 +135,68 @@ def cmd_install(args):
             if answer != inv["node"]:
                 _say("Conferma non valida. Nessuna modifica eseguita.")
                 return EXIT_BLOCKED
-        _say("")
-        _say("Esecuzione del piano %s ..." % plan["plan_id"])
-        sleep = (lambda s: None) if runner.simulated else None
-        installer = Installer(pve, inv, state, args.release, lock, args.payload, **({"sleep": sleep} if sleep else {}))
-        results = installer.run(facts)
+        results = _execute(args, runner, pve, inv, state, lock, facts, plan)
+    _handover(inv, state, facts, results)
+    return EXIT_OK
+
+
+def _execute(args, runner, pve, inv, state, lock, facts, plan):
+    _say("")
+    _say(term.title("Esecuzione del piano %s ..." % plan["plan_id"]))
+    sleep = (lambda s: None) if runner.simulated else None
+    installer = Installer(pve, inv, state, args.release, lock, args.payload, **({"sleep": sleep} if sleep else {}))
+    return installer.run(facts)
+
+
+def _handover(inv, state, facts, results):
     mgmt = facts["networks"].get(inv["management_bridge"], {})
     node_address = mgmt.get("address") or facts["hostname"]
     _say(ops.handover(inv, state, results, node_address, os.environ.get("PAL_ENTRY", "pal")))
+
+
+def cmd_guided(args):
+    """One command for the whole job, in the style of the Proxmox community helper scripts."""
+    runner = _runner(args)
+    _say(term.header())
+    if runner.simulated:
+        _say("*** SIMULAZIONE: nodo simulato in %s. Nessun Proxmox reale viene letto o modificato. ***" % args.simulate)
+    if not _is_root(runner):
+        raise PermissionProblem("Questo comando va eseguito come root sul nodo Proxmox.", hint="Aprire la shell root del nodo e ripetere il comando.")
+    if not args.payload or not os.path.isfile(args.payload):
+        raise BadInput("Payload del rilascio non trovato. Avviare l'installazione tramite bootstrap.sh.")
+    ui = getattr(args, "ui", None) or guided.pick_ui()
+    try:
+        guided.run(Pve(runner), args.inventory, ui)
+    except guided.Cancelled:
+        _say("Annullato. Nessuna modifica eseguita.")
+        return EXIT_OK
+    if args.command == "init":
+        _say("Inventario scritto in %s. Passo successivo: plan." % args.inventory)
+        return EXIT_OK
+    inv = inventory.load(args.inventory)
+    pve = Pve(runner)
+    if runner.simulated and args.state_root == DEFAULT_STATE_ROOT:
+        args.state_root = os.path.join(args.simulate, "state")
+    state = State(args.state_root, inv["deployment"])
+    try:
+        with open(args.lock, "r", encoding="utf-8") as fh:
+            lock = json.load(fh)
+    except (OSError, ValueError) as err:
+        raise BadInput("Lockfile delle dipendenze non leggibile (%s): %s" % (args.lock, err))
+    with state.lock():
+        facts, plan = _plan(pve, inv, state, runner, args.release)
+        _say(preflight.render_plan(plan, runner.simulated))
+        if plan["blocked"]:
+            return EXIT_BLOCKED
+        try:
+            go = ui.yesno("Il piano e pronto (id %s).\nProcedere con l'installazione?" % plan["plan_id"], True)
+        except guided.Cancelled:
+            go = False
+        if not go:
+            _say("Installazione non avviata. Per eseguirla piu tardi: install --plan-id %s --yes" % plan["plan_id"])
+            return EXIT_OK
+        results = _execute(args, runner, pve, inv, state, lock, facts, plan)
+    _handover(inv, state, facts, results)
     return EXIT_OK
 
 
@@ -187,95 +241,13 @@ def cmd_rollback(args):
     return EXIT_OK
 
 
-def cmd_init(args):
-    runner = _runner(args)
-    if os.path.exists(args.inventory) and not args.force:
-        raise BadInput("%s esiste gia. Usare --force per sovrascriverlo." % args.inventory)
-    if not sys.stdin.isatty():
-        raise BadInput("'init' pone domande: serve un terminale interattivo. In alternativa copiare inventory.example.toml.")
-    pve = Pve(runner)
-    pve.version()
-    node = pve.hostname()
-    cluster, _ = pve.cluster()
-    nets = [n for n in pve.networks(node) if n.get("type") in ("bridge", "OVSBridge")]
-    stores = pve.storages(node)
-    route = pve.default_route_devices()
-
-    def ask(question, default):
-        answer = input("%s [%s]: " % (question, default)).strip()
-        return answer or str(default)
-
-    _say("Nodo rilevato: %s   cluster: %s" % (node, cluster or "(nessuno)"))
-    _say("Bridge: " + ", ".join("%s%s" % (n["iface"], " (rotta di default)" if n["iface"] in route else "") for n in nets))
-    mgmt = route[0] if route else (nets[0]["iface"] if nets else "vmbr0")
-    lab_default = next((n["iface"] for n in nets if n["iface"] not in route and not n.get("gateway")), "vmbr1")
-    bridge = ask("Bridge isolato del lab", lab_default)
-    lab = next((n for n in nets if n["iface"] == bridge), {})
-    gw = lab.get("address", "10.77.0.1")
-    cidr_default = "%s.0/24" % ".".join(gw.split(".")[:3])
-    cidr = ask("Rete del lab (CIDR)", cidr_default)
-    gateway = ask("Gateway del lab", gw)
-    app_ip = ask("IP della VM applicazione", "%s.10" % ".".join(gateway.split(".")[:3]))
-    _say("Storage: " + ", ".join("%s (%s)" % (s["storage"], s.get("content", "")) for s in stores))
-    disks = ask("Storage per i dischi VM", next((s["storage"] for s in stores if "images" in s.get("content", "")), "local-lvm"))
-    snippets = ask("Storage per gli snippet cloud-init", next((s["storage"] for s in stores if "snippets" in s.get("content", "")), "local"))
-    vmid = ask("VMID della VM applicazione", 9100)
-    key = ask("Chiave pubblica SSH dell'operatore (una riga)", "")
-    user = ask("Nome utente per la dashboard", "operator")
-    text = INVENTORY_TEMPLATE % {"node": node, "cluster": cluster, "mgmt": mgmt, "bridge": bridge, "cidr": cidr, "gateway": gateway,
-                                 "disks": disks, "snippets": snippets, "vmid": vmid, "ip": app_ip, "key": key, "user": user}
-    inventory.parse(text)
-    with open(args.inventory, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    _say("Inventario scritto in %s. Passo successivo: plan." % args.inventory)
-    return EXIT_OK
-
-
-INVENTORY_TEMPLATE = """# Inventario del lab. Generato da 'init'. Non contiene segreti.
-[deployment]
-name = "lab"
-
-[target]
-node = "%(node)s"
-cluster = "%(cluster)s"
-management_bridge = "%(mgmt)s"
-
-[network]
-bridge = "%(bridge)s"
-cidr = "%(cidr)s"
-gateway = "%(gateway)s"
-dns = ["%(gateway)s"]
-mode = "static"
-
-[storage]
-vm_disks = "%(disks)s"
-snippets = "%(snippets)s"
-
-[vm.app]
-vmid = %(vmid)s
-name = "pal-app"
-ip = "%(ip)s"
-cores = 4
-memory_mb = 8192
-disk_gb = 64
-
-[access]
-operator_ssh_public_key = "%(key)s"
-operator_username = "%(user)s"
-
-[desktops]
-max = 3
-memory_mb = 2048
-first_desktop_id = "desk-1"
-"""
-
-
 COMMANDS = {"plan": cmd_plan, "install": cmd_install, "status": cmd_status, "diagnose": cmd_diagnose,
-            "credentials": cmd_credentials, "rollback": cmd_rollback, "init": cmd_init}
+            "credentials": cmd_credentials, "rollback": cmd_rollback, "init": cmd_guided, "guided": cmd_guided}
 
 
-def main(argv=None):
+def main(argv=None, ui=None):
     args = build_parser().parse_args(argv)
+    args.ui = ui
     if args.command == "version":
         _say("proxmox-agent-lab %s (rilascio %s)" % (__version__, args.release))
         return EXIT_OK

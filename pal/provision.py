@@ -11,7 +11,7 @@ import re
 import time
 import uuid
 
-from . import preflight
+from . import nodeprep, preflight, term
 from .errors import Blocked, IntegrityFailed, NotReady, ProvisionFailed
 from .integrity import file_digest, tree_sha256
 from .state import write_private
@@ -58,7 +58,7 @@ class Installer:
 
     def _note(self, kind, what, outcome, detail=""):
         self.results.append({"kind": kind, "what": what, "outcome": outcome, "detail": detail})
-        _log("  [%s] %s %s%s" % (outcome.upper(), kind, what, (": " + detail) if detail else ""))
+        _log(term.step("[%s] %s %s%s" % (outcome.upper(), kind, what, (": " + detail) if detail else "")))
 
     def _save(self):
         self.state.save(self.manifest)
@@ -82,6 +82,7 @@ class Installer:
         self._save()
         self._reconcile_journal(facts)
         try:
+            self._prepare_node(facts)
             self._keys()
             image = self._acquire_image()
             upstream = self._acquire_upstream()
@@ -118,12 +119,29 @@ class Installer:
                     self.manifest["vms"].setdefault(str(vmid), {"vmid": vmid, "name": rec.get("name", ""), "role": rec.get("role", ""),
                                                                "created_by_run": rec.get("run")})
                     self._journal(step, "done", target=target, note="adopted after interrupted run")
-                    _log("  [RIPRESA] la VM %d esisteva gia da un'esecuzione interrotta: viene adottata." % vmid)
+                    _log(term.warn("[RIPRESA] la VM %d esisteva gia da un'esecuzione interrotta: viene adottata." % vmid))
                 else:
                     self._journal(step, "abandoned", target=target, note="nothing was created")
             else:
                 self._journal(step, "abandoned", target=target, note="reconciled")
         self._save()
+
+    # ----------------------------------------------------------------- node
+    def _prepare_node(self, facts):
+        """Changes to the node that the inventory asked for. Each is shown in the plan first."""
+        net = self.inv["network"]
+        journal = lambda step, phase, **kw: self._journal(step, phase, **kw)  # noqa: E731
+        live = {n["iface"]: n for n in self.pve.networks(self.inv["node"])}
+        if net["managed"] and net["bridge"] not in live:
+            blocking = [f for f in nodeprep.bridge_findings(self.inv, dict(facts, networks=live)) if f[0] == "block"]
+            if blocking:
+                raise Blocked(blocking[0][2], hint=blocking[0][3])
+            nodeprep.create_bridge(self.pve, self.inv, self.state, self.manifest, journal)
+            self._note("nodo", "bridge isolato %s" % net["bridge"], "creata", "NAT verso %s, nessuna interfaccia esistente modificata" % net["uplink"])
+        store = {s["storage"]: s for s in self.pve.storages(self.inv["node"])}.get(self.inv["storage"]["snippets"])
+        if self.inv["storage"]["enable_snippets"] and store is not None and "snippets" not in str(store.get("content", "")).split(","):
+            nodeprep.enable_snippets(self.pve, self.inv, self.state, self.manifest, journal, store)
+            self._note("nodo", "snippet sullo storage %s" % self.inv["storage"]["snippets"], "creata", "contenuto precedente registrato")
 
     # ----------------------------------------------------------------- keys
     def _keys(self):
@@ -234,7 +252,7 @@ class Installer:
             "    lock_passwd: true",
             "    ssh_authorized_keys:",
             "      - %s" % installer_pub,
-            "      - %s" % self.inv["access"]["operator_ssh_public_key"],
+            *(["      - %s" % self.inv["access"]["operator_ssh_public_key"]] if self.inv["access"]["operator_ssh_public_key"] else []),
             "ssh_deletekeys: true",
             "ssh_genkeytypes: [ed25519]",
             "ssh_keys:",

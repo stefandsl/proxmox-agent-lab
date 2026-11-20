@@ -4,7 +4,7 @@ import os
 import shutil
 import time
 
-from . import preflight
+from . import nodeprep, preflight
 from .errors import BadInput, Blocked, PalError, RollbackIncomplete
 from .provision import CMD_CREDENTIALS, CMD_HEALTH, Installer
 
@@ -55,6 +55,14 @@ def rollback_plan(inv, state, facts, mode):
                 notes.append("L'ultima esecuzione non ha creato risorse e non ha cambiato rilascio: niente da annullare.")
     else:
         raise BadInput("Modalita di rollback sconosciuta: %s" % mode)
+    if mode == "purge":
+        for change in manifest.get("node_changes", []):
+            if change["kind"] == "bridge":
+                objects.append({"kind": "node-bridge", "change": change, "user_data": False, "owner": "owned",
+                                "reason": "bridge %s creato dall'installer (blocco in %s)" % (change["bridge"], change["interfaces"])})
+            elif change["kind"] == "snippets":
+                objects.append({"kind": "node-snippets", "change": change, "user_data": False, "owner": "owned",
+                                "reason": "contenuto 'snippets' abilitato dall'installer sullo storage %s" % change["storage"]})
     vmids = {o["vmid"] for o in objects if o["kind"] == "vm"}
     for item in manifest.get("files", []):
         if item.get("vmid") in vmids:
@@ -77,6 +85,8 @@ def render_rollback(plan, simulated=False):
                          % (RESOURCE_TYPE_VM, obj["vmid"], obj["name"], obj["role"], obj["status"], data, obj["reason"], mark))
         elif obj["kind"] == "file":
             lines.append("  - file %s (%s)" % (obj["path"], obj["reason"]))
+        elif obj["kind"].startswith("node-"):
+            lines.append("  - nodo: %s" % obj["reason"])
         else:
             lines.append("  - rilascio dello stack: da %s a %s (i dati dei desktop restano)" % (obj["from"], obj["to"]))
     if not plan["objects"]:
@@ -117,6 +127,14 @@ def rollback_apply(pve, inv, state, plan, erase_user_data, run_id):
                     os.unlink(obj["path"])
                 manifest["files"] = [f for f in manifest["files"] if f.get("path") != obj["path"]]
                 removed.append(obj)
+            elif obj["kind"] in ("node-bridge", "node-snippets"):
+                undo = nodeprep.remove_bridge if obj["kind"] == "node-bridge" else nodeprep.disable_snippets
+                problem = undo(pve, obj["change"])
+                if problem:
+                    failures.append(problem)
+                else:
+                    manifest["node_changes"] = [c for c in manifest.get("node_changes", []) if c != obj["change"]]
+                    removed.append(obj)
             elif obj["kind"] == "release":
                 helper = _shell(pve, inv, state)
                 res = helper.ssh(inv["vms"][0], "sudo /opt/pal/current/guest/release.sh previous", timeout=1800)
