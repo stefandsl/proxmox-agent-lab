@@ -1,0 +1,13 @@
+{
+  "commands": {
+    "credential": "install -d -m 700 /root/.config/pal && ( umask 077; read -rsp 'Token GitHub di sola lettura: ' T && echo && printf 'header = \"Authorization: Bearer %s\"\\n' \"$T\" > /root/.config/pal/github.curlrc )",
+    "install": "curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=8b18e63b21313ba916c80bd4a8d6ea724c21732f' && echo '950deafe03ecd0893cc5be3fdba4974a923639f18316112309b4690a2d01cee7  /root/pal-bootstrap.sh' | sha256sum --check --strict - \\\n  && bash /root/pal-bootstrap.sh --ref 8b18e63b21313ba916c80bd4a8d6ea724c21732f install --plan-id ID_DEL_PIANO --yes",
+    "plan": "curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=8b18e63b21313ba916c80bd4a8d6ea724c21732f' && echo '950deafe03ecd0893cc5be3fdba4974a923639f18316112309b4690a2d01cee7  /root/pal-bootstrap.sh' | sha256sum --check --strict - \\\n  && bash /root/pal-bootstrap.sh --ref 8b18e63b21313ba916c80bd4a8d6ea724c21732f plan",
+    "run_prefix": "bash /root/pal-bootstrap.sh --ref 8b18e63b21313ba916c80bd4a8d6ea724c21732f"
+  },
+  "launcher_sha256": "950deafe03ecd0893cc5be3fdba4974a923639f18316112309b4690a2d01cee7",
+  "payload_sha256": "ece1db045d7057b42d5735c10bcab1e98e9d815c1651e4db252bb516b9b87665",
+  "ref": "8b18e63b21313ba916c80bd4a8d6ea724c21732f",
+  "repository": "stefandsl/proxmox-agent-lab",
+  "version": "0.1.0-rc1"
+}

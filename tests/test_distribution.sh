@@ -60,6 +60,8 @@ EOF
 echo "release $VERSION  ref $REF"
 echo "launcher sha256 $LAUNCHER_SHA"
 export PAL_PYTHON="$PY"
+# The launcher reads /root/.config/pal/github.curlrc by default. Point it at the mapped file.
+export PAL_AUTH_FILE="$T/root/.config/pal/github.curlrc"
 
 # 1. Exact published command, good token.
 write_auth "$(cat "$TOKEN_FILE")"

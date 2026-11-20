@@ -1,0 +1,20 @@
+# Private distribution test - 2026-11-20T22:41Z
+# Host: development PC (Git Bash). Repository: stefandsl/proxmox-agent-lab (PRIVATE). GitHub API: real. Proxmox node: simulated.
+release 0.1.0-rc1  ref 8b18e63b21313ba916c80bd4a8d6ea724c21732f
+launcher sha256 950deafe03ecd0893cc5be3fdba4974a923639f18316112309b4690a2d01cee7
+PASS  published plan command: authenticated download, digest verified, plan printed
+PASS  downloaded launcher digest equals the published digest
+PASS  launcher verified the payload digest before unpacking
+PASS  second run reuses the verified release
+PASS  wrong token: download refused (rc=22), no file kept, nothing executed
+PASS  wrong digest: sha256sum refused the launcher (rc=1), nothing executed
+PASS  HTTP error: no body saved (rc=22), nothing executed
+PASS  launcher, wrong token: exit 3, no release unpacked
+PASS  launcher, missing payload: exit 3 (HTTP 404), nothing executed
+PASS  local bundle, corrupt bytes: exit 8, nothing unpacked or executed
+PASS  local bundle, intact: verified and executed without a credential
+PASS  credential file with extra curl options: refused (exit 3)
+PASS  launcher never follows a redirect on an authenticated request
+PASS  token appears in no output
+
+RESULT pass=14 fail=0
