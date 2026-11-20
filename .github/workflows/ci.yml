@@ -25,7 +25,7 @@ jobs:
       - name: ShellCheck
         run: shellcheck -x -S style bootstrap.sh guest/*.sh tests/test_distribution.sh
       - name: Console dependencies (hash-locked)
-        run: pip install --require-hashes --only-binary=:all: -r guest/gateway/requirements.lock
+        run: "pip install --require-hashes --only-binary=:all: -r guest/gateway/requirements.lock"
       - name: Engine, guided mode and console tests
         run: python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway
       - name: Engine also runs on the oldest supported Python (Proxmox VE 8 ships 3.11)
