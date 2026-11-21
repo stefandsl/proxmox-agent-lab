@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 # proxmox-agent-lab launcher.
 #
 # Runs on the dedicated Proxmox VE node. It checks the node, obtains the
@@ -8,7 +8,33 @@
 #
 # The operator verifies THIS file against the published digest before running
 # it. This file then verifies everything else.
+
+# Start again in privileged mode (-p): bash then takes no function and no start-up file from the
+# environment. The first pass uses shell syntax only. The assignment turns on POSIX mode, in which the
+# builtin 'exec' wins over any function of that name that the environment brought in. The second pass is
+# always the one started by the line below, so it is clean whatever the first one inherited.
+# Limit: a start-up file named by BASH_ENV runs before this line unless the operator's command has -p.
+# The published commands have it.
+case "${1-}" in
+  --pal-clean) shift ;;
+  *)
+    POSIXLY_CORRECT=1
+    exec /bin/bash -p "$0" --pal-clean "$@"
+    ;;
+esac
+set +o posix
 set -euo pipefail
+
+# Root takes no tool, no library and no interpreter setting from the caller's environment. This runs
+# before any external command and before the options are read. EUID is set by bash, not by the caller.
+if [ "$EUID" -eq 0 ]; then
+  PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  export PATH
+  unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE IFS CDPATH BASH_ENV ENV TMPDIR \
+    LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT GLOBIGNORE
+  umask 077
+  hash -r
+fi
 
 # ---- stamped by release/build_release.py - do not edit by hand --------------
 PAL_VERSION="0.1.2"
@@ -43,31 +69,73 @@ die() {
 }
 
 usage() {
-  cat <<'EOF'
-Uso:  bash bootstrap.sh --ref <commit> [opzioni] [comando] [opzioni del comando]
+  # Shell builtin only: the help text never starts an external program.
+  printf '%s\n' \
+    "Uso:  /bin/bash -p bootstrap.sh --ref <commit> [opzioni] [comando] [opzioni del comando]" \
+    "" \
+    "Senza comando parte la modalità guidata: poche domande, il piano, poi l'installazione." \
+    "" \
+    "Comandi:" \
+    "  guided        modalità guidata (predefinita)" \
+    "  plan          mostra cosa verrebbe fatto. Non modifica nulla." \
+    "  install       esegue il piano:  install --plan-id <id> --yes" \
+    "  status        stato delle VM e dei servizi" \
+    "  diagnose      rapporto di diagnosi (sola lettura)" \
+    "  credentials   come fare il primo accesso alla dashboard (--reset se la password è persa)" \
+    "  acceptance    prova di accettazione: agente, vista, persistenza, isolamento, reset" \
+    "  rollback      anteprima o esecuzione:  rollback --mode last|disposable|purge [--apply]" \
+    "  init          scrive solo l'inventario, con le domande guidate" \
+    "  verify        scarica e verifica il rilascio, poi si ferma" \
+    "" \
+    "Opzioni:" \
+    "  --ref <commit>       commit completo (40 cifre) del rilascio nel repository privato" \
+    "  --bundle <file>      usa un payload locale invece di scaricarlo (stessa verifica SHA-256)" \
+    "  --auth-file <file>   credenziale GitHub di sola lettura (predefinito /root/.config/pal/github.curlrc)" \
+    "  --inventory <file>   inventario del lab (predefinito /root/pal-inventory.toml)" \
+    "  --simulate <dir>     prova su un nodo simulato: non tocca Proxmox" \
+    "  -h, --help           questo aiuto"
+}
 
-Senza comando parte la modalità guidata: poche domande, il piano, poi l'installazione.
-
-Comandi:
-  guided        modalità guidata (predefinita)
-  plan          mostra cosa verrebbe fatto. Non modifica nulla.
-  install       esegue il piano:  install --plan-id <id> --yes
-  status        stato delle VM e dei servizi
-  diagnose      rapporto di diagnosi (sola lettura)
-  credentials   come fare il primo accesso alla dashboard (--reset se la password è persa)
-  acceptance    prova di accettazione: agente, vista, persistenza, isolamento, reset
-  rollback      anteprima o esecuzione:  rollback --mode last|disposable|purge [--apply]
-  init          scrive solo l'inventario, con le domande guidate
-  verify        scarica e verifica il rilascio, poi si ferma
-
-Opzioni:
-  --ref <commit>       commit completo (40 cifre) del rilascio nel repository privato
-  --bundle <file>      usa un payload locale invece di scaricarlo (stessa verifica SHA-256)
-  --auth-file <file>   credenziale GitHub di sola lettura (predefinito /root/.config/pal/github.curlrc)
-  --inventory <file>   inventario del lab (predefinito /root/pal-inventory.toml)
-  --simulate <dir>     prova su un nodo simulato: non tocca Proxmox
-  -h, --help           questo aiuto
-EOF
+trusted_path() {
+  # $1 = absolute path of an existing folder, $2 = the only user who may own it (0 on a node).
+  # Every folder from / down to $1 must be a real directory, not a symbolic link, owned by that user and
+  # writable by nobody else. A folder that others can write (also a sticky one such as /tmp) is refused:
+  # another user could have put a name there first.
+  local rest part cur="" meta
+  case "$1" in
+    /*) rest="${1#/}" ;;
+    *) die "$EXIT_PERMISSION" "Percorso non assoluto: $1" ;;
+  esac
+  while [ -n "$rest" ]; do
+    part="${rest%%/*}"
+    if [ "$rest" = "$part" ]; then rest=""; else rest="${rest#*/}"; fi
+    [ -n "$part" ] || continue
+    cur="$cur/$part"
+    if [ -L "$cur" ] || [ ! -d "$cur" ]; then
+      die "$EXIT_PERMISSION" "$cur non è una cartella reale (collegamento simbolico o altro tipo di file). Usare una cartella di root senza collegamenti."
+    fi
+    meta="$(stat -c '%u %A' "$cur")"
+    if [ "${meta%% *}" != "$2" ]; then
+      die "$EXIT_PERMISSION" "$cur non appartiene all'utente atteso (uid $2). Usare una cartella che solo root può modificare."
+    fi
+    case "${meta#* }" in
+      d????-??-?) ;;
+      *) die "$EXIT_PERMISSION" "$cur è scrivibile da altri utenti (${meta#* }). Usare una cartella che solo root può modificare, per esempio sotto /root." ;;
+    esac
+  done
+}
+# The check applies to root only. A rehearsal by another user has no privilege to protect.
+guard_path() { [ "$EUID" -ne 0 ] || trusted_path "$1" 0; }
+make_guarded() {
+  # $1 = folder to create. Root first checks the deepest part of the path that exists already, creates the
+  # rest below it (private, umask 077), then checks the whole path again.
+  local probe="$1"
+  if [ "$EUID" -eq 0 ]; then
+    while [ -n "$probe" ] && [ ! -e "$probe" ] && [ ! -L "$probe" ]; do probe="${probe%/*}"; done
+    trusted_path "${probe:-/}" 0
+  fi
+  mkdir -p "$1"
+  guard_path "$1"
 }
 
 # ---- options ----------------------------------------------------------------
@@ -110,35 +178,27 @@ fi
 # ---- node preflight (read only) ---------------------------------------------
 need() { command -v "$1" >/dev/null 2>&1 || die "$EXIT_UNSUPPORTED" "Comando richiesto assente sul nodo: $1"; }
 if [ -z "$SIMULATE" ]; then
-  # Real node: system tools only, whatever the caller's environment says.
-  PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-  export PATH
-  unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE IFS CDPATH BASH_ENV ENV TMPDIR
-  umask 077
-  [ "$(id -u)" -eq 0 ] || die "$EXIT_PERMISSION" "Eseguire come root nella shell del nodo Proxmox."
+  # Real node. PATH and the environment were fixed at the top, before the options were read.
+  [ "$EUID" -eq 0 ] || die "$EXIT_PERMISSION" "Eseguire come root nella shell del nodo Proxmox."
   command -v pveversion >/dev/null 2>&1 || die "$EXIT_UNSUPPORTED" "Questo host non è un nodo Proxmox VE (pveversion assente)."
   command -v qm >/dev/null 2>&1 || die "$EXIT_UNSUPPORTED" "Comando qm assente: nodo Proxmox VE incompleto."
-  install -d -m 0755 "$INSTALL_ROOT"
-  if [ "$(stat -c %u "$INSTALL_ROOT")" != "0" ] || [ -n "$(find "$INSTALL_ROOT" -maxdepth 0 -perm /022)" ]; then
-    die "$EXIT_PERMISSION" "$INSTALL_ROOT deve appartenere a root e non essere scrivibile da altri utenti."
-  fi
 else
   # Rehearsal on a simulated node. Nothing of the real installation is read or written.
   # Only a rehearsal by a user who is not root may take the interpreter and the credential file
-  # from the environment (the tests use this).
+  # from the environment (the tests use this). A rehearsal run by root gets the same fixed tools
+  # and the same folder checks as a real run.
+  case "$SIMULATE" in
+    /*) ;;
+    *) SIMULATE="$PWD/$SIMULATE" ;;
+  esac
   INSTALL_ROOT="$SIMULATE/install-root"
-  if [ "$(id -u)" -eq 0 ]; then
-    # A rehearsal run by root gets the same fixed tools as a real run: the environment chooses nothing.
-    PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-    export PATH
-    unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE IFS CDPATH BASH_ENV ENV TMPDIR
-    umask 077
-  else
+  if [ "$EUID" -ne 0 ]; then
     PYTHON="${PAL_PYTHON:-python3}"
     [ "$AUTH_FILE" != "/root/.config/pal/github.curlrc" ] || AUTH_FILE="${PAL_AUTH_FILE:-$AUTH_FILE}"
   fi
-  mkdir -p "$INSTALL_ROOT"
 fi
+# Root writes and runs only below folders that root alone controls, from / down. No symbolic link on the way.
+make_guarded "$INSTALL_ROOT"
 for tool in curl sha256sum tar mktemp find ssh scp ssh-keygen "$PYTHON"; do need "$tool"; done
 # -I: isolated mode. Python ignores the current folder, the user site and PYTHON* variables.
 if ! "$PYTHON" -I -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
@@ -161,6 +221,11 @@ check_auth_file() {
     *)
       if [ -n "$(find "$AUTH_FILE" -perm /077 2>/dev/null)" ]; then
         die "$EXIT_PERMISSION" "$AUTH_FILE è leggibile da altri utenti. Eseguire: chmod 600 $AUTH_FILE"
+      fi
+      # The file is read by the download tool as a list of options. For root it must be root's own file,
+      # so nobody can change it between this check and the download.
+      if [ "$EUID" -eq 0 ] && { [ -L "$AUTH_FILE" ] || [ "$(stat -c %u "$AUTH_FILE")" != "0" ]; }; then
+        die "$EXIT_PERMISSION" "$AUTH_FILE deve essere un file di root, non un collegamento. Ricrearlo con il comando 'Credenziale' di README.it.md (capitolo 3)."
       fi
       ;;
   esac
@@ -210,6 +275,11 @@ RELEASE_ID="${PAL_VERSION}+${REF:0:12}"
 # is unpacked fresh from it every time, so the code that runs is always the code that was verified.
 RELEASE_DIR="${INSTALL_ROOT}/releases/${PAL_VERSION}-${PAL_PAYLOAD_SHA256:0:12}"
 PAYLOAD="${RELEASE_DIR}/pal-payload.tar.gz"
+# The cache folders must be real folders of root too, before anything is read from them or written to them.
+if [ -L "${INSTALL_ROOT}/releases" ] || [ -L "$RELEASE_DIR" ] || [ -L "$PAYLOAD" ]; then
+  die "$EXIT_PERMISSION" "La cartella dei rilasci in ${INSTALL_ROOT} contiene un collegamento simbolico. Rimuovere ${INSTALL_ROOT}/releases e ripetere."
+fi
+[ ! -d "$RELEASE_DIR" ] || guard_path "$RELEASE_DIR"
 
 if [ -f "$PAYLOAD" ] && [ "$(sha256sum "$PAYLOAD" | cut -d' ' -f1)" = "$PAL_PAYLOAD_SHA256" ]; then
   say "Rilascio ${PAL_VERSION} già presente e verificato: ${RELEASE_DIR}"
@@ -226,7 +296,7 @@ else
   verify_sha256 "$WORK/payload.tar.gz" "$PAL_PAYLOAD_SHA256"
   say "Payload verificato (sha256 ${PAL_PAYLOAD_SHA256:0:16}...)."
   rm -rf "$RELEASE_DIR"
-  mkdir -p "$RELEASE_DIR"
+  make_guarded "$RELEASE_DIR"
   cp "$WORK/payload.tar.gz" "$PAYLOAD.part"
   mv "$PAYLOAD.part" "$PAYLOAD"
   chmod -R go-w "$RELEASE_DIR"
@@ -240,9 +310,18 @@ fi
 # ---- unpack the verified archive for this run only -----------------------------------
 # The archive is copied into a private folder that only this run can write. That copy is hashed, and
 # that same copy is unpacked: nothing can swap the bytes between the check and the use.
-find "$INSTALL_ROOT" -maxdepth 1 -name 'run.*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
-RUN_DIR="$(mktemp -d "$INSTALL_ROOT/run.XXXXXXXX")"
+#
+# Left-overs of an interrupted run are removed after one day. Only a folder that this launcher made is
+# touched: a real directory, named pal-run.XXXXXXXX, that holds the marker file. Nothing else is removed.
+for old in "$INSTALL_ROOT"/pal-run.????????; do
+  if [ -d "$old" ] && [ ! -L "$old" ] && [ -f "$old/.pal-run" ] && [ ! -L "$old/.pal-run" ] \
+    && [ -n "$(find "$old" -maxdepth 0 -mmin +1440 2>/dev/null)" ]; then
+    rm -rf -- "$old"
+  fi
+done
+RUN_DIR="$(mktemp -d "$INSTALL_ROOT/pal-run.XXXXXXXX")"
 chmod 700 "$RUN_DIR"
+: >"$RUN_DIR/.pal-run"
 cp "$PAYLOAD" "$RUN_DIR/payload.tar.gz"
 verify_sha256 "$RUN_DIR/payload.tar.gz" "$PAL_PAYLOAD_SHA256"
 if tar -tzf "$RUN_DIR/payload.tar.gz" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
@@ -255,7 +334,7 @@ PAYLOAD="$RUN_DIR/payload.tar.gz"
 
 # ---- hand over to the installer -------------------------------------------------
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
-ENTRY="bash $SELF"
+ENTRY="/bin/bash -p $SELF"
 [ -z "$REF" ] || ENTRY="$ENTRY --ref $REF"
 [ -z "$BUNDLE" ] || ENTRY="$ENTRY --bundle $BUNDLE"
 [ -z "$SIMULATE" ] || { ENTRY="$ENTRY --simulate $SIMULATE"; ENGINE_ARGS+=("--simulate" "$SIMULATE"); }

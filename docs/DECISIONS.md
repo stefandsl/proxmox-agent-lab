@@ -104,6 +104,22 @@ See `docs/GAUNTLET-ROUND-1.md`. The ones that changed the design:
 - The console checks the raw request path and refuses to forward anything without an operator session, whatever route matched.
 - A VM is started only when its network card is on the lab bridge.
 
+## D13. Files and folders that the installer shares with other people (round 4)
+
+See `docs/GAUNTLET-ROUND-4.md`.
+
+- The launcher starts itself again with `/bin/bash -p` before anything else. In that mode bash imports no function and
+  no start-up file. As root it then fixes `PATH` and drops the loader and interpreter variables, before the options are read.
+- As root the launcher creates and uses folders only when every folder from `/` down is a real directory of root that
+  nobody else can write. A sticky folder such as `/tmp` is refused. This is stricter than needed. It is simple to check.
+- A file in a shared folder (snippet, network helper) is created only when the name is free. It is replaced or removed
+  only when its content is content that this installation wrote. The record is saved before the file is written.
+- A changed network helper is never executed by the installer: the check comes before `ifdown`.
+- `/etc/network/interfaces` is replaced only when it still holds the text that was read.
+- Not done: a lock between the identity check and `qm destroy`. Proxmox has no conditional destroy. A possible way
+  (`qm set --lock` with `--digest`, then `qm destroy --skiplock`) is not used because it cannot be tested without a
+  node, and a wrong guess would leave a locked VM. It is a question for the live run.
+
 ## D12. Not done, on purpose
 
 - LXC profile: not implemented.

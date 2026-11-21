@@ -125,7 +125,8 @@ def operator_commands(ref, launcher_sha):
              "--header 'Accept: application/vnd.github.raw+json' "
              "--output /root/pal-bootstrap.sh '%s' "
              "&& echo '%s  /root/pal-bootstrap.sh' | sha256sum --check --strict -" % (url, launcher_sha))
-    run = "bash /root/pal-bootstrap.sh --ref %s" % ref
+    # /bin/bash -p: fixed interpreter, and no function or start-up file is taken from the environment.
+    run = "/bin/bash -p /root/pal-bootstrap.sh --ref %s" % ref
     credential = ("install -d -m 700 /root/.config/pal && ( umask 077; read -rsp 'Token GitHub di sola lettura: ' T && echo "
                   "&& printf 'header = \"Authorization: Bearer %s\"\\n' \"$T\" > /root/.config/pal/github.curlrc )")
     return {

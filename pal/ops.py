@@ -8,6 +8,7 @@ import time
 from . import nodeprep, preflight
 from .errors import BadInput, Blocked, PalError, RollbackIncomplete
 from .provision import CMD_ACCEPTANCE, CMD_CREDENTIALS, CMD_HEALTH, Installer
+from .state import unlink_owned
 
 RESOURCE_TYPE_VM = "VM Proxmox (QEMU)"
 RESOURCE_TYPE_DESKTOP = "desktop in container (Docker, dentro la VM applicazione)"
@@ -68,14 +69,13 @@ def rollback_plan(inv, state, facts, mode):
     for item in manifest.get("files", []):
         if item.get("vmid") in vmids:
             objects.append({"kind": "file", "path": item["path"], "vmid": item["vmid"], "user_data": False, "owner": "owned",
-                            "sha256": item.get("sha256", ""),
+                            "sha256": item.get("sha256", ""), "earlier_sha256": list(item.get("earlier_sha256", [])),
                             "reason": "snippet cloud-init della VM %d" % item["vmid"]})
     return {"mode": mode, "objects": objects, "notes": notes, "last_run": (last or {}).get("run_id")}
 
 
 def rollback_id(plan):
     """Short digest of exactly what a rollback would touch. The operator passes it back to apply."""
-    import hashlib
     import json
     return hashlib.sha256(json.dumps([plan["mode"], plan["objects"], plan["notes"]], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
@@ -147,13 +147,11 @@ def rollback_apply(pve, inv, state, plan, erase_user_data, run_id):
             elif obj["kind"] == "file":
                 if obj.get("vmid") not in vm_gone:
                     continue  # its VM is still there: the snippet stays with it
-                if os.path.isfile(obj["path"]):
-                    with open(obj["path"], "rb") as fh:
-                        digest = hashlib.sha256(fh.read()).hexdigest()
-                    if not obj.get("sha256") or digest != obj["sha256"]:
-                        failures.append("il file %s non è più quello scritto dall'installer: lasciato al suo posto" % obj["path"])
-                        continue
-                    os.unlink(obj["path"])
+                # Removed only when the content is content this installation wrote. The file is opened without
+                # following a link, and the file that is removed is the file that was hashed.
+                if unlink_owned(obj["path"], [obj.get("sha256")] + list(obj.get("earlier_sha256", []))) == "changed":
+                    failures.append("il file %s non è più quello scritto dall'installer: lasciato al suo posto" % obj["path"])
+                    continue
                 manifest["files"] = [f for f in manifest["files"] if f.get("path") != obj["path"]]
                 removed.append(obj)
             elif obj["kind"] in ("node-bridge", "node-snippets"):

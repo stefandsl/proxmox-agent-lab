@@ -15,7 +15,7 @@ import uuid
 from . import nodeprep, preflight, term
 from .errors import Blocked, IntegrityFailed, NotReady, ProvisionFailed
 from .integrity import file_digest, tree_sha256
-from .state import write_private
+from .state import write_owned, write_private
 
 ADMIN_USER = "pal"
 SSH_PORT = 22
@@ -278,10 +278,22 @@ class Installer:
         path = self.pve.storage_path(volid)
         text, host_pub = self._user_data(vm)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        write_private(path, text)
+        wanted = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        # Every digest this installation ever wrote to this name. Only such content may be replaced.
+        ours = []
+        for item in self.manifest["files"]:
+            if item.get("path") == path:
+                ours += [item.get("sha256")] + list(item.get("earlier_sha256", []))
+        ours = [d for d in dict.fromkeys(ours) if d and d != wanted]
+        # The record is saved before the file is written: after a crash between the two, the file on disk
+        # is still one that the record names.
         self.manifest["files"] = [f for f in self.manifest["files"] if f.get("path") != path]
         self.manifest["files"].append({"kind": "snippet", "volid": volid, "path": path, "vmid": vm["vmid"],
-                                       "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()})
+                                       "sha256": wanted, "earlier_sha256": ours})
+        self._save()
+        if write_owned(path, text, accepted=ours) == "foreign":
+            raise ProvisionFailed("Il file %s esiste già e non è stato scritto da questa installazione: non viene sovrascritto." % path,
+                                  hint="Controllare chi lo ha creato o modificato. Per farlo riscrivere dall'installer, spostarlo altrove e ripetere.")
         self._pin_host(vm, host_pub)
         return volid
 

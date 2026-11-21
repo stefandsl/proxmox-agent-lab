@@ -1,6 +1,7 @@
 """Engine tests against the simulated Proxmox node. Evidence level: PASS (fixture)."""
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -14,7 +15,7 @@ import unittest
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
-from pal import cli, integrity  # noqa: E402
+from pal import cli, integrity, state as owned  # noqa: E402
 from pal.sim import SimCrash, SimRunner  # noqa: E402
 from pal.state import State  # noqa: E402
 
@@ -277,6 +278,52 @@ class InstallAndRecovery(Base):
         self.assertEqual(self.lab.state()["guests"]["10.77.0.10"]["secrets_id"], secrets_before)
         self.assertEqual(len(self.lab.state()["vms"]), 1)
 
+    SNIPPET = ("storage", "local", "snippets", "pal-lab-9100-user.yaml")
+
+    def test_a_snippet_edited_by_an_administrator_is_not_overwritten_by_a_rerun(self):
+        self.assertEqual(self.lab.install()[0], 0)
+        path = self.lab.manifest()["files"][0]["path"]
+        self.assertEqual(os.path.normpath(path), os.path.join(self.lab.dir, *self.SNIPPET))
+        with open(path, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write("# edited by an administrator\n")
+        with open(path, encoding="utf-8", newline="") as fh:
+            edited = fh.read()
+        code, text = self.lab.install()
+        self.assertEqual(code, 6, text)
+        self.assertIn("non viene sovrascritto", text)
+        with open(path, encoding="utf-8", newline="") as fh:
+            self.assertEqual(fh.read(), edited, "the edit is still there")
+
+    def test_a_foreign_file_under_the_snippet_name_is_never_overwritten(self):
+        path = os.path.join(self.lab.dir, *self.SNIPPET)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("#cloud-config\n# file of another administrator\n")
+        code, text = self.lab.install()
+        self.assertEqual(code, 6, text)
+        self.assertIn("non viene sovrascritto", text)
+        with open(path, encoding="utf-8", newline="") as fh:
+            self.assertEqual(fh.read(), "#cloud-config\n# file of another administrator\n")
+        self.assertEqual(self.lab.qm_ops("start"), [], "the VM was never started with a file that is not ours")
+
+    def test_an_unchanged_snippet_is_kept_and_a_new_text_replaces_only_our_own(self):
+        self.assertEqual(self.lab.install()[0], 0)
+        first = self.lab.manifest()["files"][0]
+        self.assertEqual(self.lab.install()[0], 0, "a rerun with the same text changes nothing")
+        self.assertEqual(self.lab.manifest()["files"][0]["sha256"], first["sha256"])
+        # A new inventory value changes the text. The old text is ours, so it is replaced.
+        with open(self.lab.inventory, encoding="utf-8") as fh:
+            inv = fh.read()
+        with open(self.lab.inventory, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(inv.replace("OperatorKeyOperatorKeyOperatorKeyOperatorKey stefan@pc", "OperatorKeyOperatorKeyOperatorKeyOperatorKey other@pc"))
+        code, text = self.lab.install()
+        self.assertEqual(code, 0, text)
+        second = self.lab.manifest()["files"][0]
+        self.assertNotEqual(second["sha256"], first["sha256"])
+        self.assertEqual(second["earlier_sha256"], [first["sha256"]])
+        with open(second["path"], "rb") as fh:
+            self.assertEqual(hashlib.sha256(fh.read()).hexdigest(), second["sha256"])
+
     def test_changed_plan_is_refused(self):
         stale = self.lab.plan_id()
         self.lab.edit(lambda s: s["vms"].update({"555": {"config": {"name": "other"}, "status": "running", "type": "qemu"}}))
@@ -403,6 +450,67 @@ class InstallAndRecovery(Base):
         code, text = self.lab.run("credentials")
         self.assertEqual(code, 0, text)
         self.assertIn("primo_accesso", text)
+
+
+class OwnedFiles(unittest.TestCase):
+    """Files in folders that administrators use too: created only on a free name, replaced and removed
+    only when the content is content that this installation wrote."""
+
+    def setUp(self):
+        os.makedirs(TMP_ROOT, exist_ok=True)
+        self.dir = tempfile.mkdtemp(prefix="owned-", dir=TMP_ROOT)
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        self.path = os.path.join(self.dir, "file.txt")
+
+    def read(self, path=None):
+        with open(path or self.path, encoding="utf-8", newline="") as fh:
+            return fh.read()
+
+    @staticmethod
+    def sha(text):
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    def test_create_keep_replace_and_refuse(self):
+        self.assertEqual(owned.write_owned(self.path, "one\n"), "created")
+        self.assertEqual(owned.write_owned(self.path, "one\n"), "unchanged")
+        self.assertEqual(owned.write_owned(self.path, "two\n"), "foreign", "no digest given: the old content is not ours")
+        self.assertEqual(owned.write_owned(self.path, "two\n", accepted=[self.sha("zero\n"), None, ""]), "foreign")
+        self.assertEqual(self.read(), "one\n")
+        self.assertEqual(owned.write_owned(self.path, "two\n", accepted=[self.sha("one\n")]), "replaced")
+        self.assertEqual(self.read(), "two\n")
+        self.assertEqual(os.listdir(self.dir), ["file.txt"], "no temporary file is left")
+
+    def test_remove_only_our_own_content(self):
+        owned.write_owned(self.path, "one\n")
+        self.assertEqual(owned.unlink_owned(self.path, [self.sha("other\n"), None, ""]), "changed")
+        self.assertEqual(owned.unlink_owned(self.path, []), "changed", "no recorded digest: hands off")
+        self.assertTrue(os.path.isfile(self.path))
+        self.assertEqual(owned.owned_state(self.path, [self.sha("one\n")]), "same")
+        self.assertEqual(owned.owned_state(self.path, [self.sha("other\n")]), "changed")
+        self.assertEqual(owned.unlink_owned(self.path, [self.sha("one\n")]), "removed")
+        self.assertEqual(owned.unlink_owned(self.path, [self.sha("one\n")]), "absent")
+        self.assertEqual(owned.owned_state(self.path, [self.sha("one\n")]), "absent")
+
+    def test_a_folder_under_the_name_is_left_alone(self):
+        os.mkdir(self.path)
+        self.assertEqual(owned.write_owned(self.path, "one\n", accepted=[self.sha("one\n")]), "foreign")
+        self.assertEqual(owned.unlink_owned(self.path, [self.sha("one\n")]), "changed")
+        self.assertTrue(os.path.isdir(self.path))
+
+    def test_a_symbolic_link_is_never_followed(self):
+        if not getattr(os, "O_NOFOLLOW", 0):
+            self.skipTest("this platform cannot refuse a symbolic link at open time (no O_NOFOLLOW)")
+        target = os.path.join(self.dir, "target.txt")
+        with open(target, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("one\n")
+        os.symlink(target, self.path)
+        ours = [self.sha("one\n")]
+        self.assertEqual(owned.write_owned(self.path, "two\n", accepted=ours), "foreign")
+        self.assertEqual(owned.write_owned(self.path, "one\n", accepted=ours), "foreign", "same content behind a link is still not ours")
+        self.assertEqual(owned.owned_state(self.path, ours), "changed")
+        self.assertEqual(owned.unlink_owned(self.path, ours), "changed")
+        self.assertEqual(self.read(target), "one\n")
+        self.assertTrue(os.path.islink(self.path))
 
 
 class Integrity(Base):
@@ -550,6 +658,25 @@ class Rollback(Base):
         self.assertEqual(code, 10, text)
         self.assertTrue(os.path.isfile(snippet), "the cloud-init snippet of a VM that stays is not deleted")
         self.assertTrue(any(f["path"] == snippet for f in self.lab.manifest()["files"]))
+
+    def test_a_snippet_from_an_earlier_run_of_this_installation_is_removed(self):
+        path = [f["path"] for f in self.lab.manifest()["files"] if f["vmid"] == 9190][0]
+        with open(path, encoding="utf-8", newline="") as fh:
+            current = fh.read()
+        # A crash can leave the older text on disk while the record already names the new one.
+        older = current + "# text of an earlier run\n"
+        manifest_path = os.path.join(self.lab.dir, "state", "lab", "manifest.json")
+        manifest = self.lab.manifest()
+        for item in manifest["files"]:
+            if item["path"] == path:
+                item["earlier_sha256"] = [hashlib.sha256(older.encode("utf-8")).hexdigest()]
+        with open(manifest_path, "w") as fh:
+            json.dump(manifest, fh)
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(older)
+        code, text = self.lab.rollback("disposable")
+        self.assertEqual(code, 0, text)
+        self.assertFalse(os.path.exists(path))
 
     def test_a_snippet_changed_after_install_is_not_deleted(self):
         snippet = [f["path"] for f in self.lab.manifest()["files"] if f["vmid"] == 9190][0]

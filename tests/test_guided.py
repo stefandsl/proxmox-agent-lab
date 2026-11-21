@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
@@ -284,10 +285,51 @@ class NodeChanges(unittest.TestCase):
         helper = os.path.join(self.lab.sim.sbin_dir, "pal-lab-net-lab")
         with open(helper, "a", encoding="utf-8", newline="\n") as fh:
             fh.write("# local change by an administrator\n")
+        before = self.interfaces()
         code, text = self.lab.rollback("purge", "--erase-user-data", "--confirm", "lab")
         self.assertEqual(code, 10, text)
-        self.assertIn("lasciato al suo posto", text)
+        self.assertIn("lasciato al suo posto e non eseguito", text)
         self.assertTrue(os.path.isfile(helper))
+        self.assertEqual(self.interfaces(), before, "the block stays: the bridge was not taken down")
+        self.assertFalse([o for o in self.lab.sim.ops() if o["argv"][0] == "ifdown"],
+                         "ifdown would run the changed helper as root: it is never called")
+
+    def test_a_foreign_file_under_the_helper_name_is_never_overwritten(self):
+        helper = os.path.join(self.lab.sim.sbin_dir, "pal-lab-net-lab")
+        os.makedirs(os.path.dirname(helper), exist_ok=True)
+        theirs = "#!/bin/sh\n# script of another administrator\n"
+        with open(helper, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(theirs)
+        code, text = self.lab.install()
+        self.assertEqual(code, 6, text)
+        self.assertIn("non viene sovrascritto", text)
+        with open(helper, encoding="utf-8", newline="") as fh:
+            self.assertEqual(fh.read(), theirs)
+        self.assertEqual(self.interfaces(), self.original, "the interfaces file was not touched")
+        self.assertFalse([o for o in self.lab.sim.ops() if o["argv"][0] in ("ifup", "ifdown")])
+        self.assertEqual(self.lab.manifest().get("node_changes"), [])
+        self.assertEqual(self.lab.qm_ops(), [], "no VM was created")
+
+    def test_an_interfaces_file_changed_during_the_install_is_not_overwritten(self):
+        helper = os.path.join(self.lab.sim.sbin_dir, "pal-lab-net-lab")
+        note = "# edited by an administrator during the install\n"
+        real = nodeprep.write_owned
+
+        def edit_meanwhile(path, text, **kw):
+            with open(self.lab.sim.interfaces_path, "a", encoding="utf-8", newline="\n") as fh:
+                fh.write(note)
+            return real(path, text, **kw)
+
+        with mock.patch.object(nodeprep, "write_owned", edit_meanwhile):
+            code, text = self.lab.install()
+        self.assertEqual(code, 6, text)
+        self.assertIn("modificato da qualcun altro", text)
+        self.assertEqual(self.interfaces(), self.original + note, "their edit is still there and no block was added")
+        self.assertFalse(os.path.exists(helper), "the helper made by this run was taken back")
+        self.assertFalse([o for o in self.lab.sim.ops() if o["argv"][0] in ("ifup", "ifdown")])
+        self.assertEqual(self.lab.manifest().get("node_changes"), [])
+        self.assertFalse([n for n in os.listdir(os.path.dirname(self.lab.sim.interfaces_path)) if "pal-tmp" in n],
+                         "no temporary file is left beside the interfaces file")
 
     def test_a_bridge_rewritten_by_an_administrator_is_left_alone(self):
         self.assertEqual(self.lab.install()[0], 0)

@@ -5,8 +5,10 @@ disk after each record, so a crash leaves a readable history.
 """
 
 import contextlib
+import hashlib
 import json
 import os
+import stat
 import time
 import uuid
 
@@ -41,6 +43,152 @@ def write_private(path, text):
             os.unlink(tmp)
         raise
     os.replace(tmp, path)
+
+
+# ---- files on the node that the installer shares with administrators -------------------------
+# A cloud-init snippet and the network helper live in folders that other people use too. The installer
+# creates such a file only when the name is free, replaces it only when the content on disk is content
+# that this installation wrote, and removes it only under the same condition. A symbolic link is never
+# followed. Where the platform allows it the file is reached through an open handle of its folder, so a
+# folder swapped during the operation cannot redirect it.
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_BINARY = getattr(os, "O_BINARY", 0)
+_AT_DIR = hasattr(os, "O_DIRECTORY") and all(f in os.supports_dir_fd for f in (os.open, os.unlink, os.lstat, os.rename))
+
+
+@contextlib.contextmanager
+def _folder(path):
+    """Yield (dir_fd, name) for a path. dir_fd is None where the platform has no folder handles."""
+    parent, name = os.path.split(os.path.abspath(path))
+    if not _AT_DIR:
+        yield None, path
+        return
+    fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | _NOFOLLOW)
+    try:
+        yield fd, name
+    finally:
+        os.close(fd)
+
+
+def _read_identity(name, dir_fd):
+    """Return (sha256, (device, inode)) of a regular file opened without following a link.
+    Return None when the name is free. Raise OSError for a link or for anything that is not a file."""
+    try:
+        fd = os.open(name, os.O_RDONLY | _NOFOLLOW | _BINARY, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError("not a regular file: %s" % name)
+        digest = hashlib.sha256()
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            digest.update(chunk)
+        return digest.hexdigest(), (info.st_dev, info.st_ino)
+    finally:
+        os.close(fd)
+
+
+def _same_file(name, dir_fd, identity):
+    try:
+        info = os.lstat(name, dir_fd=dir_fd)
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and (info.st_dev, info.st_ino) == identity
+
+
+def _create_exclusive(name, dir_fd, data, mode):
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _BINARY, mode, dir_fd=dir_fd)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, mode)
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_owned(path, text, accepted=(), mode=0o600):
+    """Write a file that this installation owns, without ever destroying one that it does not own.
+
+    Return "created" (the name was free), "unchanged" (the content is already there), "replaced" (the old
+    content was written by this installation: its digest is in `accepted`) or "foreign" (something else is
+    there: nothing was written).
+    """
+    data = text.encode("utf-8")
+    wanted = hashlib.sha256(data).hexdigest()
+    with _folder(path) as (dir_fd, name):
+        try:
+            _create_exclusive(name, dir_fd, data, mode)
+            return "created"
+        except FileExistsError:
+            pass
+        except PermissionError:
+            # Some platforms answer this way when the name is taken by a folder.
+            if not os.path.lexists(path):
+                raise
+            return "foreign"
+        try:
+            found = _read_identity(name, dir_fd)
+        except OSError:
+            return "foreign"
+        if found is None:
+            # It was there a moment ago and is gone now: someone else works on this name.
+            return "foreign"
+        digest, identity = found
+        if digest == wanted:
+            return "unchanged"
+        if digest not in {d for d in accepted if d}:
+            return "foreign"
+        tmp = "%s.pal-tmp-%s" % (name, uuid.uuid4().hex)
+        _create_exclusive(tmp, dir_fd, data, mode)
+        try:
+            # The file that is replaced must still be the file that was read.
+            if not _same_file(name, dir_fd, identity):
+                raise OSError("changed during the write")
+            if dir_fd is not None:
+                os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+            else:
+                os.replace(tmp, name)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp, dir_fd=dir_fd)
+            return "foreign"
+        return "replaced"
+
+
+def owned_state(path, accepted):
+    """Return "absent", "same" (content written by this installation) or "changed". Read only."""
+    with _folder(path) as (dir_fd, name):
+        try:
+            found = _read_identity(name, dir_fd)
+        except OSError:
+            return "changed"
+    if found is None:
+        return "absent"
+    return "same" if found[0] in {d for d in accepted if d} else "changed"
+
+
+def unlink_owned(path, accepted):
+    """Remove a file only when its content is content that this installation wrote.
+    Return "absent", "removed" or "changed" (left in place)."""
+    with _folder(path) as (dir_fd, name):
+        try:
+            found = _read_identity(name, dir_fd)
+        except OSError:
+            return "changed"
+        if found is None:
+            return "absent"
+        digest, identity = found
+        if digest not in {d for d in accepted if d} or not _same_file(name, dir_fd, identity):
+            return "changed"
+        os.unlink(name, dir_fd=dir_fd)
+        return "removed"
 
 
 class State:

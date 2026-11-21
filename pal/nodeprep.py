@@ -14,26 +14,46 @@ import os
 import re
 import shutil
 import time
+import uuid
 
 from .errors import ProvisionFailed
-from .state import write_private
+from .state import owned_state, unlink_owned, write_owned, write_private
 
 SNIPPET_CAPABLE = ("dir", "nfs", "cifs", "cephfs", "glusterfs", "btrfs")
 PRIVATE_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10")
 
 
-def replace_file(path, text):
-    """Replace a system file in one step, keeping its mode. A crash never leaves a half-written file."""
-    tmp = "%s.pal-tmp-%d" % (path, os.getpid())
-    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
-        fh.flush()
-        os.fsync(fh.fileno())
+class FileChanged(Exception):
+    """The system file is no longer the text that was read: someone else wrote to it meanwhile."""
+
+
+def replace_file(path, text, expect):
+    """Replace a system file in one step, keeping its mode. A crash never leaves a half-written file.
+
+    `expect` is the text that was read before. If the file holds anything else now, nothing is written:
+    a change made by an administrator in the meantime is never overwritten.
+    """
+    tmp = "%s.pal-tmp-%s" % (path, uuid.uuid4().hex)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
-        shutil.copymode(path, tmp)
-    except OSError:
-        pass
-    os.replace(tmp, path)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        with open(path, "r", encoding="utf-8") as fh:
+            if fh.read() != expect:
+                raise FileChanged(path)
+        try:
+            shutil.copymode(path, tmp)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def markers(deployment):
@@ -140,29 +160,53 @@ def create_bridge(pve, inv, state, manifest, journal):
     shutil.copy2(path, backup)
     os.makedirs(os.path.dirname(helper), exist_ok=True)
     script = helper_script(inv)
-    with open(helper, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(script)
-    os.chmod(helper, 0o755)
+    script_sha = hashlib.sha256(script.encode("utf-8")).hexdigest()
     manifest["node_changes"] = [c for c in manifest.get("node_changes", []) if c.get("kind") != "bridge"]
     block = bridge_block(inv, helper)
+    with_block = original.rstrip("\n") + "\n\n" + block
+    # The record is saved before anything is written, so every file on disk is one that the record names.
     manifest["node_changes"].append({"kind": "bridge", "bridge": net["bridge"], "interfaces": path, "helper": helper, "backup": backup,
                                      "deployment": inv["deployment"], "block_sha256": hashlib.sha256(block.strip().encode()).hexdigest(),
-                                     "helper_sha256": hashlib.sha256(script.encode("utf-8")).hexdigest()})
+                                     "helper_sha256": script_sha})
     state.save(manifest)
-    replace_file(path, original.rstrip("\n") + "\n\n" + block)
+
+    def forget(note, message, hint):
+        manifest["node_changes"] = [c for c in manifest["node_changes"] if c.get("kind") != "bridge"]
+        state.save(manifest)
+        journal("node_bridge", "failed", target=net["bridge"], note=note[:200])
+        raise ProvisionFailed(message, hint=hint)
+
+    # The helper runs as root at every ifup and ifdown. It is created only when the name is free, or kept
+    # when it already holds exactly this text. A different file under this name is never overwritten.
+    made = write_owned(helper, script, mode=0o755)
+    if made == "foreign":
+        forget("helper name taken", "Il file %s esiste già e non è stato scritto da questa installazione: non viene sovrascritto." % helper,
+               "Controllare chi lo ha creato. Se non serve, spostarlo altrove e ripetere. Nessuna interfaccia è stata toccata.")
+    try:
+        replace_file(path, with_block, expect=original)
+    except FileChanged:
+        if made == "created":
+            unlink_owned(helper, [script_sha])
+        forget("interfaces file changed", "Il file %s è stato modificato da qualcun altro durante l'installazione: non è stato toccato." % path,
+               "Attendere che la modifica di rete in corso sia conclusa, poi ripetere.")
     res = runner.run(["ifup", net["bridge"]], timeout=60)
     live = {n["iface"]: n for n in pve.networks(inv["node"])}
     ok = res.ok and net["bridge"] in live and str(live[net["bridge"]].get("address", "")) == net["gateway"]
     if not ok:
         runner.run(["ifdown", net["bridge"]], timeout=60)
-        replace_file(path, original)
-        if os.path.isfile(helper):
-            os.unlink(helper)
-        manifest["node_changes"] = [c for c in manifest["node_changes"] if c.get("kind") != "bridge"]
-        state.save(manifest)
-        journal("node_bridge", "failed", target=net["bridge"], note=(res.err or res.out).strip()[:200])
-        raise ProvisionFailed("Creazione del bridge %s non riuscita: %s" % (net["bridge"], (res.err or res.out).strip()[:300] or "il bridge non risulta attivo"),
-                              hint="Il file %s è stato ripristinato dalla copia %s. Le altre interfacce non sono state toccate." % (path, backup))
+        why = (res.err or res.out).strip()[:300] or "il bridge non risulta attivo"
+        try:
+            replace_file(path, original, expect=with_block)
+        except FileChanged:
+            # Keep the record: a later 'rollback --mode purge' can still find and judge the block.
+            journal("node_bridge", "failed", target=net["bridge"], note="interfaces file changed during restore")
+            raise ProvisionFailed("Creazione del bridge %s non riuscita: %s" % (net["bridge"], why),
+                                  hint="Il file %s è stato modificato da qualcun altro nel frattempo e non è stato ripristinato. "
+                                       "Confrontarlo con la copia %s." % (path, backup))
+        if made == "created":
+            unlink_owned(helper, [script_sha])
+        forget(why, "Creazione del bridge %s non riuscita: %s" % (net["bridge"], why),
+               "Il file %s è stato ripristinato dalla copia %s. Le altre interfacce non sono state toccate." % (path, backup))
     journal("node_bridge", "done", target=net["bridge"])
 
 
@@ -183,19 +227,22 @@ def remove_bridge(pve, change):
             # The stanza is no longer the one this installation wrote. Leave the interface and the file alone.
             return ("il blocco di rete di questa installazione non è più in %s (file riscritto, per esempio dalla GUI): "
                     "il bridge %s non è stato toccato, rimuoverlo a mano se non serve" % (path, change["bridge"]))
+        # ifdown runs the helper as root (post-down). Check the helper BEFORE that: a helper that is not the
+        # text this installation wrote is never executed by the installer. Bridge and file stay as they are.
+        ours = [change.get("helper_sha256")]
+        if owned_state(change["helper"], ours) == "changed":
+            return ("lo script %s è stato modificato dopo l'installazione: lasciato al suo posto e non eseguito. "
+                    "Il bridge %s e il suo blocco in %s non sono stati toccati: controllare lo script, poi rimuoverli a mano"
+                    % (change["helper"], change["bridge"], path))
         res = runner.run(["ifdown", change["bridge"]], timeout=60)
         cleaned = text[:block.start()] + "\n" + text[block.end():]
-        replace_file(path, cleaned.rstrip("\n") + "\n")
-        leftover = ""
-        if os.path.isfile(change["helper"]):
-            with open(change["helper"], "rb") as fh:
-                unchanged = bool(change.get("helper_sha256")) and hashlib.sha256(fh.read()).hexdigest() == change["helper_sha256"]
-            if unchanged:
-                os.unlink(change["helper"])
-            else:
-                leftover = "lo script %s è stato modificato dopo l'installazione: lasciato al suo posto" % change["helper"]
-        if leftover:
-            return leftover
+        try:
+            replace_file(path, cleaned.rstrip("\n") + "\n", expect=text)
+        except FileChanged:
+            return ("il file %s è stato modificato da qualcun altro durante il rollback: non è stato toccato. "
+                    "Il blocco del bridge %s è ancora lì: rimuoverlo a mano" % (path, change["bridge"]))
+        if unlink_owned(change["helper"], ours) == "changed":
+            return "lo script %s è stato modificato dopo l'installazione: lasciato al suo posto" % change["helper"]
     except OSError as err:
         return "ripristino di %s non riuscito: %s" % (path, err)
     return "" if res.ok else "ifdown %s: %s" % (change["bridge"], (res.err or res.out).strip()[:200])

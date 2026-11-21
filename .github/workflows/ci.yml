@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -31,6 +33,14 @@ jobs:
         run: |
           sudo apt-get -qq install -y python3.11 >/dev/null 2>&1 || echo "python3.11 not available on this runner: skipped"
           if command -v python3.11 >/dev/null; then python3.11 -m unittest tests.test_engine tests.test_guided; fi
+      - name: Launcher as root on Linux (private download, folder checks, symbolic links)
+        env:
+          READ_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          printf '%s' "$READ_TOKEN" > "$RUNNER_TEMP/read-token"
+          sudo env TOKEN_FILE="$RUNNER_TEMP/read-token" bash tests/test_distribution.sh
+          rm -f "$RUNNER_TEMP/read-token"
       - name: Compose file is valid
         run: |
           printf 'SCREENBOX_API_TOKEN=x\nPAL_SCREENBOX_TAG=ci\nPAL_RELEASE_TAG=ci\nPAL_CONSOLE_BIND=127.0.0.1\n' > /tmp/ci.env

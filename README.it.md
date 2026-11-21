@@ -48,7 +48,7 @@ ne verifica il digest e avvia le domande guidate.
 ```bash
 [ -s /root/.config/pal/github.curlrc ] || { install -d -m 700 /root/.config/pal && ( umask 077; read -rsp 'Token GitHub di sola lettura: ' T && echo && printf 'header = "Authorization: Bearer %s"\n' "$T" > /root/.config/pal/github.curlrc ); } \
   && curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=fce162f555836036e8b9cce1513cf3733264d378' && echo '2eadbc2cbef264959f9785900cf121d803dfdb61d8fde2806a2d7f65bd2e1458  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
-  && bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378
+  && /bin/bash -p /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378
 ```
 
 ### Comandi separati (senza domande, con inventario già pronto)
@@ -63,14 +63,14 @@ Piano (non modifica nulla):
 
 ```bash
 curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=fce162f555836036e8b9cce1513cf3733264d378' && echo '2eadbc2cbef264959f9785900cf121d803dfdb61d8fde2806a2d7f65bd2e1458  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
-  && bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 plan
+  && /bin/bash -p /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 plan
 ```
 
 Installazione. Sostituire `ID_DEL_PIANO` con l'identificativo stampato dal piano:
 
 ```bash
 curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=fce162f555836036e8b9cce1513cf3733264d378' && echo '2eadbc2cbef264959f9785900cf121d803dfdb61d8fde2806a2d7f65bd2e1458  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
-  && bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 install --plan-id ID_DEL_PIANO --yes
+  && /bin/bash -p /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 install --plan-id ID_DEL_PIANO --yes
 ```
 <!-- END GENERATED COMMANDS -->
 
@@ -116,7 +116,7 @@ Lasciare aperta quella finestra e aprire nel browser `http://localhost:18080/`.
 La password iniziale si legge **sul nodo**:
 
 ```bash
-bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 credentials
+/bin/bash -p /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 credentials
 ```
 
 Risposta:
@@ -153,9 +153,9 @@ Due desktop possono lavorare insieme. Il limite è scritto in alto nella dashboa
 Sul nodo (i comandi qui sotto contengono già il commit di questo rilascio):
 
 ```bash
-bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 status       # stato di VM e servizi. Codice 0 = tutto bene
-bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 acceptance   # prova completa: agente, vista, persistenza, isolamento, reset
-bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 diagnose     # rapporto dettagliato, sola lettura
+/bin/bash -p /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 status       # stato di VM e servizi. Codice 0 = tutto bene
+/bin/bash -p /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 acceptance   # prova completa: agente, vista, persistenza, isolamento, reset
+/bin/bash -p /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 diagnose     # rapporto dettagliato, sola lettura
 ```
 
 `acceptance` crea due desktop usa e getta, li prova e li elimina. Dura pochi minuti. Va bene solo se compaiono **tutte e due** le righe
@@ -197,9 +197,9 @@ Secondo passo: lo stesso comando con `--apply --preview-id ID`. Se nel frattempo
 Senza `--apply` non cambia nulla.
 
 ```bash
-bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 rollback --mode last          # anteprima: annulla l'ultima modifica
-bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 rollback --mode disposable    # anteprima: solo le VM usa e getta
-bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 rollback --mode purge         # anteprima: rimozione completa
+/bin/bash -p /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 rollback --mode last          # anteprima: annulla l'ultima modifica
+/bin/bash -p /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 rollback --mode disposable    # anteprima: solo le VM usa e getta
+/bin/bash -p /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 rollback --mode purge         # anteprima: rimozione completa
 ```
 
 - `last` annulla l'ultima esecuzione: torna al rilascio precedente, oppure rimuove le VM create dall'ultima esecuzione.
@@ -238,7 +238,7 @@ L'inventario definisce il perimetro: l'installer tocca solo ciò che è scritto 
 Prova su un nodo simulato, senza toccare Proxmox (utile per esercitarsi):
 
 ```bash
-mkdir -p /root/prova-lab && bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 --simulate /root/prova-lab
+mkdir -p /root/prova-lab && /bin/bash -p /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 --simulate /root/prova-lab
 ```
 
 Serve il launcher già scaricato e verificato (capitolo 3). La prova scrive tutto dentro `/root/prova-lab`, inventario compreso:
@@ -257,4 +257,10 @@ non tocca `/root/pal-inventory.toml` né lo stato dell'installazione vera.
 - Il token amministrativo del backend non esce mai dalla VM. Il browser e gli agenti non lo vedono.
 - Un desktop non può aprire connessioni verso altri desktop, verso il backend, verso l'API Docker, verso la VM o verso il lab.
 - Segreti, chiavi e inventario reale non stanno nel repository. Le chiavi agente sono salvate solo come hash.
+- I comandi usano sempre `/bin/bash -p`: così la shell non prende funzioni né file di avvio dall'ambiente di chi lancia.
+  Non sostituirlo con `bash` o `sh`.
+- Come root il launcher lavora solo in cartelle che solo root può modificare (per esempio sotto `/root` o `/opt`).
+  Una prova con `--simulate` in `/tmp` viene rifiutata con codice 3: è voluto.
+- Un file che l'installer non ha scritto non viene mai sovrascritto né cancellato (snippet cloud-init, script di rete,
+  `/etc/network/interfaces` modificato da altri). In quel caso l'installer si ferma e dice quale file controllare.
 - Limiti noti e prove ancora da fare sul nodo reale: `docs/TEST-REPORT.md`.
