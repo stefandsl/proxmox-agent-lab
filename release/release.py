@@ -118,9 +118,11 @@ def operator_commands(ref, launcher_sha):
              "--output /root/pal-bootstrap.sh '%s' "
              "&& echo '%s  /root/pal-bootstrap.sh' | sha256sum --check --strict -" % (url, launcher_sha))
     run = "bash /root/pal-bootstrap.sh --ref %s" % ref
+    credential = ("install -d -m 700 /root/.config/pal && ( umask 077; read -rsp 'Token GitHub di sola lettura: ' T && echo "
+                  "&& printf 'header = \"Authorization: Bearer %s\"\\n' \"$T\" > /root/.config/pal/github.curlrc )")
     return {
-        "credential": ("install -d -m 700 /root/.config/pal && ( umask 077; read -rsp 'Token GitHub di sola lettura: ' T && echo "
-                       "&& printf 'header = \"Authorization: Bearer %s\"\\n' \"$T\" > /root/.config/pal/github.curlrc )"),
+        "credential": credential,
+        "guided": "[ -s /root/.config/pal/github.curlrc ] || { %s; } \\\n  && %s \\\n  && %s" % (credential, fetch, run),
         "plan": "%s \\\n  && %s plan" % (fetch, run),
         "install": "%s \\\n  && %s install --plan-id ID_DEL_PIANO --yes" % (fetch, run),
         "run_prefix": run,
@@ -151,15 +153,24 @@ def cmd_commands(args):
         "",
         "Digest SHA-256 di `bootstrap.sh`: `%s`" % launcher,
         "",
-        "**Passo 1 - credenziale (una sola volta).** Il token si digita a schermo nascosto: non resta nella cronologia.",
+        "### Comando unico (modalità guidata)",
+        "",
+        "Incollare nella shell root del nodo. La prima volta chiede il token (digitazione nascosta), poi scarica il launcher,",
+        "ne verifica il digest e avvia le domande guidate.",
+        "",
+        "```bash", cmds["guided"], "```",
+        "",
+        "### Comandi separati (senza domande, con inventario già pronto)",
+        "",
+        "Credenziale, una sola volta:",
         "",
         "```bash", cmds["credential"], "```",
         "",
-        "**Passo 2 - piano.** Non modifica nulla.",
+        "Piano (non modifica nulla):",
         "",
         "```bash", cmds["plan"], "```",
         "",
-        "**Passo 3 - installazione.** Sostituire `ID_DEL_PIANO` con l'identificativo stampato dal piano.",
+        "Installazione. Sostituire `ID_DEL_PIANO` con l'identificativo stampato dal piano:",
         "",
         "```bash", cmds["install"], "```",
         END,

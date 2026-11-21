@@ -271,7 +271,7 @@ def _persist():
         "desktop_id": "probe-a",
         "command": "mkdir -p ~/workspace && echo %s > ~/workspace/m.txt && echo %s > /tmp/outside-home.txt && cat ~/workspace/m.txt" % (marker, marker)})
     out["file_upload"] = tool(ADMIN, "desktop_file", {"desktop_id": "probe-a", "action": "upload",
-                                                      "path": "/home/screenbox/workspace/u.txt", "content": "hello-upload"})
+                                                      "path": "/home/screenbox/workspace/u.txt", "content_base64": "aGVsbG8tdXBsb2Fk"})
     out["file_download"] = tool(ADMIN, "desktop_file", {"desktop_id": "probe-a", "action": "download",
                                                         "path": "/home/screenbox/workspace/m.txt"})
     out["stop"] = control("probe-a", "stop")
@@ -314,7 +314,8 @@ def _chrome():
             "document.getElementById('t').textContent='RECEIVED '+document.getElementById('i').value;return false\">"
             "<input id=i autofocus><button id=b>Send</button></form></body></html>")
     out["write_page"] = tool(ADMIN, "desktop_file", {"desktop_id": "probe-b", "action": "upload",
-                                                     "path": "/home/screenbox/workspace/demo.html", "content": page})
+                                                     "path": "/home/screenbox/workspace/demo.html",
+                                                     "content_base64": __import__("base64").b64encode(page.encode()).decode()})
     out["ls"] = tool(ADMIN, "desktop_shell", {"desktop_id": "probe-b", "command": "ls -la ~/workspace 2>&1 | head"}).get("text", "")
     out["navigate"] = tool(ADMIN, "desktop_chrome", {"desktop_id": "probe-b", "action": "navigate",
                                                      "url": "file:///home/screenbox/workspace/demo.html"})

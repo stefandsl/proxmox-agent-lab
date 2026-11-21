@@ -2,10 +2,9 @@ name: ci
 # fixture:        lint, engine, guided mode and console tests on a simulated node and a fake backend.
 # real-services:  the real stack (pinned Screenbox + lab console) on the runner's Docker, then the
 #                 deterministic acceptance test, the firewall checks and a browser run.
+# Manual start only, until GitHub Actions can run on this private repository again
+# (account billing). Start it with:  gh workflow run ci
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 permissions:
   contents: read

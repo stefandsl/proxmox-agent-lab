@@ -12,15 +12,18 @@ management_bridge = "vmbr0"       # (!) bridge con l'IP di gestione del nodo. Ma
 # forbidden_bridges = ["vmbr2"]   # altri bridge che l'installer deve rifiutare
 
 [network]
-bridge = "vmbr1"                  # (!) bridge ISOLATO del lab, già esistente
+bridge = "vmbr1"                  # (!) bridge ISOLATO del lab
 cidr = "10.77.0.0/24"             # rete del lab
-gateway = "10.77.0.1"             # di norma l'indirizzo del nodo sul bridge del lab
-dns = ["10.77.0.1"]
+gateway = "10.77.0.1"             # indirizzo del nodo sul bridge del lab
+dns = ["1.1.1.1", "9.9.9.9"]      # DNS usati dai guest. Il nodo non fa da DNS.
 mode = "static"
+managed = false                   # true = se il bridge non esiste, l'installer lo crea isolato con NAT (vedi piano)
+# uplink = "vmbr0"                # interfaccia di uscita del NAT quando managed = true (predefinito: management_bridge)
 
 [storage]
 vm_disks = "local-lvm"            # (!) storage con contenuto "images"
 snippets = "local"                # (!) storage con contenuto "snippets" (per cloud-init)
+enable_snippets = false           # true = l'installer abilita "snippets" su questo storage se manca (vedi piano)
 # image_cache = "/var/lib/proxmox-agent-lab/cache"
 
 [vm.app]                          # la VM che ospita Docker, backend, dashboard e i desktop
@@ -33,7 +36,8 @@ disk_gb = 64
 autostart = true                  # la VM riparte da sola al riavvio del nodo
 
 [access]
-operator_ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISOSTITUIRE_CON_LA_PROPRIA_CHIAVE_PUBBLICA operatore@pc"
+# Facoltativa: chiave pubblica SSH dell'operatore per entrare nella VM. Lasciare "" se non serve.
+operator_ssh_public_key = ""
 operator_username = "operator"    # utente della dashboard
 console_port = 8080
 # Chi può aprire la dashboard sulla VM. Predefinito: solo il nodo (accesso via tunnel SSH).

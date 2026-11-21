@@ -1,0 +1,214 @@
+# Lab agenti su Proxmox VE - guida dell'operatore
+
+Questa guida è per chi installa e gestisce il lab. Non serve conoscere Docker.
+Ogni comando indica **dove** va eseguito e **cosa** deve apparire.
+
+## 1. Cosa si ottiene
+
+Un comando, incollato nella shell del nodo Proxmox, crea:
+
+- una **VM applicazione** (Debian 13) con Docker, il backend dei desktop, la dashboard e l'endpoint per gli agenti;
+- un **primo desktop di prova** (`desk-1`), già pronto;
+- una **dashboard** con login, dalla quale si creano altri desktop con il pulsante **Crea desktop**.
+
+Due tipi di risorsa, da non confondere:
+
+| Nome nella dashboard | Che cos'è | Dove gira |
+|---|---|---|
+| **VM Proxmox (QEMU)** | macchina virtuale creata dall'installer | sul nodo Proxmox |
+| **Desktop in container Docker** | un desktop Linux con browser, per un agente | dentro la VM applicazione |
+
+Ogni desktop ha **una sola chiave agente**. Con quella chiave un agente vede e usa solo il suo desktop.
+
+## 2. Prima di cominciare
+
+Servono:
+
+1. Il nodo Proxmox VE **dedicato al lab**, versione 8.1 o successiva (anche 9.x), con accesso root alla shell.
+2. Un **token GitHub di sola lettura** per questo repository (lo fornisce Stefan). Tipo: fine-grained, solo il repository
+   `stefandsl/proxmox-agent-lab`, permesso `Contents: Read-only`.
+3. Il **digest SHA-256** di `bootstrap.sh` del rilascio (è scritto qui sotto, nel blocco dei comandi).
+4. Uscita verso Internet per la VM (pacchetti e immagini). Se il nodo non ha ancora una rete isolata per il lab,
+   l'installer può crearla: vedere il capitolo 9.
+
+Tutti i comandi di questa guida si eseguono **nella shell root del nodo Proxmox**, salvo dove è scritto "dal proprio computer".
+
+## 3. Installazione
+
+<!-- BEGIN GENERATED COMMANDS -->
+I comandi con commit e digest reali vengono scritti qui dallo strumento di rilascio (`release/release.py commands`).
+<!-- END GENERATED COMMANDS -->
+
+### Cosa succede con il comando unico
+
+1. Chiede il token (solo la prima volta). I caratteri non si vedono mentre si digita.
+2. Scarica `bootstrap.sh` e ne controlla il digest. Se il digest non corrisponde, **non esegue nulla**.
+3. Chiede: *Procedere?* poi *Usare le impostazioni predefinite?*
+   - **Sì**: usa i valori letti dal nodo (primo VMID libero, storage con più spazio, rete del lab).
+   - **No**: chiede i valori uno per uno (VMID, RAM, disco, rete, storage).
+4. Mostra il **piano**: cosa crea, cosa riusa, quanta RAM e disco servono. Fino a qui nulla è stato modificato.
+5. Chiede conferma ed esegue. La prima installazione dura circa 15-30 minuti (costruisce l'immagine del desktop).
+
+### Cosa appare quando è andata bene
+
+```text
+INSTALLAZIONE COMPLETATA
+
+Esito per risorsa:
+  CREATA    VM 9100 pal-app (VM applicazione)
+  CREATA    stack applicazione nella VM pal-app (credenziali generate nella VM)
+  PRONTO    servizio backend
+  PRONTO    servizio endpoint agenti (autenticazione verificata)
+  PRONTA    servizio dashboard (login verificato)
+  PRONTO    desktop desk-1 (container desktop, non una VM)
+  VERIFICATO accesso console dal nodo
+```
+
+Subito sotto c'è il comando del tunnel, già pronto da copiare.
+
+## 4. Primo accesso alla dashboard
+
+**Dal proprio computer**, aprire il tunnel indicato a fine installazione (esempio):
+
+```bash
+ssh -N -L 18080:10.77.0.10:8080 root@INDIRIZZO-DEL-NODO
+```
+
+Lasciare aperta quella finestra e aprire nel browser `http://localhost:18080/`.
+
+La password iniziale si legge **sul nodo**:
+
+```bash
+bash /root/pal-bootstrap.sh --ref COMMIT credentials
+```
+
+Risposta:
+
+```text
+username=operator
+primo_accesso=xxxxx-xxxxx-xxxxx-xxxxx
+```
+
+Al primo accesso la dashboard chiede di scegliere una password personale (almeno 12 caratteri).
+Da quel momento la password iniziale non vale più.
+
+**Password dimenticata:** sul nodo eseguire lo stesso comando con `credentials --reset`. Genera una nuova password iniziale e chiude tutte le sessioni.
+
+## 5. Usare il lab
+
+| Voglio... | Come |
+|---|---|
+| creare un desktop | **Crea desktop**, scegliere un nome. Si vedono i passi di avanzamento. Alla fine appare la chiave agente: **copiarla subito**, non si può rileggere. |
+| guardare o comandare un desktop | **Apri**. È la stessa sessione che vede l'agente. Mouse e tastiera sono attivi. |
+| collegare un agente | **Accesso agente**. Endpoint `http://localhost:18080/mcp`, intestazione `X-API-Key: <chiave>`. C'è la configurazione MCP pronta da copiare. |
+| fermare un desktop | **Arresta**. I file su disco restano. La memoria RAM **non** viene conservata: i programmi aperti si chiudono. |
+| riavviarlo | **Avvia**. Stessi file di prima. |
+| salvare i file importanti | **Esporta**. Copia la cartella `~/workspace` tra i **File esportati**, fuori dal desktop. |
+| ripartire da zero | **Reset**. Cancella tutti i file del desktop e lo ricrea pulito. I file esportati restano. La chiave agente resta valida. |
+| eliminare un desktop | **Elimina**. Cancella desktop, file e chiave. I file esportati restano. |
+
+Regola da ricordare: **ciò che sta in `~/workspace` e viene esportato, si conserva. Il resto sparisce con Reset o Elimina.**
+
+Due desktop possono lavorare insieme. Il limite è scritto in alto nella dashboard (per esempio "2 attivi su 3").
+
+## 6. Controllare che tutto funzioni
+
+Sul nodo (sostituire COMMIT con il commit del rilascio, come nei comandi sopra):
+
+```bash
+bash /root/pal-bootstrap.sh --ref COMMIT status       # stato di VM e servizi. Codice 0 = tutto bene
+bash /root/pal-bootstrap.sh --ref COMMIT acceptance   # prova completa: agente, vista, persistenza, isolamento, reset
+bash /root/pal-bootstrap.sh --ref COMMIT diagnose     # rapporto dettagliato, sola lettura
+```
+
+`acceptance` crea due desktop usa e getta, li prova e li elimina. Dura pochi minuti. Deve finire con `fail=0`.
+
+Dove sono i log:
+
+- sul nodo: `/var/lib/proxmox-agent-lab/lab/logs/`
+- nella VM: `sudo journalctl -u pal-stack` e `sudo docker compose -p pal logs`
+
+Accesso amministrativo alla VM, indipendente dalla dashboard (dal nodo): il comando esatto è stampato a fine installazione.
+
+## 7. Se qualcosa va storto
+
+**Regola generale: rieseguire lo stesso comando di installazione.** L'installer riprende da dove si era fermato,
+riusa ciò che è sano e ripara il resto. Alla fine dice, per ogni risorsa, se è stata *riusata*, *riparata* o *creata*.
+
+| Messaggio | Significato | Cosa fare |
+|---|---|---|
+| `Il payload non corrisponde al digest` | il file scaricato non è quello del rilascio | non eseguire nulla, avvisare Stefan |
+| `GitHub ha rifiutato la credenziale (HTTP 401)` | token errato o scaduto | ricreare `/root/.config/pal/github.curlrc` (comando "Credenziale") |
+| `E_NODE_MISMATCH` | il comando è su un altro nodo | usare il nodo del lab |
+| `E_VMID_OCCUPIED` | il VMID è di un'altra macchina | scegliere un VMID libero. L'installer non tocca risorse non sue |
+| `E_BRIDGE_PRODUCTION_ROUTE` | il bridge scelto porta la rete di produzione | usare un bridge isolato (capitolo 9) |
+| `E_STORAGE_SPACE`, `E_MEMORY` | risorse insufficienti | ridurre disco o RAM nell'inventario |
+| `E_NETWORK_PENDING` | ci sono modifiche di rete non applicate sul nodo | applicarle o annullarle dalla GUI di Proxmox |
+| `no-egress` | la VM non raggiunge Internet | controllare NAT e DNS della rete del lab (capitolo 9), poi rieseguire |
+| `Un'altra installazione usa già...` | c'è un'altra esecuzione in corso | attendere che finisca |
+
+Codici di uscita: `0` ok, `2` dati errati, `3` permessi o credenziale, `4` versione di Proxmox non supportata,
+`5` bloccato prima di ogni modifica, `6` provisioning fallito, `7` servizi non pronti, `8` verifica di integrità fallita,
+`9` altra installazione in corso, `10` rollback incompleto.
+
+## 8. Rollback
+
+Il rollback mostra **sempre prima l'anteprima**: l'elenco esatto di ciò che toccherebbe. Senza `--apply` non cambia nulla.
+
+```bash
+bash /root/pal-bootstrap.sh --ref COMMIT rollback --mode last          # anteprima: annulla l'ultima modifica
+bash /root/pal-bootstrap.sh --ref COMMIT rollback --mode disposable    # anteprima: solo le VM usa e getta
+bash /root/pal-bootstrap.sh --ref COMMIT rollback --mode purge         # anteprima: rimozione completa
+```
+
+- `last` annulla l'ultima esecuzione: torna al rilascio precedente, oppure rimuove le VM create dall'ultima esecuzione.
+- Se l'operazione **cancellerebbe dati degli utenti**, si ferma e lo dice. Per confermare serve `--erase-user-data`.
+- `purge` rimuove tutto ciò che l'installer ha creato, comprese le eventuali modifiche al nodo (bridge del lab, snippet).
+  Richiede `--apply --erase-user-data --confirm lab`.
+- Le macchine che non appartengono a questa installazione non vengono mai toccate.
+- Stato e registro restano in `/var/lib/proxmox-agent-lab/` come prova, anche dopo un rollback incompleto.
+
+## 9. Rete del lab
+
+Il lab usa un **bridge isolato**: i guest del lab escono verso Internet, ma non raggiungono il nodo né le reti private.
+
+**Caso A - il nodo ha già un bridge isolato.** La modalità guidata lo trova e lo usa.
+
+**Caso B - il nodo ha solo `vmbr0`.** La modalità guidata propone di creare il bridge (per esempio `vmbr1`, rete `10.77.0.0/24`).
+L'installer:
+
+- aggiunge **un solo blocco marcato** in fondo a `/etc/network/interfaces` e ne tiene una copia;
+- attiva **solo** il nuovo bridge (`ifup vmbr1`). Le interfacce esistenti non vengono toccate;
+- installa `/usr/local/sbin/pal-lab-net-lab` con le regole: NAT in uscita, nessun accesso dal lab al nodo o alle reti private;
+- se l'attivazione fallisce, ripristina il file originale.
+
+Tutto questo appare nel piano, alla voce **Modifiche al nodo**, prima di essere eseguito. `rollback --mode purge` lo annulla.
+
+Con un inventario scritto a mano, il Caso B si chiede con `managed = true` nella sezione `[network]`.
+
+## 10. Installazione senza domande
+
+Per ripetere un'installazione identica: copiare `inventory.example.toml` in `/root/pal-inventory.toml`, adattarlo,
+poi usare i comandi separati `plan` e `install --plan-id ... --yes` (capitolo 3).
+L'inventario definisce il perimetro: l'installer tocca solo ciò che è scritto lì.
+
+Prova su un nodo simulato, senza toccare Proxmox (utile per esercitarsi):
+
+```bash
+bash /root/pal-bootstrap.sh --ref COMMIT --simulate /root/prova-lab
+```
+
+## 11. Profili facoltativi
+
+- **Desktop completo (clone di un template Proxmox, Linux o Windows)**: voce `[[full_desktop]]` nell'inventario.
+  L'installer clona il template sulla rete del lab e lo avvia. Se il template manca, quella VM viene saltata e il resto
+  dell'installazione procede. L'accesso via browser (gateway RDP/VNC) non è ancora incluso: vedere `docs/TEST-REPORT.md`.
+- **Container LXC**: non implementato.
+
+## 12. Sicurezza in breve
+
+- La dashboard è raggiungibile solo dalle sorgenti permesse (in origine solo il nodo, quindi via tunnel SSH).
+- Il token amministrativo del backend non esce mai dalla VM. Il browser e gli agenti non lo vedono.
+- Un desktop non può aprire connessioni verso altri desktop, verso il backend, verso l'API Docker, verso la VM o verso il lab.
+- Segreti, chiavi e inventario reale non stanno nel repository. Le chiavi agente sono salvate solo come hash.
+- Limiti noti e prove ancora da fare sul nodo reale: `docs/TEST-REPORT.md`.

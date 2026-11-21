@@ -1,11 +1,8 @@
 name: probe-screenbox
 # Runs the real upstream stack at the pinned revision and records how it behaves.
+# Manual start only (see ci.yml). Start it with:  gh workflow run probe-screenbox
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - ".github/workflows/probe-screenbox.yml"
-      - "tests/probe/**"
 permissions:
   contents: read
 env:

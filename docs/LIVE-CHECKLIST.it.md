@@ -1,0 +1,78 @@
+# Lista di controllo per la prova sul nodo reale
+
+Da usare quando Stefan indica il nodo dedicato e apre la prova. Ogni passo dice chi lo fa e cosa conferma.
+
+## A. Cosa serve da Stefan (solo questo)
+
+| # | Dato | Note |
+|---|---|---|
+| 1 | Nodo dedicato: nome host e accesso root | il nome deve coincidere con `hostname` sul nodo |
+| 2 | Token GitHub di sola lettura | fine-grained, solo `stefandsl/proxmox-agent-lab`, `Contents: Read-only` |
+| 3 | Rete del lab | un bridge isolato già pronto, **oppure** il permesso di farlo creare all'installer (`managed = true`) |
+| 4 | Storage per i dischi VM e spazio disponibile | la modalità guidata propone quello con più spazio |
+| 5 | Risorse da dedicare | RAM e core per la VM applicazione, numero di desktop contemporanei |
+| 6 | Via di accesso dell'operatore | tunnel SSH dal nodo (predefinito) oppure rete VPN da aggiungere alle sorgenti permesse |
+| 7 | Chiave pubblica SSH dell'operatore | facoltativa |
+| 8 | Template Windows preparato e licenziato | solo per il profilo desktop completo |
+| 9 | Sblocco di GitHub Actions sul repository privato | facoltativo ma utile: permette la prova con servizi reali prima del nodo |
+
+## B. Prima di toccare il nodo (sola lettura)
+
+- [ ] `pveversion` mostra 8.1 o successivo.
+- [ ] `hostname` corrisponde al nodo indicato da Stefan.
+- [ ] `ip route show default` : annotare l'interfaccia di gestione. Non verrà mai usata per i guest.
+- [ ] Non esiste `/etc/network/interfaces.new` (nessuna modifica di rete in sospeso).
+- [ ] Prova su nodo simulato eseguita almeno una volta: `bash /root/pal-bootstrap.sh --ref COMMIT --simulate /root/prova-lab`.
+
+## C. Installazione
+
+- [ ] Comando unico eseguito. Il digest del launcher risulta `OK`.
+- [ ] Il **piano** corrisponde al perimetro concordato: VMID, rete, storage, eventuali "Modifiche al nodo".
+- [ ] Nessun avviso `BLOCCATO`. Se c'è, fermarsi e leggere il suggerimento.
+- [ ] Fine installazione: `INSTALLAZIONE COMPLETATA` e tutte le righe `PRONTO` / `VERIFICATO`.
+
+## D. Accettazione (definizione di "installato")
+
+- [ ] Tunnel aperto, login con la password iniziale, cambio password riuscito.
+- [ ] Dalla dashboard: **Crea desktop** `desk-2`, i passi avanzano, la chiave agente appare una volta.
+- [ ] **Apri** `desk-2`: si vede lo schermo e si può usare il mouse.
+- [ ] `acceptance` dal nodo: `PAL_ACCEPT_RESULT pass=8 fail=0`.
+- [ ] `desk-2`: scrivere un file in `~/workspace`, **Arresta**, **Avvia**: il file c'è ancora.
+- [ ] Due desktop in esecuzione insieme.
+- [ ] `status` con codice 0.
+
+## E. Riavvio e recupero
+
+- [ ] Riavvio della VM applicazione (`qm reboot VMID`). Dopo 2-3 minuti `status` torna a codice 0 senza interventi.
+- [ ] `acceptance` di nuovo dopo il riavvio: `fail=0`.
+- [ ] Secondo `install` con lo stesso inventario: tutte le righe `RIUSATA`, nessuna VM nuova, credenziali conservate.
+- [ ] `rollback --mode last` in anteprima: l'elenco è quello atteso. Non applicare.
+- [ ] (Facoltativo) VM diagnostica usa e getta: crearla con `[[extra_vm]]`, poi `rollback --mode disposable --apply`.
+      Verificare che le altre VM del nodo siano intatte.
+
+## F. Cose che solo la prova reale può confermare
+
+Queste parti sono scritte e provate solo su simulatore o backend finto. Vanno osservate con attenzione la prima volta:
+
+1. Creazione della VM con `qm` (import del disco, cloud-init con snippet, chiave host SSH iniettata).
+2. Creazione del bridge isolato e NAT, se richiesta.
+3. Build delle immagini e avvio dei servizi reali di Screenbox dentro la VM.
+4. Patch di isolamento del volume dati (`isolation.volume` nella prova di accettazione).
+5. Regole firewall tra desktop e verso il piano di controllo (`isolation.network`).
+6. Flusso dello schermo attraverso la console (`viewer.same_session`).
+7. Ripartenza automatica dopo il riavvio della VM.
+
+Se una di queste fallisce: `diagnose`, correzione nel repository, nuovo rilascio con commit e digest nuovi, nuova installazione.
+
+## G. Quando fermarsi e chiedere a Stefan
+
+- l'azione necessaria esce dal perimetro dell'inventario;
+- c'è rischio per dati esistenti;
+- c'è un costo non approvato;
+- viene toccata la rete di gestione del nodo;
+- serve un intervento fisico o fuori banda.
+
+## H. Cosa consegnare dopo la prova
+
+Inventario reale delle VM (nomi e ID), istruzioni di accesso a dashboard e agenti, esiti di GUI, persistenza, isolamento
+e riavvio, versione installata (commit e digest), punto di rollback, problemi rimasti aperti.
