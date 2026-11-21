@@ -36,7 +36,42 @@ Tutti i comandi di questa guida si eseguono **nella shell root del nodo Proxmox*
 ## 3. Installazione
 
 <!-- BEGIN GENERATED COMMANDS -->
-I comandi con commit e digest reali vengono scritti qui dallo strumento di rilascio (`release/release.py commands`).
+Rilascio **0.1.0** - commit `f414462bd13dbfe255d00e57e2b128332f2c4ee0`
+
+Digest SHA-256 di `bootstrap.sh`: `3e43658ae74567d3413ade51631789be0037ef53817d45b868df672d2d03957c`
+
+### Comando unico (modalità guidata)
+
+Incollare nella shell root del nodo. La prima volta chiede il token (digitazione nascosta), poi scarica il launcher,
+ne verifica il digest e avvia le domande guidate.
+
+```bash
+[ -s /root/.config/pal/github.curlrc ] || { install -d -m 700 /root/.config/pal && ( umask 077; read -rsp 'Token GitHub di sola lettura: ' T && echo && printf 'header = "Authorization: Bearer %s"\n' "$T" > /root/.config/pal/github.curlrc ); } \
+  && curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=f414462bd13dbfe255d00e57e2b128332f2c4ee0' && echo '3e43658ae74567d3413ade51631789be0037ef53817d45b868df672d2d03957c  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
+  && bash /root/pal-bootstrap.sh --ref f414462bd13dbfe255d00e57e2b128332f2c4ee0
+```
+
+### Comandi separati (senza domande, con inventario già pronto)
+
+Credenziale, una sola volta:
+
+```bash
+install -d -m 700 /root/.config/pal && ( umask 077; read -rsp 'Token GitHub di sola lettura: ' T && echo && printf 'header = "Authorization: Bearer %s"\n' "$T" > /root/.config/pal/github.curlrc )
+```
+
+Piano (non modifica nulla):
+
+```bash
+curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=f414462bd13dbfe255d00e57e2b128332f2c4ee0' && echo '3e43658ae74567d3413ade51631789be0037ef53817d45b868df672d2d03957c  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
+  && bash /root/pal-bootstrap.sh --ref f414462bd13dbfe255d00e57e2b128332f2c4ee0 plan
+```
+
+Installazione. Sostituire `ID_DEL_PIANO` con l'identificativo stampato dal piano:
+
+```bash
+curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=f414462bd13dbfe255d00e57e2b128332f2c4ee0' && echo '3e43658ae74567d3413ade51631789be0037ef53817d45b868df672d2d03957c  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
+  && bash /root/pal-bootstrap.sh --ref f414462bd13dbfe255d00e57e2b128332f2c4ee0 install --plan-id ID_DEL_PIANO --yes
+```
 <!-- END GENERATED COMMANDS -->
 
 ### Cosa succede con il comando unico
