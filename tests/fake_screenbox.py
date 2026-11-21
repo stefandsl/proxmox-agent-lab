@@ -297,7 +297,7 @@ class Fake:
         if command.startswith("for t in "):          # the network probe of the acceptance test
             targets = command[len("for t in "):].split(";", 1)[0].split()
             opened = self.open_targets
-            return "\n".join(("OPEN " if t in opened else "closed ") + t for t in targets) + "\nclosed dns-socket-proxy"
+            return "\n".join(("OPEN " if t in opened else "closed ") + t for t in targets)
         if "/dev/tcp/1.1.1.1/443" in command:
             return "up"
         if command.startswith("ls /data/screenbox"):
@@ -406,6 +406,14 @@ c.addEventListener('click',()=>ws.send('click'));
             return web.json_response({"error": "Unauthorized"}, status=401)
         if request.path == "/api/desktops":
             return web.json_response(self._listing())
+        if request.path == "/api/input" and request.method == "POST":
+            body = await request.json()
+            d = self.desktops.get(body.get("id", ""))
+            if d is None or body.get("action") not in ("click", "mousemove", "type", "key", "mousedown", "mouseup", "scroll"):
+                return web.json_response({"error": "Invalid action"}, status=400)
+            if body["action"] == "type" and not getattr(self, "swallow_input", False):
+                d["typed"] += body.get("text", "")   # the human types into the same session
+            return web.json_response({"ok": True, "action": body["action"]})
         if request.path == "/api/create" and request.method == "POST":
             body = await request.json()
             did = body.get("id", "")
@@ -433,7 +441,7 @@ def create_app(token, max_desktops=3):
     r.add_get("/index.html", fake.index)
     r.add_get("/vnc/{id}", fake.vnc)
     r.add_get("/s/{token}", fake.share)
-    for path in ("/api/desktops", "/api/create"):
+    for path in ("/api/desktops", "/api/create", "/api/input"):
         r.add_route("*", path, fake.dash_api)
     r.add_route("*", "/api/{tail:.*}", fake.api)
     return app

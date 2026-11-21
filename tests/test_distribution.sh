@@ -31,12 +31,14 @@ PLAN_CMD="$(field plan)"
 write_auth() { printf 'header = "Authorization: Bearer %s"\n' "$1" >"$T/root/.config/pal/github.curlrc"; }
 # The published command uses /root. The test maps /root to an empty directory and adds the simulator.
 published() {
-  local cmd="$1"
+  local cmd="$1" sim="${2:-sim}"
   cmd="${cmd//\/root/$T/root}"
-  cmd="${cmd// plan/ --simulate $T/sim --inventory $T/inventory.toml plan}"
+  cmd="${cmd// plan/ --simulate $T/$sim --inventory $T/inventory.toml plan}"
   printf '%s' "$cmd"
 }
-ran_release_code() { grep -Eq 'Piano di installazione|SIMULAZIONE|INSTALLAZIONE' "$1"; }
+# Release code ran if it printed one of its banners OR left its folder behind. The launcher creates
+# <simulation folder>/install-root before it starts the engine, so the folder is the stronger signal.
+ran_release_code() { grep -Eq 'Piano di installazione|SIMULAZIONE|INSTALLAZIONE' "$1" || [ -e "$T/${2:-none}" ]; }
 
 cat >"$T/inventory.toml" <<'EOF'
 [target]
@@ -82,11 +84,11 @@ bash -c "$(published "$PLAN_CMD")" >"$T/2.log" 2>&1
 if grep -q 'già presente e verificato' "$T/2.log"; then ok "second run reuses the verified release"; else ko "release not reused"; fi
 
 # 3. Wrong token: nothing is executed.
-rm -rf "$T/root/pal-bootstrap.sh" "$T/sim"
+rm -rf "$T/root/pal-bootstrap.sh"
 write_auth "ghp_0000000000000000000000000000000000000000"
-bash -c "$(published "$PLAN_CMD")" >"$T/3.log" 2>&1
+bash -c "$(published "$PLAN_CMD" sim3)" >"$T/3.log" 2>&1
 rc=$?
-if [ "$rc" -ne 0 ] && [ ! -e "$T/root/pal-bootstrap.sh" ] && ! ran_release_code "$T/3.log"; then
+if [ "$rc" -ne 0 ] && [ ! -e "$T/root/pal-bootstrap.sh" ] && ! ran_release_code "$T/3.log" sim3; then
   ok "wrong token: download refused (rc=$rc), no file kept, nothing executed"
 else
   ko "wrong token (rc=$rc)"
@@ -94,21 +96,21 @@ fi
 
 # 4. Wrong digest: the file arrives but is never executed.
 write_auth "$(cat "$TOKEN_FILE")"
-bad="$(published "${PLAN_CMD//$LAUNCHER_SHA/0000000000000000000000000000000000000000000000000000000000000000}")"
+bad="$(published "${PLAN_CMD//$LAUNCHER_SHA/0000000000000000000000000000000000000000000000000000000000000000}" sim4)"
 bash -c "$bad" >"$T/4.log" 2>&1
 rc=$?
-if [ "$rc" -ne 0 ] && ! ran_release_code "$T/4.log" && grep -Eqi 'FAILED|NON RIUSCIT|did NOT match|non corrisponde' "$T/4.log"; then
-  ok "wrong digest: sha256sum refused the launcher (rc=$rc), nothing executed"
+if [ "$rc" -ne 0 ] && ! ran_release_code "$T/4.log" sim4 && grep -Eqi 'FAILED|NON RIUSCIT|did NOT match|non corrisponde' "$T/4.log"; then
+  ok "wrong digest: sha256sum refused the launcher (rc=$rc), no banner printed and no release folder created"
 else
   ko "wrong digest (rc=$rc)"; tail -5 "$T/4.log"
 fi
 
 # 5. HTTP error (a commit that does not exist): the error body is never saved or run.
 rm -f "$T/root/pal-bootstrap.sh"
-missing_ref="$(published "${PLAN_CMD//$REF/0123456789abcdef0123456789abcdef01234567}")"
+missing_ref="$(published "${PLAN_CMD//$REF/0123456789abcdef0123456789abcdef01234567}" sim5)"
 bash -c "$missing_ref" >"$T/5.log" 2>&1
 rc=$?
-if [ "$rc" -ne 0 ] && [ ! -e "$T/root/pal-bootstrap.sh" ] && ! ran_release_code "$T/5.log"; then
+if [ "$rc" -ne 0 ] && [ ! -e "$T/root/pal-bootstrap.sh" ] && ! ran_release_code "$T/5.log" sim5; then
   ok "HTTP error: no body saved (rc=$rc), nothing executed"
 else
   ko "HTTP error body (rc=$rc)"
@@ -168,7 +170,26 @@ if ! grep -Eq -- '--location|(^|[^-])-L( |$)' "$T/good-bootstrap.sh" && grep -q 
 else
   ko "launcher may follow redirects"
 fi
-if grep -Rqs "$(cat "$TOKEN_FILE")" "$T"/*.log; then ko "token leaked into output"; else ok "token appears in no output"; fi
+# The token is given to grep as a pattern file, never as an argument. Every file the test produced is searched,
+# except the credential file itself.
+if grep -R -F -q -f "$TOKEN_FILE" --exclude=github.curlrc "$T"; then
+  ko "token found in a file produced by the test"
+else
+  ok "token found in no log and in no file produced by the test (credential file excluded)"
+fi
+
+# 12. A hostile launch folder: Python modules planted there must never be imported by the launcher or the engine.
+mkdir -p "$T/evil/pal"
+for f in "$T/evil/tomllib.py" "$T/evil/pal/__init__.py" "$T/evil/pal/cli.py" "$T/evil/json.py"; do
+  printf 'open(r"%s", "w").write("ran")\n' "$T/evil/CANARY" >"$f"
+done
+(cd "$T/evil" && bash "$T/good-bootstrap.sh" --bundle "$REPO_DIR/releases/$VERSION/pal-payload.tar.gz" --simulate "$T/sim12" --inventory "$T/inventory.toml" plan) >"$T/12.log" 2>&1
+rc=$?
+if [ "$rc" -eq 0 ] && [ ! -e "$T/evil/CANARY" ] && grep -q 'Piano di installazione' "$T/12.log"; then
+  ok "hostile launch folder: planted Python modules were not imported, the verified release ran"
+else
+  ko "hostile launch folder (rc=$rc, canary: $([ -e "$T/evil/CANARY" ] && echo CREATED || echo absent))"; tail -5 "$T/12.log"
+fi
 
 echo
 echo "RESULT pass=$PASS fail=$FAIL"

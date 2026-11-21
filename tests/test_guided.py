@@ -214,16 +214,54 @@ class NodeChanges(unittest.TestCase):
         code, text = self.lab.run("rollback", "--mode", "purge")
         self.assertIn("nodo: bridge vmbr1 creato dall'installer", text)
         self.assertIn("nodo: contenuto 'snippets' abilitato dall'installer sullo storage local", text)
-        code, text = self.lab.run("rollback", "--mode", "last", "--apply", "--erase-user-data")
+        code, text = self.lab.rollback("last", "--erase-user-data")
         self.assertEqual(code, 0, text)
         self.assertIn("# BEGIN proxmox-agent-lab lab", self.interfaces(), "undoing the last run does not remove node changes")
-        code, text = self.lab.run("rollback", "--mode", "purge", "--apply", "--erase-user-data", "--confirm", "lab")
+        code, text = self.lab.rollback("purge", "--erase-user-data", "--confirm", "lab")
         self.assertEqual(code, 0, text)
         self.assertEqual(self.interfaces().rstrip("\n"), self.original.rstrip("\n"))
         self.assertFalse(os.path.exists(os.path.join(self.lab.sim.sbin_dir, "pal-lab-net-lab")))
         state = self.lab.state()
         self.assertEqual([n["iface"] for n in state["networks"]], ["vmbr0"])
         self.assertEqual(state["storages"][0]["content"], "iso,vztmpl,backup")
+
+    def test_purge_removes_only_this_installations_block(self):
+        self.assertEqual(self.lab.install()[0], 0)
+        other = ("\n# BEGIN proxmox-agent-lab other (blocco gestito dall'installer: non modificare)\nauto vmbr8\n"
+                 "iface vmbr8 inet static\n\taddress 10.99.0.1/24\n\tbridge-ports none\n# END proxmox-agent-lab other\n")
+        with open(self.lab.sim.interfaces_path, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write(other)
+        code, text = self.lab.rollback("purge", "--erase-user-data", "--confirm", "lab")
+        self.assertEqual(code, 0, text)
+        after = self.interfaces()
+        self.assertIn("# BEGIN proxmox-agent-lab other", after, "another installation's bridge is not removed")
+        self.assertIn("iface vmbr8 inet static", after)
+        self.assertNotIn("# BEGIN proxmox-agent-lab lab", after)
+
+    def test_a_bridge_rewritten_by_an_administrator_is_left_alone(self):
+        self.assertEqual(self.lab.install()[0], 0)
+        text = self.interfaces()
+        rewritten = "\n".join(line for line in text.splitlines() if "proxmox-agent-lab" not in line) + "\n"
+        with open(self.lab.sim.interfaces_path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(rewritten)
+        code, text = self.lab.rollback("purge", "--erase-user-data", "--confirm", "lab")
+        self.assertEqual(code, 10, text)
+        self.assertIn("non è stato toccato", text)
+        self.assertEqual(self.interfaces(), rewritten)
+        self.assertFalse([o for o in self.lab.sim.ops() if o["argv"][0] == "ifdown"], "the interface was not taken down")
+        self.assertIn("vmbr1", [n["iface"] for n in self.lab.state()["networks"]])
+
+    def test_purge_takes_back_only_the_snippets_setting(self):
+        self.assertEqual(self.lab.install()[0], 0)
+        self.lab.edit(lambda s: s["storages"][0].update(content="iso,vztmpl,backup,snippets,import"))
+        code, text = self.lab.rollback("purge", "--erase-user-data", "--confirm", "lab")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.lab.state()["storages"][0]["content"], "iso,vztmpl,backup,import", "the administrator's later change stays")
+
+    def test_helper_fails_loudly_when_a_rule_cannot_be_installed(self):
+        script = nodeprep.helper_script(inventory.load(self.lab.inventory))
+        self.assertIn('[ "$ACTION" = up ] && set -e', script)
+        self.assertNotIn("exit 0", script)
 
     def test_generated_helper_script_passes_shellcheck(self):
         inv = inventory.load(self.lab.inventory)

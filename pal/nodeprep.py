@@ -71,6 +71,8 @@ BR=%(bridge)s
 UP=%(uplink)s
 NET=%(cidr)s
 ACTION="$1"
+# On "up" any failure stops the script: a bridge without NAT or without isolation must not report success.
+[ "$ACTION" = up ] && set -e
 rule() {
   table="$1"
   shift
@@ -90,7 +92,6 @@ rule filter FORWARD -i "$UP" -o "$BR" -m conntrack --ctstate NEW -j DROP
 for dst in %(private)s; do
   rule filter FORWARD -i "$BR" -d "$dst" -j REJECT
 done
-exit 0
 """ % {"deployment": inv["deployment"], "bridge": net["bridge"], "uplink": net["uplink"], "cidr": net["cidr"], "private": " ".join(PRIVATE_NETS)}
 
 
@@ -100,7 +101,7 @@ def bridge_findings(inv, facts):
     net = inv["network"]
     if facts.get("network_pending"):
         out.append(("block", "E_NETWORK_PENDING", "Sul nodo ci sono modifiche di rete non applicate (/etc/network/interfaces.new).",
-                    "Applicarle o annullarle dalla GUI di Proxmox (Rete del nodo), poi ripetere."))
+                    "Fermarsi: farle controllare da chi le ha preparate. Applicarle alla cieca può scollegare il nodo. Poi ripetere."))
     if net["uplink"] not in facts["networks"]:
         out.append(("block", "E_UPLINK_MISSING", "L'interfaccia di uscita '%s' non esiste su questo nodo." % net["uplink"],
                     "Correggere network.uplink (di norma il bridge di gestione)."))
@@ -141,7 +142,8 @@ def create_bridge(pve, inv, state, manifest, journal):
         fh.write(helper_script(inv))
     os.chmod(helper, 0o755)
     manifest["node_changes"] = [c for c in manifest.get("node_changes", []) if c.get("kind") != "bridge"]
-    manifest["node_changes"].append({"kind": "bridge", "bridge": net["bridge"], "interfaces": path, "helper": helper, "backup": backup})
+    manifest["node_changes"].append({"kind": "bridge", "bridge": net["bridge"], "interfaces": path, "helper": helper, "backup": backup,
+                                     "deployment": inv["deployment"]})
     state.save(manifest)
     replace_file(path, original.rstrip("\n") + "\n\n" + bridge_block(inv, helper))
     res = runner.run(["ifup", net["bridge"]], timeout=60)
@@ -163,15 +165,18 @@ def create_bridge(pve, inv, state, manifest, journal):
 def remove_bridge(pve, change):
     """Undo create_bridge. Return an error text, or '' on success."""
     runner = pve.r
-    res = runner.run(["ifdown", change["bridge"]], timeout=60)
     path = change["interfaces"]
+    begin, end = markers(change.get("deployment", ""))
     try:
         with open(path, "r", encoding="utf-8") as fh:
             text = fh.read()
-        cleaned = re.sub(r"\n*# BEGIN proxmox-agent-lab [^\n]*\n.*?# END proxmox-agent-lab [^\n]*\n?", "\n", text, flags=re.S)
-        if cleaned == text and re.search(r"^iface %s\b" % re.escape(change["bridge"]), text, re.M):
-            return ("il blocco marcato non è più in %s (il file è stato riscritto, per esempio dalla GUI): "
-                    "rimuovere a mano il bridge %s dalla rete del nodo" % (path, change["bridge"]))
+        block = re.search(r"\n*%s\n(.*?)%s\n?" % (re.escape(begin), re.escape(end)), text, re.S)
+        if block is None or not re.search(r"^iface %s\b" % re.escape(change["bridge"]), block.group(1), re.M):
+            # The stanza is no longer the one this installation wrote. Leave the interface and the file alone.
+            return ("il blocco di rete di questa installazione non è più in %s (file riscritto, per esempio dalla GUI): "
+                    "il bridge %s non è stato toccato, rimuoverlo a mano se non serve" % (path, change["bridge"]))
+        res = runner.run(["ifdown", change["bridge"]], timeout=60)
+        cleaned = text[:block.start()] + "\n" + text[block.end():]
         replace_file(path, cleaned.rstrip("\n") + "\n")
         if os.path.isfile(change["helper"]):
             os.unlink(change["helper"])
@@ -197,8 +202,16 @@ def enable_snippets(pve, inv, state, manifest, journal, storage):
     journal("node_snippets", "done", target=name)
 
 
-def disable_snippets(pve, change):
-    res = pve.r.run(["pvesm", "set", change["storage"], "--content", change["content_before"]], timeout=60)
+def disable_snippets(pve, change, node):
+    """Take back only what was added. Other changes an administrator made to the list since then stay."""
+    store = {s["storage"]: s for s in pve.storages(node)}.get(change["storage"])
+    if store is None:
+        return ""
+    current = [c for c in str(store.get("content", "")).split(",") if c]
+    if "snippets" not in current or "snippets" in change["content_before"].split(","):
+        return ""
+    wanted = ",".join(c for c in current if c != "snippets")
+    res = pve.r.run(["pvesm", "set", change["storage"], "--content", wanted], timeout=60)
     return "" if res.ok else "pvesm set %s: %s" % (change["storage"], (res.err or res.out).strip()[:200])
 
 

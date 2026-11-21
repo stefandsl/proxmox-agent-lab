@@ -87,6 +87,7 @@ chmod 600 "$PAL_ETC/secrets.env"
 umask 022
 
 PATCH_ID="$(sha256sum "$HERE/patches/patches.json" | cut -c1-8)"
+umask 077 # stack.env holds the backend token: private from the first byte
 {
   cat "$PAL_ETC/install.env"
   cat "$PAL_ETC/secrets.env"
@@ -96,12 +97,18 @@ PATCH_ID="$(sha256sum "$HERE/patches/patches.json" | cut -c1-8)"
 } >"$PAL_ETC/stack.env.new"
 chmod 600 "$PAL_ETC/stack.env.new"
 mv "$PAL_ETC/stack.env.new" "$PAL_ETC/stack.env"
+umask 022
 
 # ---- 6. systemd units: firewall and stack come back after every boot --------------------------
 install -m 0644 "$HERE/systemd/pal-firewall.service" /etc/systemd/system/pal-firewall.service
 install -m 0644 "$HERE/systemd/pal-stack.service" /etc/systemd/system/pal-stack.service
+# Docker itself depends on the firewall unit: if the rules cannot be installed, no container starts.
+install -d -m 0755 /etc/systemd/system/docker.service.d
+install -m 0644 "$HERE/systemd/docker-pal.conf" /etc/systemd/system/docker.service.d/pal.conf
 systemctl daemon-reload
 systemctl enable pal-firewall.service pal-stack.service >/dev/null 2>&1
+# Rules before anything is published. This also holds on the very first run.
+bash "$HERE/firewall.sh"
 
 # ---- 7. build and start, only when something changed -----------------------------------------
 fingerprint="$( (cat "$COMPOSE_FILE" "$PAL_ETC/stack.env" "$HERE/patches/patches.json"; find "$HERE/gateway" -type f -print0 | sort -z | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1)"
@@ -131,8 +138,7 @@ retry 60 3 dc exec -T gateway python -c "import urllib.request; urllib.request.u
   || fail "The console container did not become healthy. Run diagnose."
 if [ "$(gw_admin operator-status | awk -F= '$1 == "state" {print $2}')" = "missing" ]; then
   umask 077
-  pw="$(tr -dc 'a-hj-km-np-z2-9' </dev/urandom | head -c 20 | sed -E 's/(.{5})(.{5})(.{5})(.{5})/\1-\2-\3-\4/')"
-  printf '%s\n' "$pw" >"$PAL_ETC/first-login"
+  new_password >"$PAL_ETC/first-login"
   umask 022
   gw_admin ensure-operator --username "$PAL_OPERATOR_USERNAME" --password-file /dev/stdin <"$PAL_ETC/first-login"
 fi

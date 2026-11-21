@@ -5,6 +5,7 @@ Only Screenbox itself is replaced by tests/fake_screenbox.py.
 """
 
 import asyncio
+import http.client
 import io
 import json
 import os
@@ -254,6 +255,50 @@ class AccessControl(Base):
         self.assertIn("frame-ancestors 'self'", headers["Content-Security-Policy"])
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
 
+    def raw(self, method, path, headers=None, body=None):
+        """Send the path exactly as written. urllib would tidy it first."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.stack.gw_port, timeout=10)
+        try:
+            conn.request(method, path, body=body, headers=headers or {})
+            resp = conn.getresponse()
+            return resp.status, resp.read()
+        finally:
+            conn.close()
+
+    def test_no_path_reaches_the_backend_without_an_operator_session(self):
+        """Found by the outside review: a public or agent prefix must not be bent into another route."""
+        browser = self.stack.operator()
+        self.stack.create(browser, "desk-1")
+        before = len(self.stack.fake.calls)
+        tricks = ["/mcp/../api/desktops", "/mcp/../index.html", "/mcp/x", "/mcp/../view?id=desk-1", "/lab/login/../../api/desktops",
+                  "/lab/login/x", "/lab/healthz/../../api/desktops", "/lab/static/../../api/desktops", "/lab/static/..%2f..%2fapi/desktops",
+                  "//api/desktops", "/lab/api/login/../overview", "/favicon.ico/../api/desktops", "/api/./desktops", "/lab/static/%2e%2e/%2e%2e/index.html",
+                  "/mcp%2f..%2fapi/desktops", "/lab/login\\..\\..\\api\\desktops"]
+        for path in tricks:
+            for method in ("GET", "POST"):
+                status, raw = self.raw(method, path, body=b"{}" if method == "POST" else None,
+                                       headers={"Content-Type": "application/json"} if method == "POST" else None)
+                self.assertIn(status, (400, 401, 403, 404, 405), "%s %s -> %s" % (method, path, status))
+                self.assertNotIn(b"desk-1", raw, "%s %s leaked backend data" % (method, path))
+                self.assertNotIn(b"Screenbox dashboard", raw, "%s %s reached the upstream dashboard" % (method, path))
+        status, _ = self.raw("POST", "/mcp/../api/create", headers={"Content-Type": "application/json"}, body=b'{"id": "pwned"}')
+        self.assertIn(status, (400, 401, 404))
+        self.assertNotIn("pwned", self.stack.fake.desktops)
+        self.assertEqual(len(self.stack.fake.calls), before, "nothing was forwarded")
+
+    def test_parallel_wrong_logins_cannot_exceed_the_limit(self):
+        codes = []
+
+        def guess(i):
+            codes.append(Browser(self.stack.base).login("parallel-wrong-password-%d" % i)[0])
+        threads = [threading.Thread(target=guess, args=(i,)) for i in range(14)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertLessEqual(codes.count(401), 5, codes)
+        self.assertGreaterEqual(codes.count(429), 9, codes)
+
     def test_public_share_links_are_blocked(self):
         browser = self.stack.operator()
         for path in ("/s/abc", "/share-vnc/abc", "/api/share", "/api/desktop/share/validate?token=x"):
@@ -321,7 +366,9 @@ class Lifecycle(Base):
         self.assertFalse(agent.call("desktop_shell", {"desktop_id": "desk-1", "command": "echo still-works"})[0], "same key after reset")
         self.assertEqual(browser.request("DELETE", "/lab/api/exports/" + exports[0]["name"])[0], 200)
         self.assertEqual(browser.request("GET", "/lab/api/exports/" + exports[0]["name"])[0], 404)
-        self.assertEqual(browser.request("GET", "/lab/api/exports/..%2f..%2fgateway.db")[0], 404)
+        status, _, raw = browser.request("GET", "/lab/api/exports/..%2f..%2fgateway.db")
+        self.assertEqual(status, 400, "an encoded path separator is refused outright")
+        self.assertNotIn(b"SQLite", raw)
 
     def test_destroy_removes_desktop_data_and_key(self):
         browser = self.stack.operator()
@@ -403,6 +450,17 @@ class AgentScope(Base):
         self.assertIn("desktop_screenshot", names)
         self.assertNotIn("screenbox_info", names)
 
+    def test_every_known_tool_is_refused_on_another_desktop(self):
+        """Every tool name the upstream server lists, plus the ones the policy knows, called on the other desktop."""
+        names = sorted(set(fake_screenbox.TOOLS) | set(policy.DESKTOP_TOOLS) | {"desktop_manage", "desktop_wait_stable", "desktop_wait_change"})
+        before = len(self.stack.fake.calls)
+        for name in names:
+            if name in policy.GLOBAL_TOOLS:
+                continue
+            self.forbidden(self.b, name, {"desktop_id": "desk-a", "action": "status"})
+        self.assertEqual(len(self.stack.fake.calls), before)
+        self.assertGreaterEqual(len(names), 20)
+
     def test_only_agent_keys_open_the_agent_endpoint(self):
         for key in (None, "not-a-key", TOKEN):
             with self.assertRaises(McpError) as ctx:
@@ -421,7 +479,9 @@ class AgentScope(Base):
 
     def test_batch_with_one_forbidden_call_is_refused_whole(self):
         payload = [{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "desktop_shell", "arguments": {"desktop_id": "desk-b", "command": "id"}}},
-                   {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "desktop_shell", "arguments": {"desktop_id": "desk-a", "command": "id"}}}]
+                   {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "desktop_file", "arguments": {"desktop_id": "desk-b", "action": "list"}}},
+                   {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "desktop_screenshot", "arguments": {"desktop_id": "desk-a"}}},
+                   {"jsonrpc": "2.0", "id": 4, "method": "tools/list"}]
         req = urllib.request.Request(self.stack.base + "/mcp", method="POST", data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json", "X-API-Key": self.key_b})
         before = len(self.stack.fake.calls)
@@ -543,13 +603,19 @@ class HealthCommands(Base):
 class AcceptanceScript(Base):
     """The acceptance test itself, run against the fake. It must pass here and must be able to fail."""
 
-    def run_acceptance(self):
+    def run_acceptance(self, lab_gateway="10.77.0.1"):
         os.environ.update({"PAL_DATA": os.path.join(self.stack.dir, "pal"), "PAL_UPSTREAM_API": "http://127.0.0.1:%d" % self.stack.fake_port,
-                           "SCREENBOX_API_TOKEN": TOKEN, "PAL_LAB_GATEWAY": "10.77.0.1"})
+                           "SCREENBOX_API_TOKEN": TOKEN})
+        if lab_gateway:
+            os.environ["PAL_LAB_GATEWAY"] = lab_gateway
         for name in ("PAL_DATA", "PAL_UPSTREAM_API", "SCREENBOX_API_TOKEN", "PAL_LAB_GATEWAY"):
             self.addCleanup(os.environ.pop, name, None)
         admin.BASE = self.stack.base
         acceptance.RESULTS.clear()
+        # In the fixture there is no Docker network to resolve names on. The addresses are supplied instead.
+        original = acceptance.control_plane_targets
+        acceptance.control_plane_targets = lambda: [("172.31.0.2", 2375, "Docker API proxy"), ("172.31.0.3", 8080, "backend on the control network")]
+        self.addCleanup(setattr, acceptance, "control_plane_targets", original)
         out = io.StringIO()
         real, sys.stdout = sys.stdout, out
         try:
@@ -561,10 +627,10 @@ class AcceptanceScript(Base):
     def test_all_checks_pass_and_disposable_desktops_are_removed(self):
         code, text = self.run_acceptance()
         self.assertEqual(code, 0, text)
-        for name in ("agent.control", "viewer.same_session", "concurrency", "persistence.stop", "isolation.scope",
+        for name in ("agent.control", "viewer.takeover", "viewer.same_session", "concurrency", "persistence.stop", "isolation.scope",
                      "isolation.network", "isolation.volume", "reset.clean"):
             self.assertIn("PAL_ACCEPT %s PASS" % name, text)
-        self.assertIn("PAL_ACCEPT_RESULT pass=8 fail=0", text)
+        self.assertIn("PAL_ACCEPT_RESULT pass=9 fail=0", text)
         self.assertEqual(self.stack.fake.desktops, {}, "no leftover desktop")
         self.assertEqual(self.stack.gateway.store.exports(), [], "no leftover export")
 
@@ -579,12 +645,42 @@ class AcceptanceScript(Base):
         self.assertEqual(code, 1, text)
         self.assertIn("PAL_ACCEPT isolation.scope FAIL", text)
 
-    def test_network_check_fails_when_a_port_is_reachable(self):
-        self.stack.fake.open_targets = {"172.30.0.10:8080"}
+    def test_network_check_fails_when_the_docker_api_is_reachable(self):
+        self.stack.fake.open_targets = {"172.31.0.2:2375"}
         code, text = self.run_acceptance()
         self.assertEqual(code, 1, text)
         self.assertIn("PAL_ACCEPT isolation.network FAIL", text)
-        self.assertIn("OPEN 172.30.0.10:8080", text)
+        self.assertIn("OPEN 172.31.0.2:2375", text)
+
+    def test_network_check_fails_when_it_cannot_probe_the_lab(self):
+        os.environ.pop("PAL_LAB_GATEWAY", None)
+        code, text = self.run_acceptance(lab_gateway=None)
+        self.assertEqual(code, 1, text)
+        self.assertIn("PAL_ACCEPT isolation.network FAIL", text)
+        self.assertIn("PAL_LAB_GATEWAY is not set", text)
+
+    def test_network_check_fails_when_egress_is_not_as_configured(self):
+        os.environ["PAL_DESKTOP_EGRESS"] = "none"
+        self.addCleanup(os.environ.pop, "PAL_DESKTOP_EGRESS", None)
+        code, text = self.run_acceptance()
+        self.assertEqual(code, 1, text)
+        self.assertIn("outbound Internet up, expected down", text)
+
+    def test_takeover_check_fails_when_operator_input_does_not_arrive(self):
+        async def swallow(request):
+            from aiohttp import web as _web
+            return _web.json_response({"ok": True})
+        original = self.stack.fake.dash_api
+
+        async def dash_api(request):
+            if request.path == "/api/input":
+                return await swallow(request)
+            return await original(request)
+        self.stack.fake_app["swallow_input"] = True
+        self.stack.fake.swallow_input = True
+        code, text = self.run_acceptance()
+        self.assertEqual(code, 1, text)
+        self.assertIn("PAL_ACCEPT viewer.takeover FAIL", text)
 
 
 class PolicyUnit(unittest.TestCase):

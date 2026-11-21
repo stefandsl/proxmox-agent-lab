@@ -44,7 +44,9 @@ HOP_HEADERS = {"connection", "keep-alive", "proxy-authenticate", "proxy-authoriz
                "transfer-encoding", "upgrade", "host", "content-length", "cookie", "authorization", "x-api-key"}
 BLOCKED_PREFIXES = ("/s/", "/share-vnc/", "/api/share", "/api/shares", "/api/desktop/share")
 UPSTREAM_WS = ("/vnc/", "/rdp/", "/ws/")
-PUBLIC = ("/lab/healthz", "/lab/login", "/lab/static/", "/lab/api/login", "/favicon.ico")
+PUBLIC_EXACT = frozenset({"/lab/healthz", "/lab/login", "/lab/api/login"})
+PUBLIC_PREFIX = "/lab/static/"
+AGENT_PATHS = frozenset({"/mcp", "/mcp/"})
 WHILE_MUST_CHANGE = ("/lab/api/session", "/lab/api/password", "/lab/api/logout", "/lab/", "/lab")
 
 
@@ -315,13 +317,22 @@ def same_origin(request):
 async def guard(request, handler):
     g = gw(request)
     path = request.path
+    # One spelling per path. Dot segments, doubled slashes, backslashes and encoded separators are refused,
+    # so a public or agent prefix can never be bent into another route on the way to the backend.
+    raw = request.raw_path.split("?", 1)[0]
+    lowered = raw.lower()
+    if (".." in raw or "//" in raw or "\\" in raw or "/./" in raw or raw.endswith("/.")
+            or "%2e" in lowered or "%2f" in lowered or "%5c" in lowered or "%00" in lowered or raw != path):
+        return json_error(400, "Percorso non valido.")
     if path == "/":
         raise web.HTTPFound("/lab/")
     if path.startswith(BLOCKED_PREFIXES):
         return json_error(403, "I link di condivisione pubblici sono disattivati nel lab.")
-    if path == "/mcp" or path.startswith("/mcp/"):
+    if path in AGENT_PATHS:
         return await handler(request)
-    if path.startswith(PUBLIC):
+    if path.startswith("/mcp"):
+        return json_error(404, "Percorso non disponibile.")
+    if path in PUBLIC_EXACT or (path.startswith(PUBLIC_PREFIX) and request.method in ("GET", "HEAD")):
         return await handler(request)
     session = g.session_of(request)
     if session is None:
@@ -379,10 +390,11 @@ async def api_login(request):
     if not same_origin(request):
         return json_error(403, "Origine della richiesta non valida.")
     ip, now = client_ip(request), time.time()
-    recent = [t for t in g.failures.get(ip, []) if now - t < 300]
-    g.failures[ip] = recent
+    recent = g.failures.setdefault(ip, [])
+    recent[:] = [t for t in recent if now - t < 300]
     if len(recent) >= 5:
         return json_error(429, "Troppi tentativi. Riprovare tra qualche minuto.")
+    recent.append(now)  # counted before the check, so parallel guesses cannot slip under the limit
     try:
         body = await request.json()
     except ValueError:
@@ -390,7 +402,6 @@ async def api_login(request):
     username, password = str(body.get("username", "")), str(body.get("password", ""))
     ok = await asyncio.get_event_loop().run_in_executor(None, g.store.check_password, username, password)
     if not ok:
-        recent.append(now)
         g.store.audit(username[:40] or "?", "login-failed", ip)
         await asyncio.sleep(0.6)
         return json_error(401, "Nome utente o password non corretti.")
@@ -560,6 +571,9 @@ def forward_headers(request):
 
 async def proxy_http(request):
     g = gw(request)
+    if request.get("session") is None:
+        # Second lock: nothing is ever forwarded with the admin token unless an operator is signed in.
+        return json_error(401, "Accesso richiesto.")
     if request.headers.get("Upgrade", "").lower() == "websocket":
         return await proxy_ws(request)
     hdrs = forward_headers(request)
@@ -592,6 +606,8 @@ async def _quiet(coro):
 
 async def proxy_ws(request):
     g = gw(request)
+    if request.get("session") is None:
+        return json_error(401, "Accesso richiesto.")
     if not request.path.startswith(UPSTREAM_WS):
         return json_error(404, "Percorso non disponibile.")
     protocols = [p.strip() for p in request.headers.get("Sec-WebSocket-Protocol", "").split(",") if p.strip()]

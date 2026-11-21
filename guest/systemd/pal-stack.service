@@ -1,8 +1,8 @@
 [Unit]
 Description=proxmox-agent-lab stack (backend, dashboard, console)
 After=docker.service pal-firewall.service network-online.target
-Requires=docker.service
-Wants=pal-firewall.service network-online.target
+Requires=docker.service pal-firewall.service
+Wants=network-online.target
 
 [Service]
 Type=oneshot

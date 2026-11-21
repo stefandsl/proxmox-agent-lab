@@ -156,7 +156,11 @@ def suggest(pve):
         enable_snippets = snip is not None
     if snip is None:
         raise BadInput("Nessuno storage può contenere snippet cloud-init (serve uno storage di tipo directory, per esempio 'local').")
-    free_mb = int(status.get("memory", {}).get("free", 0)) // (1024 * 1024)
+    memory = status.get("memory", {})
+    free_bytes = memory.get("available")
+    if free_bytes is None:
+        free_bytes = int(memory.get("total", 0)) - int(memory.get("used", 0)) if memory.get("used") is not None else memory.get("free", 0)
+    free_mb = int(free_bytes) // (1024 * 1024)
     cpus = int(status.get("cpuinfo", {}).get("cpus", 4))
     desktops = 3
     while desktops > 1 and desktops * 2048 + 2048 + 4096 > free_mb:
@@ -236,7 +240,7 @@ def summary(v):
         "Rete del lab:    %s" % net,
         "                 %s, gateway %s, VM su %s" % (v["cidr"], v["gateway"], v["ip"]),
         "Desktop:         fino a %d, %d MB di RAM ciascuno (container nella VM)" % (v["desktops"], v["desktop_memory_mb"]),
-        "Dashboard:       utente '%s', accesso via tunnel SSH dal nodo" % v["user"],
+        "Dashboard:       utente '%s', accesso dal proprio computer con un tunnel SSH verso il nodo" % v["user"],
     ])
 
 

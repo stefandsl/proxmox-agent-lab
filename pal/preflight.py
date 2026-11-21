@@ -36,7 +36,13 @@ def collect_facts(pve, inv, is_root):
         # The inventory is for another node. Read nothing else from this one.
         return facts
     status = pve.node_status(node)
-    facts["memory_free"] = int(status.get("memory", {}).get("free", 0))
+    memory = status.get("memory", {})
+    if memory.get("available") is not None:
+        facts["memory_free"] = int(memory["available"])
+    elif memory.get("total") is not None and memory.get("used") is not None:
+        facts["memory_free"] = int(memory["total"]) - int(memory["used"])  # Proxmox counts cache as not used
+    else:
+        facts["memory_free"] = int(memory.get("free", 0))
     facts["memory_total"] = int(status.get("memory", {}).get("total", 0))
     facts["cpus"] = int(status.get("cpuinfo", {}).get("cpus", 0))
     facts["rootfs_avail"] = int(status.get("rootfs", {}).get("avail", 0))
@@ -138,6 +144,11 @@ def evaluate(inv, facts, manifest):
                                 "Usare un bridge dedicato al lab, senza gateway del nodo."))
         if not int(lab.get("active", 0) or 0):
             out.append(_finding("block", "E_BRIDGE_DOWN", "Il bridge '%s' non è attivo." % bridge, "Attivarlo con ifreload -a."))
+        ports = str(lab.get("bridge_ports") or "").strip()
+        if ports and ports != "none":
+            out.append(_finding("warn", "W_BRIDGE_HAS_PORTS",
+                                "Il bridge '%s' ha porte fisiche (%s): è isolato solo se quella porta non raggiunge altre reti." % (bridge, ports),
+                                "Verificare a cosa è collegata la porta prima di approvare il piano. Un bridge senza porte è isolato per costruzione."))
         node_ip = _bridge_ip(lab)
         if node_ip is None or node_ip not in inv["network"]["net"]:
             out.append(_finding("block", "E_NO_LAB_ADDRESS",

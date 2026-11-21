@@ -1,5 +1,6 @@
 #!/bin/bash
-# Firewall of the application VM. Idempotent. Run by setup.sh and by pal-firewall.service at boot.
+# Firewall of the application VM. Idempotent. Run by setup.sh and by pal-firewall.service,
+# which starts before Docker so that no container ever runs without these rules.
 #
 # What it guarantees (each line is checked by guest/acceptance):
 #   1. Only the allowed sources reach the published console port.
@@ -9,6 +10,7 @@
 #   5. Backend and dashboard can reach the desktops (control, screen stream).
 #
 # Desktop containers sit on two bridges: docker0 (their default route) and pal-desk.
+# The three chains are replaced in one transaction: there is no moment without rules.
 set -euo pipefail
 
 ENV_FILE="${PAL_ENV_FILE:-/etc/pal/install.env}"
@@ -34,52 +36,59 @@ sysctl -q -w net.bridge.bridge-nf-call-iptables=1
 printf 'br_netfilter\n' >/etc/modules-load.d/pal.conf
 printf 'net.bridge.bridge-nf-call-iptables = 1\n' >/etc/sysctl.d/90-pal.conf
 
-for chain in PAL-FWD PAL-CONSOLE PAL-IN; do
-  ipt -N "$chain" 2>/dev/null || ipt -F "$chain"
-done
+RULES="$(mktemp)"
+trap 'rm -f "$RULES"' EXIT
+{
+  echo "*filter"
+  echo ":PAL-FWD - [0:0]"
+  echo ":PAL-CONSOLE - [0:0]"
+  echo ":PAL-IN - [0:0]"
+
+  # ---- 1. console exposure
+  IFS=',' read -r -a SOURCES <<<"${PAL_CONSOLE_ALLOWED_SOURCES}"
+  for src in "${SOURCES[@]}"; do
+    [ -n "$src" ] && echo "-A PAL-CONSOLE -s $src -j RETURN"
+  done
+  echo "-A PAL-CONSOLE -j DROP"
+  echo "-A PAL-FWD -p tcp -m conntrack --ctstate NEW --ctorigdst $PAL_CONSOLE_BIND --ctorigdstport $PAL_CONSOLE_PORT -j PAL-CONSOLE"
+
+  # ---- 5. control plane to desktops, and the replies
+  for ip in "$MCP_IP" "$DASH_IP"; do
+    echo "-A PAL-FWD -i $DESK_IF -o $DESK_IF -s $ip -d $DESK_RANGE -j ACCEPT"
+    echo "-A PAL-FWD -i $DESK_IF -o $DESK_IF -s $DESK_RANGE -d $ip -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+  done
+
+  # ---- 2 and 3. nothing else moves between containers on the desktop bridges
+  echo "-A PAL-FWD -i $DESK_IF -o $DESK_IF -j DROP"
+  echo "-A PAL-FWD -i docker0 -o docker0 -j DROP"
+  echo "-A PAL-FWD -i docker0 -o $DESK_IF -j DROP"
+  echo "-A PAL-FWD -i $DESK_IF -o docker0 -j DROP"
+
+  # ---- 4. desktops never reach private networks
+  for net in $PAL_LAB_CIDR $PRIVATE_NETS; do
+    echo "-A PAL-FWD -i docker0 -d $net -j DROP"
+    echo "-A PAL-FWD -i $DESK_IF -s $DESK_RANGE -d $net -j DROP"
+  done
+  if [ "${PAL_DESKTOP_EGRESS:-internet}" = "none" ]; then
+    echo "-A PAL-FWD -i docker0 -j DROP"
+    echo "-A PAL-FWD -i $DESK_IF -s $DESK_RANGE -j DROP"
+  fi
+  echo "-A PAL-FWD -j RETURN"
+
+  # ---- 3. desktops never open a connection to this VM
+  echo "-A PAL-IN -i docker0 -m conntrack --ctstate NEW -j DROP"
+  echo "-A PAL-IN -i $DESK_IF -m conntrack --ctstate NEW -j DROP"
+  echo "-A PAL-IN -j RETURN"
+  echo "COMMIT"
+} >"$RULES"
+
+# --noflush keeps every other rule of the table. The chains named above are replaced atomically.
+iptables-restore -w 10 --noflush <"$RULES"
+
 ipt -N DOCKER-USER 2>/dev/null || true
-
-# ---- 1. console exposure ------------------------------------------------------------------
-IFS=',' read -r -a SOURCES <<<"${PAL_CONSOLE_ALLOWED_SOURCES}"
-for src in "${SOURCES[@]}"; do
-  [ -n "$src" ] && ipt -A PAL-CONSOLE -s "$src" -j RETURN
-done
-ipt -A PAL-CONSOLE -j DROP
-ipt -A PAL-FWD -p tcp -m conntrack --ctstate NEW --ctorigdst "$PAL_CONSOLE_BIND" --ctorigdstport "$PAL_CONSOLE_PORT" -j PAL-CONSOLE
-
-# ---- 5. control plane to desktops, and the replies -----------------------------------------
-for ip in "$MCP_IP" "$DASH_IP"; do
-  ipt -A PAL-FWD -i "$DESK_IF" -o "$DESK_IF" -s "$ip" -d "$DESK_RANGE" -j ACCEPT
-  ipt -A PAL-FWD -i "$DESK_IF" -o "$DESK_IF" -s "$DESK_RANGE" -d "$ip" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-done
-
-# ---- 2 and 3. nothing else moves between containers on the desktop bridges -------------------
-ipt -A PAL-FWD -i "$DESK_IF" -o "$DESK_IF" -j DROP
-ipt -A PAL-FWD -i docker0 -o docker0 -j DROP
-ipt -A PAL-FWD -i docker0 -o "$DESK_IF" -j DROP
-ipt -A PAL-FWD -i "$DESK_IF" -o docker0 -j DROP
-
-# ---- 4. desktops never reach private networks -------------------------------------------------
-for net in $PAL_LAB_CIDR $PRIVATE_NETS; do
-  ipt -A PAL-FWD -i docker0 -d "$net" -j DROP
-  ipt -A PAL-FWD -i "$DESK_IF" -s "$DESK_RANGE" -d "$net" -j DROP
-done
-if [ "${PAL_DESKTOP_EGRESS:-internet}" = "none" ]; then
-  ipt -A PAL-FWD -i docker0 -j DROP
-  ipt -A PAL-FWD -i "$DESK_IF" -s "$DESK_RANGE" -j DROP
-fi
-ipt -A PAL-FWD -j RETURN
-
-# ---- 3. desktops never open a connection to this VM ---------------------------------------------
-ipt -A PAL-IN -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
-ipt -A PAL-IN -i docker0 -j DROP
-ipt -A PAL-IN -i "$DESK_IF" -j DROP
-ipt -A PAL-IN -j RETURN
-
 ipt -C DOCKER-USER -j PAL-FWD 2>/dev/null || ipt -I DOCKER-USER 1 -j PAL-FWD
 ipt -C INPUT -j PAL-IN 2>/dev/null || ipt -I INPUT 1 -j PAL-IN
-# DOCKER-USER is only reached from FORWARD once Docker runs. Keep a direct hook as well, so the
-# rules hold in the seconds before Docker has rebuilt its own chains.
+# DOCKER-USER is reached from FORWARD only after Docker has started. A direct hook covers the time before.
 ipt -C FORWARD -j PAL-FWD 2>/dev/null || ipt -I FORWARD 1 -j PAL-FWD
 
 echo "PAL_FIREWALL ok sources=${PAL_CONSOLE_ALLOWED_SOURCES} egress=${PAL_DESKTOP_EGRESS:-internet}"

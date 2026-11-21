@@ -1,8 +1,9 @@
 [Unit]
 Description=proxmox-agent-lab firewall (console exposure and desktop isolation)
-After=docker.service
-Requires=docker.service
+# Before Docker: no container starts before the rules exist.
+Before=docker.service
 PartOf=docker.service
+DefaultDependencies=yes
 
 [Service]
 Type=oneshot

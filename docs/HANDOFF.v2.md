@@ -84,8 +84,11 @@ DO THIS, IN THIS ORDER.
    that proves it. If a gap cannot be closed without changing upstream, make the smallest patch, verify it by
    digest, and record the license duty.
 2. Build the installer: a Bash launcher that only checks, downloads, verifies and starts; an engine with a
-   manifest, a step journal with intent records, reconcile on resume, and rollback with a preview. Ship a simulator
-   that records every command. It is selected only by an explicit flag and never as a fallback.
+   manifest, a step journal with intent records, reconcile on resume, and rollback in two steps (preview with an
+   id, then apply that id). The engine does the whole guest path itself: verified cloud image, VM with ownership
+   tags, cloud-init with an injected host key, authenticated channel, packages with bounded retries, services,
+   first desktop. The operator never logs into a guest to finish. Ship a simulator that records every command.
+   It is selected only by an explicit flag and never as a fallback.
 3. Put one console in front of the runtime: operator login, one agent key per desktop with a default-deny tool
    policy, four lifecycle words with one meaning each (stop keeps disk and loses RAM; start; reset to a clean
    baseline; export what must be kept), and an inventory that says "Proxmox VM" or "desktop container".
@@ -101,8 +104,11 @@ RULES.
 - Secrets never enter Git, logs, URLs, command arguments or a desktop.
 - Every claim carries a label: observed, derived or inferred. Every test result carries a status: PASS (fixture),
   PASS (real services), PASS (live PVE), FAIL or PENDING with the exact missing dependency.
-- If real Docker or the node is not available, do not stop and do not simulate silently. Build a faithful fake from
-  the upstream source, label its results as fixture, and write the real-services job so it runs unchanged later.
+- Before you accept "pending" for real services, try every runner you can reach: CI, a local container runtime,
+  a disposable VM. If none works, tell the owner at once the single action that unblocks it. Do not keep it for
+  the final report. Meanwhile do not stop and do not simulate silently: build a faithful fake from the upstream
+  source, label its results as fixture, and write the real-services job so it runs unchanged later.
+- If private publishing is blocked, commit locally, keep a portable Git bundle, and report the one missing action.
 
 THE JUDGE. You do not grade your own work.
 - An acceptance command that runs on the installed lab with no model and no paid key: an agent types a marker into
@@ -110,8 +116,9 @@ THE JUDGE. You do not grade your own work.
   is refused on desktop A by every tool; from inside desktop A, probes to desktop B, the control plane, the Docker
   API, the VM and the lab network all fail; A sees only its own folder of shared storage; reset gives a clean
   desktop and keeps the export. Prove that this test can fail by removing a protection in a test.
-- Real negative tests of the download path: wrong token, wrong digest, HTTP error, corrupt bytes. Each stops before
-  any release code runs.
+- Real negative tests of the download path: wrong token, wrong digest, HTTP error, corrupt bytes, a hostile launch
+  folder. Each stops before any release code runs, shown by a side effect and not only by silence.
+- Recovery tests that interrupt the run right after a VM exists and during guest setup, then rerun.
 - One review by a different model vendor that sees the repository and not your reasoning. Three rounds at most.
 
 PASS BAR. Fixture suites green. Download tests green against the real private repository. Zero open isolation gap
@@ -127,6 +134,14 @@ to existing data, cost, the node's management route, or anything that needs hand
 
 The highest rung that can be finished now is rung 1 up to the pass bar "fixture suites green, download tests green".
 Rung 2 exists as a command (`acceptance`) and waits for real Docker. Rung 3 waits for the live node.
+
+## Arena result (blind, judged by a different vendor)
+
+The two prompts were given to GPT-6.2 Astra with neutral labels in random order. Verdict: **v2 wins, confidence medium**,
+because it tests isolation from inside the desktop and requires the test to catch a removed protection.
+The judge named three things v1 did better (the guest provisioning stages, recovery tests that interrupt provisioning,
+the Git bundle fallback) and the biggest gap of v2 (it let real-service testing stay pending without making the agent
+look for a Docker-capable runner). All four are now in the prompt above.
 
 ## What changed from v1, and why
 

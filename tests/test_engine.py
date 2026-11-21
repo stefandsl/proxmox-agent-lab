@@ -126,6 +126,13 @@ class Lab:
     def install(self, release="rel-1"):
         return self.run("install", "--plan-id", self.plan_id(release), "--yes", release=release)
 
+    def rollback(self, mode, *flags):
+        """Preview, then apply exactly that preview. Returns (exit code, output of the apply step)."""
+        code, text = self.run("rollback", "--mode", mode)
+        assert code == 0 and "Id anteprima: " in text, text
+        preview = text.split("Id anteprima: ")[1].split()[0]
+        return self.run("rollback", "--mode", mode, "--apply", "--preview-id", preview, *flags)
+
     def qm_ops(self, verb=None):
         ops = [o["argv"] for o in self.sim.ops() if o["argv"][0] == "qm"]
         return [o for o in ops if verb is None or o[1] == verb]
@@ -382,7 +389,7 @@ class InstallAndRecovery(Base):
         self.assertEqual(self.lab.install()[0], 0)
         code, text = self.lab.run("acceptance")
         self.assertEqual(code, 0, text)
-        self.assertIn("PAL_ACCEPT_RESULT pass=8 fail=0", text)
+        self.assertIn("PAL_ACCEPT_RESULT pass=9 fail=0", text)
         self.lab.edit(lambda s: s["guests"]["10.77.0.10"].update(acceptance_fail="isolation.network"))
         code, text = self.lab.run("acceptance")
         self.assertEqual(code, 7, text)
@@ -488,7 +495,7 @@ class Rollback(Base):
         self.assertEqual(len(self.lab.pve_writes()), writes)
 
     def test_disposable_rollback_removes_only_disposable_and_keeps_foreign(self):
-        code, text = self.lab.run("rollback", "--mode", "disposable", "--apply")
+        code, text = self.lab.rollback("disposable")
         self.assertEqual(code, 0, text)
         vms = self.lab.state()["vms"]
         self.assertNotIn("9190", vms)
@@ -499,16 +506,16 @@ class Rollback(Base):
         self.assertFalse(any("9190" in f["path"] for f in self.lab.manifest()["files"]))
 
     def test_undo_last_refuses_to_erase_user_data_without_the_flag(self):
-        code, text = self.lab.run("rollback", "--mode", "last", "--apply")
+        code, text = self.lab.rollback("last")
         self.assertEqual(code, 5, text)
         self.assertIn("cancellerebbe dati utente", text)
         self.assertIn("9100", self.lab.state()["vms"])
         self.assertIn("9190", self.lab.state()["vms"])
 
     def test_purge_needs_confirmation_and_keeps_evidence(self):
-        code, text = self.lab.run("rollback", "--mode", "purge", "--apply", "--erase-user-data")
+        code, text = self.lab.rollback("purge", "--erase-user-data")
         self.assertEqual(code, 2, text)
-        code, text = self.lab.run("rollback", "--mode", "purge", "--apply", "--erase-user-data", "--confirm", "lab")
+        code, text = self.lab.rollback("purge", "--erase-user-data", "--confirm", "lab")
         self.assertEqual(code, 0, text)
         self.assertEqual(sorted(self.lab.state()["vms"]), ["100"], "only the foreign fixture remains")
         kept = [d for d in os.listdir(os.path.join(self.lab.dir, "state")) if d.startswith("lab.removed-")]
@@ -518,11 +525,37 @@ class Rollback(Base):
 
     def test_vm_that_lost_our_identity_is_left_alone(self):
         self.lab.edit(lambda s: s["vms"]["9190"]["config"].update(tags="reassigned", description="now used by someone else"))
-        code, text = self.lab.run("rollback", "--mode", "disposable", "--apply")
+        code, text = self.lab.rollback("disposable")
         self.assertEqual(code, 10, text)
         self.assertIn("lasciata intatta", text)
         self.assertIn("9190", self.lab.state()["vms"])
         self.assertTrue(os.path.isfile(os.path.join(self.lab.dir, "state", "lab", "journal.jsonl")), "evidence is kept")
+
+    def test_apply_needs_the_preview_and_refuses_a_changed_list(self):
+        code, text = self.lab.run("rollback", "--mode", "disposable", "--apply")
+        self.assertEqual(code, 2, text)
+        self.assertIn("--apply richiede --preview-id", text)
+        code, text = self.lab.run("rollback", "--mode", "disposable")
+        preview = text.split("Id anteprima: ")[1].split()[0]
+        code, text = self.lab.run("rollback", "--mode", "purge", "--apply", "--preview-id", preview, "--erase-user-data", "--confirm", "lab")
+        self.assertEqual(code, 5, text)
+        self.assertIn("L'elenco è cambiato", text)
+        self.assertIn("9100", self.lab.state()["vms"])
+        self.assertIn("9190", self.lab.state()["vms"])
+
+    def test_snippet_stays_with_a_vm_that_was_not_removed(self):
+        self.lab.edit(lambda s: s["vms"]["9190"]["config"].update(tags="reassigned", description="now used by someone else"))
+        snippet = [f["path"] for f in self.lab.manifest()["files"] if f["vmid"] == 9190][0]
+        code, text = self.lab.rollback("disposable")
+        self.assertEqual(code, 10, text)
+        self.assertTrue(os.path.isfile(snippet), "the cloud-init snippet of a VM that stays is not deleted")
+        self.assertTrue(any(f["path"] == snippet for f in self.lab.manifest()["files"]))
+
+    def test_destroy_never_asks_for_unreferenced_disks(self):
+        self.assertEqual(self.lab.rollback("disposable")[0], 0)
+        destroy = self.lab.qm_ops("destroy")
+        self.assertEqual(len(destroy), 1)
+        self.assertNotIn("--destroy-unreferenced-disks", destroy[0])
 
     def test_undo_last_returns_to_previous_release(self):
         code, text = self.lab.install(release="rel-2")
@@ -530,7 +563,7 @@ class Rollback(Base):
         self.assertEqual(self.lab.state()["guests"]["10.77.0.10"]["release"], "rel-2")
         code, text = self.lab.run("rollback", "--mode", "last")
         self.assertIn("da rel-2 a rel-1", text)
-        code, text = self.lab.run("rollback", "--mode", "last", "--apply")
+        code, text = self.lab.rollback("last")
         self.assertEqual(code, 0, text)
         self.assertEqual(self.lab.state()["guests"]["10.77.0.10"]["release"], "rel-1")
         self.assertIn("9100", self.lab.state()["vms"])
@@ -563,6 +596,70 @@ class Profiles(unittest.TestCase):
         self.assertEqual(lab.state()["guests"]["10.77.0.10"]["services_up"], True)
         code, text = lab.run("status")
         self.assertEqual(code, 0, text)
+
+
+class ReviewRegressions(unittest.TestCase):
+    """Defects found by the outside review. Each test failed before its fix."""
+
+    def test_clone_of_a_cloud_init_template_leaves_the_template_bridge_before_boot(self):
+        lab = Lab()
+        self.addCleanup(lab.close)
+        with open(lab.inventory) as fh:
+            text = fh.read()
+        head = text.split("[image]")[0]
+        with open(lab.inventory, "w") as fh:
+            fh.write(head + "[image]\ntemplate_vmid = 9000\n")
+        lab.edit(lambda s: s["vms"].update({"9000": {"config": {"name": "debian-tmpl", "net0": "virtio=AA:BB:CC:00:00:01,bridge=vmbr0",
+                                                               "scsi0": "local-lvm:base-9000-disk-0,size=3G"},
+                                                     "status": "stopped", "type": "qemu", "template": 1}}))
+        code, text = lab.install()
+        self.assertEqual(code, 0, text)
+        vm = lab.state()["vms"]["9100"]
+        self.assertEqual(vm["config"]["net0"], "virtio=AA:BB:CC:00:00:01,bridge=vmbr1", "the clone is on the lab bridge, never on the template's")
+        ops = [o for o in lab.qm_ops() if o[2] == "9100" or (o[1] == "clone" and o[3] == "9100")]
+        verbs = [o[1] for o in ops]
+        net_set = [i for i, o in enumerate(ops) if o[1] == "set" and "--net0" in o][0]
+        self.assertLess(net_set, verbs.index("start"), "the bridge is changed before the VM starts")
+
+    def test_a_vm_on_the_wrong_bridge_is_never_started(self):
+        lab = Lab()
+        self.addCleanup(lab.close)
+        self.assertEqual(lab.install()[0], 0)
+        lab.sim.run(["qm", "stop", "9100"])
+        lab.edit(lambda s: s["faults"].append({"match": "qm set 9100 --net0", "times": 5, "rc": 255, "err": "set failed"}))
+        lab.edit(lambda s: s["vms"]["9100"]["config"].update(net0="virtio,bridge=vmbr0"))
+        code, text = lab.install()
+        self.assertEqual(code, 6, text)
+        self.assertEqual(lab.state()["vms"]["9100"]["status"], "stopped")
+
+    def test_reclaimable_cache_does_not_count_as_used_memory(self):
+        lab = Lab()
+        self.addCleanup(lab.close)
+        gib = 1024 ** 3
+        lab.edit(lambda s: s["memory"].update(free=2 * gib, used=20 * gib))
+        code, text = lab.run("plan")
+        self.assertEqual(code, 0, text)
+        lab.edit(lambda s: s["memory"].update(available=3 * gib))
+        code, text = lab.run("plan")
+        self.assertEqual(code, 5, text)
+        self.assertIn("E_MEMORY", text)
+
+    def test_existing_bridge_with_a_physical_port_is_flagged(self):
+        lab = Lab()
+        self.addCleanup(lab.close)
+        lab.edit(lambda s: s["networks"][1].update(bridge_ports="eno2"))
+        code, text = lab.run("plan")
+        self.assertEqual(code, 0, text)
+        self.assertIn("W_BRIDGE_HAS_PORTS", text)
+
+    def test_a_rehearsal_never_uses_the_real_inventory_path(self):
+        lab = Lab()
+        self.addCleanup(lab.close)
+        parser = cli.build_parser()
+        args = parser.parse_args(["--simulate", lab.dir, "plan"])
+        self.assertEqual(args.inventory, cli.DEFAULT_INVENTORY)
+        cli._runner(args)
+        self.assertEqual(args.inventory, os.path.join(lab.dir, "inventory.toml"))
 
 
 class SimulationIsNeverSilent(unittest.TestCase):

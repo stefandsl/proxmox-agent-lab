@@ -10,15 +10,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
 . "$PAL_ETC/install.env"
 
-new_password() {
+write_first_login() {
   umask 077
-  tr -dc 'a-hj-km-np-z2-9' </dev/urandom | head -c 20 | sed -E 's/(.{5})(.{5})(.{5})(.{5})/\1-\2-\3-\4/' >"$PAL_ETC/first-login"
-  echo >>"$PAL_ETC/first-login"
+  new_password >"$PAL_ETC/first-login"
   umask 022
 }
 
 if [ "${1:-}" = "--reset" ]; then
-  new_password
+  write_first_login
   gw_admin ensure-operator --username "$PAL_OPERATOR_USERNAME" --password-file /dev/stdin --reset <"$PAL_ETC/first-login" >/dev/null
   echo "Password azzerata. Tutte le sessioni aperte sono state chiuse."
 fi

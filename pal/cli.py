@@ -13,6 +13,7 @@ from .provision import Installer
 from .state import State
 
 DEFAULT_STATE_ROOT = "/var/lib/proxmox-agent-lab"
+DEFAULT_INVENTORY = "/root/pal-inventory.toml"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -24,9 +25,19 @@ def _err(text):
     print(text, file=sys.stderr, flush=True)
 
 
+def _ask(question):
+    """Ask on a terminal. Return None when nobody can answer (no terminal, or input closed)."""
+    if not sys.stdin.isatty():
+        return None
+    try:
+        return input(question).strip()
+    except EOFError:
+        return None
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="pal", description="Installer del lab agenti su Proxmox VE.")
-    p.add_argument("--inventory", default=os.environ.get("PAL_INVENTORY", "/root/pal-inventory.toml"), help="file inventario (TOML)")
+    p.add_argument("--inventory", default=os.environ.get("PAL_INVENTORY", DEFAULT_INVENTORY), help="file inventario (TOML)")
     p.add_argument("--state-root", default=os.environ.get("PAL_STATE_ROOT", DEFAULT_STATE_ROOT))
     p.add_argument("--simulate", metavar="DIR", default=None,
                    help="usa un nodo simulato in DIR. Solo per prove e addestramento: non tocca Proxmox.")
@@ -46,6 +57,7 @@ def build_parser():
     rb = sub.add_parser("rollback", help="anteprima o esecuzione di un rollback")
     rb.add_argument("--mode", choices=("last", "disposable", "purge"), default="last")
     rb.add_argument("--apply", action="store_true", help="esegue. Senza questa opzione mostra solo l'anteprima.")
+    rb.add_argument("--preview-id", default="", help="identificativo stampato dall'anteprima: conferma che l'elenco è quello letto")
     rb.add_argument("--erase-user-data", action="store_true", help="conferma la cancellazione definitiva dei dati utente")
     rb.add_argument("--confirm", default="", help="nome dell'installazione, obbligatorio con --mode purge --apply")
     sub.add_parser("guided", help="modalità guidata: domande, piano, installazione")
@@ -57,6 +69,9 @@ def build_parser():
 def _runner(args):
     if args.simulate:
         from .sim import SimRunner
+        if args.inventory == DEFAULT_INVENTORY:
+            # A rehearsal never reads or writes the inventory of the real installation.
+            args.inventory = os.path.join(args.simulate, "inventory.toml")
         return SimRunner(args.simulate)
     if os.environ.get("PAL_SIMULATE"):
         raise BadInput("PAL_SIMULATE è impostata ma manca --simulate: la simulazione va chiesta in modo esplicito.")
@@ -131,9 +146,9 @@ def cmd_install(args):
                 raise Blocked("Il piano è cambiato rispetto a quello approvato (%s, ora %s)." % (args.plan_id, plan["plan_id"]),
                               hint="Rileggere il piano qui sopra e ripetere install con il nuovo identificativo.")
         else:
-            if not sys.stdin.isatty():
+            answer = _ask("\nPer procedere digitare il nome del nodo (%s): " % inv["node"])
+            if answer is None:
                 raise BadInput("Esecuzione non interattiva: serve --plan-id (stampato da 'plan').")
-            answer = input("\nPer procedere digitare il nome del nodo (%s): " % inv["node"]).strip()
             if answer != inv["node"]:
                 _say("Conferma non valida. Nessuna modifica eseguita.")
                 return EXIT_BLOCKED
@@ -237,10 +252,23 @@ def cmd_rollback(args):
         facts = _facts(pve, inv, runner)
         plan = ops.rollback_plan(inv, state, facts, args.mode)
         _say(ops.render_rollback(plan, runner.simulated))
+        preview_id = ops.rollback_id(plan)
         if not args.apply:
             _say("")
-            _say("Questa era solo l'anteprima. Per eseguire aggiungere --apply.")
+            _say("Questa era solo l'anteprima: nulla è stato modificato. Id anteprima: %s" % preview_id)
+            _say("Per eseguire proprio questo elenco aggiungere: --apply --preview-id %s" % preview_id)
             return EXIT_OK
+        if args.preview_id:
+            if args.preview_id != preview_id:
+                raise Blocked("L'elenco è cambiato rispetto all'anteprima approvata (%s, ora %s)." % (args.preview_id, preview_id),
+                              hint="Rileggere l'elenco qui sopra e ripetere con il nuovo identificativo.")
+        else:
+            answer = _ask("\nPer eseguire questo elenco digitare ESEGUI: ")
+            if answer is None:
+                raise BadInput("--apply richiede --preview-id: eseguire prima l'anteprima e riportare il suo identificativo.")
+            if answer != "ESEGUI":
+                _say("Conferma non valida. Nessuna modifica eseguita.")
+                return EXIT_BLOCKED
         if args.mode == "purge" and args.confirm != inv["deployment"]:
             raise BadInput("La rimozione completa richiede --confirm %s." % inv["deployment"])
         if not plan["objects"]:

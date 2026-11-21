@@ -31,5 +31,11 @@ retry() {
   done
 }
 
+# A one-time password such as abcde-fghjk-mnpqr-stuvw. The input is a fixed number of random bytes, so no
+# command in the pipe is cut short (a cut pipe would stop a script that runs with pipefail).
+new_password() {
+  head -c 4096 /dev/urandom | tr -dc 'a-hj-km-np-z2-9' | cut -c1-20 | sed -E 's/(.{5})(.{5})(.{5})(.{5})/\1-\2-\3-\4/'
+}
+
 # Hide secrets in anything that is printed or stored as a log.
 redact() { sed -E 's/[0-9a-f]{64}/<hex64>/g; s/sbk_[A-Za-z0-9]+/<agent-key>/g; s/(Bearer )[A-Za-z0-9._-]+/\1<redacted>/g; s/(TOKEN=)[^ ]+/\1<redacted>/g'; }

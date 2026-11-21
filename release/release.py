@@ -53,7 +53,15 @@ def payload_members():
     return sorted(chosen)
 
 
+REQUIRED_MEMBERS = ("pal/cli.py", "pal/provision.py", "pal/guided.py", "guest/setup.sh", "guest/firewall.sh", "guest/health.sh",
+                    "guest/acceptance.sh", "guest/compose/docker-compose.yml", "guest/gateway/Dockerfile", "guest/gateway/palgw/app.py",
+                    "guest/gateway/requirements.lock", "guest/patches/apply.py", "guest/systemd/pal-firewall.service", "lock/upstream.lock.json")
+
+
 def build_payload(dest):
+    missing = [m for m in REQUIRED_MEMBERS if m not in payload_members()]
+    if missing:
+        sys.exit("Payload would miss required files (not tracked by git?): %s" % ", ".join(missing))
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as tar:
         for rel in payload_members():
@@ -141,6 +149,11 @@ def cmd_commands(args):
     payload = hashlib.sha256(git_bytes("show", "%s:%s" % (ref, manifest["payload_path"]))).hexdigest()
     if payload != manifest["payload_sha256"]:
         sys.exit("Payload at %s does not match the release manifest." % ref[:12])
+    if git("rev-parse", "HEAD").strip() == ref and not git("status", "--porcelain").strip():
+        fresh = os.path.join(REPO, "tmp", "payload-check.tar.gz")
+        build_payload(fresh)
+        if sha256(fresh) != payload:
+            sys.exit("The committed payload is older than the sources at %s. Run 'release.py build' and commit again." % ref[:12])
     cmds = operator_commands(ref, launcher)
     record = {"version": ver, "ref": ref, "launcher_sha256": launcher, "payload_sha256": payload,
               "repository": OWNER_REPO, "commands": cmds}

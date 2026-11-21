@@ -46,7 +46,9 @@ I comandi con commit e digest reali vengono scritti qui dallo strumento di rilas
 3. Chiede: *Procedere?* poi *Usare le impostazioni predefinite?*
    - **Sì**: usa i valori letti dal nodo (primo VMID libero, storage con più spazio, rete del lab).
    - **No**: chiede i valori uno per uno (VMID, RAM, disco, rete, storage).
-4. Mostra il **piano**: cosa crea, cosa riusa, quanta RAM e disco servono. Fino a qui nulla è stato modificato.
+4. Mostra il **piano**: cosa crea, cosa riusa, quanta RAM e disco servono. Fino a qui **non è stata creata nessuna VM e la
+   rete del nodo non è stata toccata**. Sono stati scritti solo i file dell'installer (`/opt/proxmox-agent-lab`) e l'inventario.
+   Leggere il piano con attenzione: è l'ultimo punto in cui fermarsi senza conseguenze.
 5. Chiede conferma ed esegue. La prima installazione dura circa 15-30 minuti (costruisce l'immagine del desktop).
 
 ### Cosa appare quando è andata bene
@@ -59,7 +61,7 @@ Esito per risorsa:
   CREATA    stack applicazione nella VM pal-app (credenziali generate nella VM)
   PRONTO    servizio backend
   PRONTO    servizio endpoint agenti (autenticazione verificata)
-  PRONTA    servizio dashboard (login verificato)
+  PRONTO    servizio dashboard (login verificato)
   PRONTO    desktop desk-1 (container desktop, non una VM)
   VERIFICATO accesso console dal nodo
 ```
@@ -68,7 +70,7 @@ Subito sotto c'è il comando del tunnel, già pronto da copiare.
 
 ## 4. Primo accesso alla dashboard
 
-**Dal proprio computer**, aprire il tunnel indicato a fine installazione (esempio):
+**Dal proprio computer** (non dal nodo), aprire un tunnel SSH verso il nodo. Il comando esatto è stampato a fine installazione. Esempio:
 
 ```bash
 ssh -N -L 18080:10.77.0.10:8080 root@INDIRIZZO-DEL-NODO
@@ -121,11 +123,12 @@ bash /root/pal-bootstrap.sh --ref COMMIT acceptance   # prova completa: agente, 
 bash /root/pal-bootstrap.sh --ref COMMIT diagnose     # rapporto dettagliato, sola lettura
 ```
 
-`acceptance` crea due desktop usa e getta, li prova e li elimina. Dura pochi minuti. Deve finire con `fail=0`.
+`acceptance` crea due desktop usa e getta, li prova e li elimina. Dura pochi minuti. Va bene solo se compaiono **tutte e due** le righe
+`PAL_ACCEPT_RESULT pass=9 fail=0` e `Esito: tutte le prove superate.` (codice di uscita 0).
 
 Dove sono i log:
 
-- sul nodo: `/var/lib/proxmox-agent-lab/lab/logs/`
+- sul nodo: `/var/lib/proxmox-agent-lab/NOME/logs/`, dove NOME è il nome dell'installazione (`[deployment] name` nell'inventario, predefinito `lab`)
 - nella VM: `sudo journalctl -u pal-stack` e `sudo docker compose -p pal logs`
 
 Accesso amministrativo alla VM, indipendente dalla dashboard (dal nodo): il comando esatto è stampato a fine installazione.
@@ -143,17 +146,20 @@ riusa ciò che è sano e ripara il resto. Alla fine dice, per ogni risorsa, se �
 | `E_VMID_OCCUPIED` | il VMID è di un'altra macchina | scegliere un VMID libero. L'installer non tocca risorse non sue |
 | `E_BRIDGE_PRODUCTION_ROUTE` | il bridge scelto porta la rete di produzione | usare un bridge isolato (capitolo 9) |
 | `E_STORAGE_SPACE`, `E_MEMORY` | risorse insufficienti | ridurre disco o RAM nell'inventario |
-| `E_NETWORK_PENDING` | ci sono modifiche di rete non applicate sul nodo | applicarle o annullarle dalla GUI di Proxmox |
+| `E_NETWORK_PENDING` | ci sono modifiche di rete non applicate sul nodo | **fermarsi**. Farle controllare da chi le ha preparate: applicarle alla cieca può scollegare il nodo |
 | `no-egress` | la VM non raggiunge Internet | controllare NAT e DNS della rete del lab (capitolo 9), poi rieseguire |
 | `Un'altra installazione usa già...` | c'è un'altra esecuzione in corso | attendere che finisca |
 
-Codici di uscita: `0` ok, `2` dati errati, `3` permessi o credenziale, `4` versione di Proxmox non supportata,
+Codici di uscita: `0` ok, `2` dati errati, `3` permessi o credenziale, `4` nodo non adatto (versione di Proxmox non supportata,
+strumenti mancanti o host che non è un nodo Proxmox: leggere il messaggio sopra il codice),
 `5` bloccato prima di ogni modifica, `6` provisioning fallito, `7` servizi non pronti, `8` verifica di integrità fallita,
 `9` altra installazione in corso, `10` rollback incompleto.
 
 ## 8. Rollback
 
-Il rollback mostra **sempre prima l'anteprima**: l'elenco esatto di ciò che toccherebbe. Senza `--apply` non cambia nulla.
+Il rollback si fa in **due passi**. Primo passo: l'anteprima, cioè l'elenco esatto di ciò che toccherebbe, con un **id anteprima**.
+Secondo passo: lo stesso comando con `--apply --preview-id ID`. Se nel frattempo l'elenco è cambiato, il comando si rifiuta.
+Senza `--apply` non cambia nulla.
 
 ```bash
 bash /root/pal-bootstrap.sh --ref COMMIT rollback --mode last          # anteprima: annulla l'ultima modifica
@@ -164,7 +170,7 @@ bash /root/pal-bootstrap.sh --ref COMMIT rollback --mode purge         # antepri
 - `last` annulla l'ultima esecuzione: torna al rilascio precedente, oppure rimuove le VM create dall'ultima esecuzione.
 - Se l'operazione **cancellerebbe dati degli utenti**, si ferma e lo dice. Per confermare serve `--erase-user-data`.
 - `purge` rimuove tutto ciò che l'installer ha creato, comprese le eventuali modifiche al nodo (bridge del lab, snippet).
-  Richiede `--apply --erase-user-data --confirm lab`.
+  Richiede `--apply --preview-id ID --erase-user-data --confirm NOME` (NOME è il nome dell'installazione, predefinito `lab`).
 - Le macchine che non appartengono a questa installazione non vengono mai toccate.
 - Stato e registro restano in `/var/lib/proxmox-agent-lab/` come prova, anche dopo un rollback incompleto.
 
@@ -172,7 +178,9 @@ bash /root/pal-bootstrap.sh --ref COMMIT rollback --mode purge         # antepri
 
 Il lab usa un **bridge isolato**: i guest del lab escono verso Internet, ma non raggiungono il nodo né le reti private.
 
-**Caso A - il nodo ha già un bridge isolato.** La modalità guidata lo trova e lo usa.
+**Caso A - il nodo ha già un bridge per il lab.** La modalità guidata propone un bridge senza gateway e fuori dalla rotta di default.
+Questo **non basta** a dire che è isolato: prima di approvare il piano, controllare che il bridge non abbia porte fisiche verso altre reti
+(il piano avvisa con `W_BRIDGE_HAS_PORTS`). In caso di dubbio scegliere il Caso B.
 
 **Caso B - il nodo ha solo `vmbr0`.** La modalità guidata propone di creare il bridge (per esempio `vmbr1`, rete `10.77.0.0/24`).
 L'installer:
@@ -195,8 +203,11 @@ L'inventario definisce il perimetro: l'installer tocca solo ciò che è scritto 
 Prova su un nodo simulato, senza toccare Proxmox (utile per esercitarsi):
 
 ```bash
-bash /root/pal-bootstrap.sh --ref COMMIT --simulate /root/prova-lab
+mkdir -p /root/prova-lab && bash /root/pal-bootstrap.sh --ref COMMIT --simulate /root/prova-lab
 ```
+
+Serve il launcher già scaricato e verificato (capitolo 3). La prova scrive tutto dentro `/root/prova-lab`, inventario compreso:
+non tocca `/root/pal-inventory.toml` né lo stato dell'installazione vera.
 
 ## 11. Profili facoltativi
 

@@ -71,6 +71,15 @@ def rollback_plan(inv, state, facts, mode):
     return {"mode": mode, "objects": objects, "notes": notes, "last_run": (last or {}).get("run_id")}
 
 
+def rollback_id(plan):
+    """Short digest of exactly what a rollback would touch. The operator passes it back to apply."""
+    import hashlib
+    import json
+    items = [(o["kind"], o.get("vmid"), o.get("path"), o.get("owner"), o.get("from"), o.get("to"),
+              (o.get("change") or {}).get("bridge"), (o.get("change") or {}).get("storage")) for o in plan["objects"]]
+    return hashlib.sha256(json.dumps([plan["mode"], items], sort_keys=True).encode()).hexdigest()[:12]
+
+
 def render_rollback(plan, simulated=False):
     title = {"last": "ANNULLA L'ULTIMA MODIFICA", "disposable": "RIMUOVI LE VM USA E GETTA", "purge": "RIMOZIONE COMPLETA (cancella i dati)"}[plan["mode"]]
     lines = ["*** SIMULAZIONE ***"] if simulated else []
@@ -103,11 +112,12 @@ def rollback_apply(pve, inv, state, plan, erase_user_data, run_id):
         names = ", ".join("%d %s" % (o["vmid"], o["name"]) for o in holds_data)
         raise Blocked("Questo rollback cancellerebbe dati utente (%s)." % names,
                       hint="Per confermare la cancellazione definitiva aggiungere --erase-user-data. Per salvare prima i file usare 'Esporta' nella dashboard.")
-    failures, removed = [], []
+    failures, removed, vm_gone = [], [], set()
     for obj in plan["objects"]:
         try:
             if obj["kind"] == "vm":
                 if obj["owner"] == "free":
+                    vm_gone.add(obj["vmid"])
                     removed.append(obj)
                     manifest["vms"].pop(str(obj["vmid"]), None)
                     continue
@@ -117,19 +127,24 @@ def rollback_apply(pve, inv, state, plan, erase_user_data, run_id):
                 state.journal(run_id, "vm_destroy", "intent", target=str(obj["vmid"]))
                 if pve.vm_status(node, obj["vmid"]) == "running":
                     pve.qm("stop", obj["vmid"], timeout=180)
-                pve.qm("destroy", obj["vmid"], "--purge", 1, "--destroy-unreferenced-disks", 1, timeout=600)
+                pve.qm("destroy", obj["vmid"], "--purge", 1, timeout=600)
                 state.journal(run_id, "vm_destroy", "done", target=str(obj["vmid"]))
+                vm_gone.add(obj["vmid"])
                 manifest["vms"].pop(str(obj["vmid"]), None)
                 manifest.setdefault("removed", []).append({"vmid": obj["vmid"], "name": obj["name"], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
                 removed.append(obj)
             elif obj["kind"] == "file":
+                if obj.get("vmid") not in vm_gone:
+                    continue  # its VM is still there: the snippet stays with it
                 if os.path.isfile(obj["path"]):
                     os.unlink(obj["path"])
                 manifest["files"] = [f for f in manifest["files"] if f.get("path") != obj["path"]]
                 removed.append(obj)
             elif obj["kind"] in ("node-bridge", "node-snippets"):
-                undo = nodeprep.remove_bridge if obj["kind"] == "node-bridge" else nodeprep.disable_snippets
-                problem = undo(pve, obj["change"])
+                if obj["kind"] == "node-bridge":
+                    problem = nodeprep.remove_bridge(pve, dict(obj["change"], deployment=obj["change"].get("deployment", inv["deployment"])))
+                else:
+                    problem = nodeprep.disable_snippets(pve, obj["change"], node)
                 if problem:
                     failures.append(problem)
                 else:

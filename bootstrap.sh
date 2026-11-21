@@ -108,7 +108,8 @@ fi
 # ---- node preflight (read only) ---------------------------------------------
 need() { command -v "$1" >/dev/null 2>&1 || die "$EXIT_UNSUPPORTED" "Comando richiesto assente sul nodo: $1"; }
 for tool in curl sha256sum tar mktemp ssh scp ssh-keygen "$PYTHON"; do need "$tool"; done
-if ! "$PYTHON" -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
+# -I: isolated mode. Python ignores the current folder, the user site and PYTHON* variables.
+if ! "$PYTHON" -I -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
   die "$EXIT_UNSUPPORTED" "Serve Python 3.11 o successivo (presente su Proxmox VE 8 e 9)."
 fi
 if [ -z "$SIMULATE" ]; then
@@ -125,7 +126,7 @@ cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
 
 check_auth_file() {
-  [ -f "$AUTH_FILE" ] || die "$EXIT_PERMISSION" "Credenziale non trovata: $AUTH_FILE. Crearla come indicato in README.it.md (passo 1)."
+  [ -f "$AUTH_FILE" ] || die "$EXIT_PERMISSION" "Credenziale non trovata: $AUTH_FILE. Crearla con il comando 'Credenziale' di README.it.md (capitolo 3)."
   case "$(uname -s)" in
     MINGW* | MSYS* | CYGWIN*) ;; # development hosts without POSIX file modes
     *)
@@ -136,7 +137,7 @@ check_auth_file() {
   esac
   # The file is passed to curl as a config file. Accept one header line and nothing else.
   if [ "$(grep -c . "$AUTH_FILE")" -ne 1 ] || ! grep -Eq '^header = "Authorization: Bearer [A-Za-z0-9_]{20,255}"$' "$AUTH_FILE"; then
-    die "$EXIT_PERMISSION" "$AUTH_FILE non ha il formato atteso. Ricrearlo come indicato in README.it.md (passo 1)."
+    die "$EXIT_PERMISSION" "$AUTH_FILE non ha il formato atteso. Ricrearlo con il comando 'Credenziale' di README.it.md (capitolo 3)."
   fi
 }
 
@@ -220,8 +221,9 @@ export PAL_ENTRY="$ENTRY"
 export PAL_RELEASE="$RELEASE_ID"
 export PAL_PAYLOAD="$PAYLOAD"
 export PAL_LOCK="$RELEASE_DIR/lock/upstream.lock.json"
-export PYTHONPATH="$RELEASE_DIR"
-export PYTHONDONTWRITEBYTECODE=1
 trap - EXIT
 cleanup
-exec "$PYTHON" -m pal "${ENGINE_ARGS[@]}" "$COMMAND" "$@"
+# Only the verified release folder is on the import path. The launch folder is never searched.
+cd /
+exec "$PYTHON" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from pal.cli import main; sys.exit(main(sys.argv[2:]))' \
+  "$RELEASE_DIR" "${ENGINE_ARGS[@]}" "$COMMAND" "$@"

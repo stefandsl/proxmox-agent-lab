@@ -212,7 +212,10 @@ class SimRunner:
             return Result(0, json.dumps(self._resources(state)))
         if path == "/nodes/%s/status" % node:
             mem = state["memory"]
-            return Result(0, json.dumps({"memory": {"total": mem["total"], "free": mem["free"], "used": mem["total"] - mem["free"]},
+            memory = {"total": mem["total"], "free": mem["free"], "used": mem.get("used", mem["total"] - mem["free"])}
+            if "available" in mem:
+                memory["available"] = mem["available"]
+            return Result(0, json.dumps({"memory": memory,
                                          "cpuinfo": {"cpus": state["cpus"]}, "rootfs": {"avail": state["rootfs_avail"]}}))
         if path == "/nodes/%s/storage" % node:
             return Result(0, json.dumps(state["storages"]))
@@ -472,7 +475,7 @@ class SimRunner:
             else:
                 rc, out = 1, "PAL_HEALTH %s fail\n" % check
         elif cmd.startswith("sudo /opt/pal/current/guest/acceptance.sh"):
-            names = ("agent.control", "viewer.same_session", "concurrency", "persistence.stop", "isolation.scope",
+            names = ("agent.control", "viewer.takeover", "viewer.same_session", "concurrency", "persistence.stop", "isolation.scope",
                      "isolation.network", "isolation.volume", "reset.clean")
             bad = guest.get("acceptance_fail", "")
             out = "".join("PAL_ACCEPT %s %s simulated\n" % (n, "FAIL" if n == bad else "PASS") for n in names)

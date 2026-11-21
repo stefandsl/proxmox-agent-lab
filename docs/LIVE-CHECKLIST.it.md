@@ -11,7 +11,7 @@ Da usare quando Stefan indica il nodo dedicato e apre la prova. Ogni passo dice 
 | 3 | Rete del lab | un bridge isolato già pronto, **oppure** il permesso di farlo creare all'installer (`managed = true`) |
 | 4 | Storage per i dischi VM e spazio disponibile | la modalità guidata propone quello con più spazio |
 | 5 | Risorse da dedicare | RAM e core per la VM applicazione, numero di desktop contemporanei |
-| 6 | Via di accesso dell'operatore | tunnel SSH dal nodo (predefinito) oppure rete VPN da aggiungere alle sorgenti permesse |
+| 6 | Via di accesso dell'operatore | tunnel SSH aperto dal computer dell'operatore verso il nodo (predefinito), oppure rete VPN da aggiungere alle sorgenti permesse |
 | 7 | Chiave pubblica SSH dell'operatore | facoltativa |
 | 8 | Template Windows preparato e licenziato | solo per il profilo desktop completo |
 | 9 | Sblocco di GitHub Actions sul repository privato | facoltativo ma utile: permette la prova con servizi reali prima del nodo |
@@ -21,12 +21,14 @@ Da usare quando Stefan indica il nodo dedicato e apre la prova. Ogni passo dice 
 - [ ] `pveversion` mostra 8.1 o successivo.
 - [ ] `hostname` corrisponde al nodo indicato da Stefan.
 - [ ] `ip route show default` : annotare l'interfaccia di gestione. Non verrà mai usata per i guest.
-- [ ] Non esiste `/etc/network/interfaces.new` (nessuna modifica di rete in sospeso).
-- [ ] Prova su nodo simulato eseguita almeno una volta: `bash /root/pal-bootstrap.sh --ref COMMIT --simulate /root/prova-lab`.
+- [ ] Non esiste `/etc/network/interfaces.new` (nessuna modifica di rete in sospeso). Se esiste: fermarsi e avvisare chi l'ha preparata.
 
 ## C. Installazione
 
-- [ ] Comando unico eseguito. Il digest del launcher risulta `OK`.
+- [ ] Launcher scaricato e verificato (comando "Credenziale", poi comando "Piano" oppure comando unico). Il digest risulta `OK`.
+- [ ] (Consigliato) Prova su nodo simulato: `mkdir -p /root/prova-lab && bash /root/pal-bootstrap.sh --ref COMMIT --simulate /root/prova-lab`.
+      Scrive solo dentro `/root/prova-lab`.
+- [ ] Comando unico eseguito sul nodo reale.
 - [ ] Il **piano** corrisponde al perimetro concordato: VMID, rete, storage, eventuali "Modifiche al nodo".
 - [ ] Nessun avviso `BLOCCATO`. Se c'è, fermarsi e leggere il suggerimento.
 - [ ] Fine installazione: `INSTALLAZIONE COMPLETATA` e tutte le righe `PRONTO` / `VERIFICATO`.
@@ -36,7 +38,7 @@ Da usare quando Stefan indica il nodo dedicato e apre la prova. Ogni passo dice 
 - [ ] Tunnel aperto, login con la password iniziale, cambio password riuscito.
 - [ ] Dalla dashboard: **Crea desktop** `desk-2`, i passi avanzano, la chiave agente appare una volta.
 - [ ] **Apri** `desk-2`: si vede lo schermo e si può usare il mouse.
-- [ ] `acceptance` dal nodo: `PAL_ACCEPT_RESULT pass=8 fail=0`.
+- [ ] `acceptance` dal nodo: `PAL_ACCEPT_RESULT pass=9 fail=0` e `Esito: tutte le prove superate.`
 - [ ] `desk-2`: scrivere un file in `~/workspace`, **Arresta**, **Avvia**: il file c'è ancora.
 - [ ] Due desktop in esecuzione insieme.
 - [ ] `status` con codice 0.
@@ -47,7 +49,8 @@ Da usare quando Stefan indica il nodo dedicato e apre la prova. Ogni passo dice 
 - [ ] `acceptance` di nuovo dopo il riavvio: `fail=0`.
 - [ ] Secondo `install` con lo stesso inventario: tutte le righe `RIUSATA`, nessuna VM nuova, credenziali conservate.
 - [ ] `rollback --mode last` in anteprima: l'elenco è quello atteso. Non applicare.
-- [ ] (Facoltativo) VM diagnostica usa e getta: crearla con `[[extra_vm]]`, poi `rollback --mode disposable --apply`.
+- [ ] (Facoltativo) VM diagnostica usa e getta: crearla con `[[extra_vm]]`, poi `rollback --mode disposable` (anteprima) e
+      `rollback --mode disposable --apply --preview-id ID`.
       Verificare che le altre VM del nodo siano intatte.
 
 ## F. Cose che solo la prova reale può confermare

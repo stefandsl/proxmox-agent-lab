@@ -347,6 +347,12 @@ class Installer:
                 self.pve.qm("set", vmid, "--net0", want)
                 changed.append("rete")
         else:
+            net0 = str(cfg.get("net0", ""))
+            if "bridge=%s" % self.inv["network"]["bridge"] not in net0.split(","):
+                want = re.sub(r"bridge=[^,]+", "bridge=%s" % self.inv["network"]["bridge"], net0) if "bridge=" in net0 \
+                    else "virtio,bridge=%s" % self.inv["network"]["bridge"]
+                self.pve.qm("set", vmid, "--net0", want)
+                changed.append("rete")
             if "scsi0" not in cfg:
                 if image is None:
                     raise ProvisionFailed("La VM %s non ha un disco e non c'è un'immagine da importare." % label)
@@ -378,6 +384,10 @@ class Installer:
             if args:
                 self.pve.qm("set", vmid, *args)
                 changed.append("cloud-init")
+        final = self.pve.vm_config(node, vmid) or {}
+        if "bridge=%s" % self.inv["network"]["bridge"] not in str(final.get("net0", "")).split(","):
+            raise ProvisionFailed("La VM %s non è collegata al bridge del lab %s: non viene avviata." % (label, self.inv["network"]["bridge"]),
+                                  hint="Scheda di rete attuale: %s" % final.get("net0", "assente"))
         if self.pve.vm_status(node, vmid) != "running":
             self._journal("vm_start", "intent", target=str(vmid))
             self.pve.qm("start", vmid, timeout=300)
@@ -516,7 +526,7 @@ class Installer:
         self._until("agent", self._health(vm, "agent"), "Endpoint agenti autenticato", hint)
         self._note("servizio", "endpoint agenti", "pronto", "autenticazione verificata")
         self._until("frontend", self._health(vm, "frontend"), "Dashboard (login e sessione)", hint)
-        self._note("servizio", "dashboard", "pronta", "login verificato")
+        self._note("servizio", "dashboard", "pronto", "login verificato")
         self._until("desktop", self._health(vm, "desktop"), "Desktop di prova", hint)
         self._note("desktop", self.inv["desktops"]["first_desktop_id"], "pronto", "container desktop, non una VM")
         url = "http://%s:%d/lab/healthz" % (vm["ip"], self.inv["access"]["console_port"])
