@@ -11,9 +11,9 @@
 set -euo pipefail
 
 # ---- stamped by release/build_release.py - do not edit by hand --------------
-PAL_VERSION="0.1.0-rc1"
-PAL_PAYLOAD_SHA256="ece1db045d7057b42d5735c10bcab1e98e9d815c1651e4db252bb516b9b87665"
-PAL_PAYLOAD_PATH="releases/0.1.0-rc1/pal-payload.tar.gz"
+PAL_VERSION="0.1.0"
+PAL_PAYLOAD_SHA256="0b7a1f44b4f4bebe5db7b179b7ad5d0ed7a9803aeac6df8dec06456d1fd70613"
+PAL_PAYLOAD_PATH="releases/0.1.0/pal-payload.tar.gz"
 # ------------------------------------------------------------------------------
 PAL_OWNER_REPO="stefandsl/proxmox-agent-lab"
 PAL_API="https://api.github.com"
