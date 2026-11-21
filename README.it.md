@@ -36,9 +36,9 @@ Tutti i comandi di questa guida si eseguono **nella shell root del nodo Proxmox*
 ## 3. Installazione
 
 <!-- BEGIN GENERATED COMMANDS -->
-Rilascio **0.1.1** - commit `a7ec676e436257c627eff01152c09c282ed6bd07`
+Rilascio **0.1.2** - commit `fce162f555836036e8b9cce1513cf3733264d378`
 
-Digest SHA-256 di `bootstrap.sh`: `055dea34c84492db21cb6e5d6148a0a453c2696217238c71b492b9ffd69657be`
+Digest SHA-256 di `bootstrap.sh`: `2eadbc2cbef264959f9785900cf121d803dfdb61d8fde2806a2d7f65bd2e1458`
 
 ### Comando unico (modalità guidata)
 
@@ -47,8 +47,8 @@ ne verifica il digest e avvia le domande guidate.
 
 ```bash
 [ -s /root/.config/pal/github.curlrc ] || { install -d -m 700 /root/.config/pal && ( umask 077; read -rsp 'Token GitHub di sola lettura: ' T && echo && printf 'header = "Authorization: Bearer %s"\n' "$T" > /root/.config/pal/github.curlrc ); } \
-  && curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=a7ec676e436257c627eff01152c09c282ed6bd07' && echo '055dea34c84492db21cb6e5d6148a0a453c2696217238c71b492b9ffd69657be  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
-  && bash /root/pal-bootstrap.sh --ref a7ec676e436257c627eff01152c09c282ed6bd07
+  && curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=fce162f555836036e8b9cce1513cf3733264d378' && echo '2eadbc2cbef264959f9785900cf121d803dfdb61d8fde2806a2d7f65bd2e1458  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
+  && bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378
 ```
 
 ### Comandi separati (senza domande, con inventario già pronto)
@@ -62,15 +62,15 @@ install -d -m 700 /root/.config/pal && ( umask 077; read -rsp 'Token GitHub di s
 Piano (non modifica nulla):
 
 ```bash
-curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=a7ec676e436257c627eff01152c09c282ed6bd07' && echo '055dea34c84492db21cb6e5d6148a0a453c2696217238c71b492b9ffd69657be  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
-  && bash /root/pal-bootstrap.sh --ref a7ec676e436257c627eff01152c09c282ed6bd07 plan
+curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=fce162f555836036e8b9cce1513cf3733264d378' && echo '2eadbc2cbef264959f9785900cf121d803dfdb61d8fde2806a2d7f65bd2e1458  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
+  && bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 plan
 ```
 
 Installazione. Sostituire `ID_DEL_PIANO` con l'identificativo stampato dal piano:
 
 ```bash
-curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=a7ec676e436257c627eff01152c09c282ed6bd07' && echo '055dea34c84492db21cb6e5d6148a0a453c2696217238c71b492b9ffd69657be  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
-  && bash /root/pal-bootstrap.sh --ref a7ec676e436257c627eff01152c09c282ed6bd07 install --plan-id ID_DEL_PIANO --yes
+curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=fce162f555836036e8b9cce1513cf3733264d378' && echo '2eadbc2cbef264959f9785900cf121d803dfdb61d8fde2806a2d7f65bd2e1458  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
+  && bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 install --plan-id ID_DEL_PIANO --yes
 ```
 <!-- END GENERATED COMMANDS -->
 
@@ -116,7 +116,7 @@ Lasciare aperta quella finestra e aprire nel browser `http://localhost:18080/`.
 La password iniziale si legge **sul nodo**:
 
 ```bash
-bash /root/pal-bootstrap.sh --ref a7ec676e436257c627eff01152c09c282ed6bd07 credentials
+bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 credentials
 ```
 
 Risposta:
@@ -153,9 +153,9 @@ Due desktop possono lavorare insieme. Il limite è scritto in alto nella dashboa
 Sul nodo (i comandi qui sotto contengono già il commit di questo rilascio):
 
 ```bash
-bash /root/pal-bootstrap.sh --ref a7ec676e436257c627eff01152c09c282ed6bd07 status       # stato di VM e servizi. Codice 0 = tutto bene
-bash /root/pal-bootstrap.sh --ref a7ec676e436257c627eff01152c09c282ed6bd07 acceptance   # prova completa: agente, vista, persistenza, isolamento, reset
-bash /root/pal-bootstrap.sh --ref a7ec676e436257c627eff01152c09c282ed6bd07 diagnose     # rapporto dettagliato, sola lettura
+bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 status       # stato di VM e servizi. Codice 0 = tutto bene
+bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 acceptance   # prova completa: agente, vista, persistenza, isolamento, reset
+bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 diagnose     # rapporto dettagliato, sola lettura
 ```
 
 `acceptance` crea due desktop usa e getta, li prova e li elimina. Dura pochi minuti. Va bene solo se compaiono **tutte e due** le righe
@@ -197,9 +197,9 @@ Secondo passo: lo stesso comando con `--apply --preview-id ID`. Se nel frattempo
 Senza `--apply` non cambia nulla.
 
 ```bash
-bash /root/pal-bootstrap.sh --ref a7ec676e436257c627eff01152c09c282ed6bd07 rollback --mode last          # anteprima: annulla l'ultima modifica
-bash /root/pal-bootstrap.sh --ref a7ec676e436257c627eff01152c09c282ed6bd07 rollback --mode disposable    # anteprima: solo le VM usa e getta
-bash /root/pal-bootstrap.sh --ref a7ec676e436257c627eff01152c09c282ed6bd07 rollback --mode purge         # anteprima: rimozione completa
+bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 rollback --mode last          # anteprima: annulla l'ultima modifica
+bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 rollback --mode disposable    # anteprima: solo le VM usa e getta
+bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 rollback --mode purge         # anteprima: rimozione completa
 ```
 
 - `last` annulla l'ultima esecuzione: torna al rilascio precedente, oppure rimuove le VM create dall'ultima esecuzione.
@@ -238,7 +238,7 @@ L'inventario definisce il perimetro: l'installer tocca solo ciò che è scritto 
 Prova su un nodo simulato, senza toccare Proxmox (utile per esercitarsi):
 
 ```bash
-mkdir -p /root/prova-lab && bash /root/pal-bootstrap.sh --ref a7ec676e436257c627eff01152c09c282ed6bd07 --simulate /root/prova-lab
+mkdir -p /root/prova-lab && bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 --simulate /root/prova-lab
 ```
 
 Serve il launcher già scaricato e verificato (capitolo 3). La prova scrive tutto dentro `/root/prova-lab`, inventario compreso:

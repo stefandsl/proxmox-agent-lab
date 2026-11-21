@@ -26,7 +26,7 @@ Da usare quando Stefan indica il nodo dedicato e apre la prova. Ogni passo dice 
 ## C. Installazione
 
 - [ ] Launcher scaricato e verificato (comando "Credenziale", poi comando "Piano" oppure comando unico). Il digest risulta `OK`.
-- [ ] (Consigliato) Prova su nodo simulato: `mkdir -p /root/prova-lab && bash /root/pal-bootstrap.sh --ref a7ec676e436257c627eff01152c09c282ed6bd07 --simulate /root/prova-lab`.
+- [ ] (Consigliato) Prova su nodo simulato: `mkdir -p /root/prova-lab && bash /root/pal-bootstrap.sh --ref fce162f555836036e8b9cce1513cf3733264d378 --simulate /root/prova-lab`.
       Scrive solo dentro `/root/prova-lab`.
 - [ ] Comando unico eseguito sul nodo reale.
 - [ ] Il **piano** corrisponde al perimetro concordato: VMID, rete, storage, eventuali "Modifiche al nodo".
