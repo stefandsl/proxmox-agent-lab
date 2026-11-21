@@ -1,4 +1,4 @@
-# Test report - release 0.1.3, before the live run
+# Test report - release 0.1.4, before the live run
 
 Statuses used, and nothing else:
 
@@ -27,9 +27,10 @@ Statuses used, and nothing else:
 | Real stack: Screenbox + console in Docker | **PENDING** | job `real-services`, never run |
 | Anything on a real Proxmox node | **PENDING** | live run |
 
-Release: version 0.1.3, commit `936f6ab3521f8fd131661fa1a2ba1f9f020c492b`.
-Launcher SHA-256 `041564664c33f2a3e2cdcce21074f3d87b4cf58a18e03829f9e19834e66f7707`.
-Payload SHA-256 `480027a63eceb091646b9e852eac46f0883c65ad87afb469025cc61853c6fffd` (50 files). Source: `releases/0.1.3/RELEASE.json`.
+Release: version 0.1.4, commit `b1111c49c29c900e209f438772b347aca85c6d16`.
+Launcher SHA-256 `74e4aa57653eea0a83fd85a0fdc7c4da783ef863bf54f33c859a553f1c0aad5f`.
+Payload SHA-256 `b8fc5a95a0182caafd2488a8c62601e04883b3a47c2f232270652786b73c7b17` (50 files). Source: `releases/0.1.4/RELEASE.json`.
+0.1.4 differs from 0.1.3 (commit `936f6ab3`) only in `NOTICE.md`: it now names the Screenbox patch. Code is the same.
 Releases 0.1.0 (commit `f414462b`), 0.1.1 (commit `a7ec676e`) and 0.1.2 (commit `fce162f5`) are superseded: the outside
 review found blockers in each. Do not install them.
 
@@ -54,7 +55,7 @@ TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 
 ## 1. Private installation path - PASS (real services: GitHub API)
 
-Evidence: `docs/evidence/distribution-0.1.3.txt`. The GitHub side is real: private repository, real token, real HTTP
+Evidence: `docs/evidence/distribution-0.1.4.txt`. The GitHub side is real: private repository, real token, real HTTP
 answers. The node is simulated. "Nothing executed" means two things were checked: no banner of the release program in
 the output, and the release folder was never created.
 
