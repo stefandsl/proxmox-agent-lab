@@ -1,4 +1,4 @@
-# Test report - release 0.1.2, before the live run
+# Test report - release 0.1.3, before the live run
 
 Statuses used, and nothing else:
 
@@ -14,31 +14,34 @@ Statuses used, and nothing else:
 
 | Area | Status | Count |
 |---|---|---|
-| Installer engine on the simulated node | PASS (fixture) | 58 tests |
-| Guided mode and node changes on the simulated node | PASS (fixture) | 21 tests |
+| Installer engine on the simulated node | PASS (fixture) | 65 tests. 1 more is **PENDING**: it needs Linux (symbolic link) |
+| Guided mode and node changes on the simulated node | PASS (fixture) | 23 tests |
 | Lab console against the fake backend | PASS (fixture) | 39 tests |
-| Private download path against the real private repository | PASS (real services: GitHub API) | 19 checks |
+| Private download path against the real private repository | PASS (real services: GitHub API) | 23 checks. 2 more are **PENDING**: they need Linux and root |
 | Shell lint (ShellCheck 0.11.0, style level) | PASS (real tool) | 10 scripts and 1 generated script, 0 findings |
 | Compose file (`docker compose config`) | PASS (real tool, no daemon) | 1 file |
 | Outside review, round 1 (different vendor) | 37 findings: 35 fixed, 1 accepted as a limit, 1 not a defect | `docs/GAUNTLET-ROUND-1.md` |
 | Outside review, round 2 | 2 round 1 fixes judged not closed, 6 new findings (2 blockers): all fixed in 0.1.1 | `docs/GAUNTLET-ROUND-2.md` |
-| Outside review, round 3 (last allowed) | release 0.1.1 did **not** win: 1 fix confirmed, 5 judged still open. All 5 changed in 0.1.2, **not re-judged** | `docs/GAUNTLET-ROUND-3.md` |
+| Outside review, round 3 (last of the cap) | release 0.1.1 did **not** win: 1 fix confirmed, 5 judged still open. All 5 changed in 0.1.2 | `docs/GAUNTLET-ROUND-3.md` |
+| Outside review, round 4 (one extra round, approved by the owner) | release 0.1.2 did **not** win: 2 more fixes confirmed, 3 findings judged still open (8 blockers). 7 changed in 0.1.3, 1 kept as a limit. **Not re-judged** | `docs/GAUNTLET-ROUND-4.md` |
 | Real stack: Screenbox + console in Docker | **PENDING** | job `real-services`, never run |
 | Anything on a real Proxmox node | **PENDING** | live run |
 
-Release: version 0.1.2, commit `fce162f555836036e8b9cce1513cf3733264d378`.
-Launcher SHA-256 `2eadbc2cbef264959f9785900cf121d803dfdb61d8fde2806a2d7f65bd2e1458`.
-Payload SHA-256 `3122c9ece1cb8e7cc4600527794b4ebc9142035fd100e14f38f31e02e2f6bfa8` (50 files). Source: `releases/0.1.2/RELEASE.json`.
-Releases 0.1.0 (commit `f414462b`) and 0.1.1 (commit `a7ec676e`) are superseded: the outside review found blockers in both.
-Do not install them.
+Release: version 0.1.3, commit `936f6ab3521f8fd131661fa1a2ba1f9f020c492b`.
+Launcher SHA-256 `041564664c33f2a3e2cdcce21074f3d87b4cf58a18e03829f9e19834e66f7707`.
+Payload SHA-256 `480027a63eceb091646b9e852eac46f0883c65ad87afb469025cc61853c6fffd` (50 files). Source: `releases/0.1.3/RELEASE.json`.
+Releases 0.1.0 (commit `f414462b`), 0.1.1 (commit `a7ec676e`) and 0.1.2 (commit `fce162f5`) are superseded: the outside
+review found blockers in each. Do not install them.
 
-**How much to trust this release.** An outside judge reviewed it three times and found defects each time (37, 8, 6).
-The last set was fixed without a further review, because the review cap is three rounds. The code is reviewed, not proven.
+**How much to trust this release.** An outside judge reviewed four releases and found defects each time (37, 8, 6, 8).
+The last set was changed without a further review. The console findings are confirmed closed. The launcher and
+file-handling changes of 0.1.3 are tested by the builder only. The code is reviewed, not proven.
 
 **Why real services are pending.** Two independent ways to run Docker were closed when this was written.
 (1) GitHub Actions does not start jobs on private repositories of this account: *"recent account payments have failed
 or your spending limit needs to be increased"*. (2) WSL on the development PC hangs when a distribution starts, so
 there is no local Docker. No other Docker-capable runner was reachable without spending money or publishing code.
+The same two facts keep three Linux-only checks pending (symbolic links, the launcher run by root).
 One action by the owner unblocks it: fix Actions billing, then `gh workflow run ci`.
 
 Commands to repeat everything that passed:
@@ -51,7 +54,7 @@ TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 
 ## 1. Private installation path - PASS (real services: GitHub API)
 
-Evidence: `docs/evidence/distribution-0.1.2.txt`. The GitHub side is real: private repository, real token, real HTTP
+Evidence: `docs/evidence/distribution-0.1.3.txt`. The GitHub side is real: private repository, real token, real HTTP
 answers. The node is simulated. "Nothing executed" means two things were checked: no banner of the release program in
 the output, and the release folder was never created.
 
@@ -68,17 +71,24 @@ the output, and the release folder was never created.
 | Local bundle with one byte added: exit 8, nothing unpacked | PASS |
 | Local bundle intact: verified and run with no credential | PASS |
 | Credential file with an extra curl option: refused, exit 3 | PASS |
-| The launcher text contains no redirect-following option on a request with the credential | PASS (static check) |
+| The one download call of the launcher forbids redirects and has no follow option, long or short | PASS (static check) |
 | The token is in no file the test produced (searched with a pattern file, the credential file excluded) | PASS |
 | Hostile launch folder: planted `tomllib.py`, `json.py` and `pal/` are not imported | PASS |
 | Tampered program files beside the cached archive are not run (the program is unpacked fresh each run) | PASS |
 | The per-run program folder is removed when the installer ends | PASS |
 | Outside simulation the launcher text takes interpreter, install folder and credential path from fixed values | PASS (static check) |
-| The launcher text hashes and unpacks the same private copy, and a rehearsal by root drops environment overrides | PASS (static check) |
+| The launcher text hashes and unpacks the same private copy | PASS (static check) |
+| Start sequence: restart in privileged mode first, `PATH` fixed for root before the options, no command substitution before that | PASS (static check) |
+| Hostile environment (exported functions named `exec`, `printf`, `shift`, `set`, `cat`, `id`, no usable `PATH`): the help text still comes from the launcher, in the published form, the plain form and with `SHELLOPTS=privileged` | PASS |
+| Old run folders: only the launcher's own old folder (name and marker) is removed. A new one, an unmarked one and other folders stay | PASS |
+| Folder check taken from the launcher text: owner, group write, other write, sticky folder, file, missing folder (10 cases, owner and mode from a stub) | PASS (fixture) |
+| Folder check with a real symbolic link on the way | **PENDING** (needs Linux) |
+| The launcher run by root: rehearsal under `/root` works, under `/tmp` and through a link it stops with exit 3 | **PENDING** (needs Linux and root) |
 
 Not covered: a real redirect from GitHub (the launcher refuses all redirects, so a redirect is a failed download);
 the hidden token prompt of the single guided command (typed input cannot be driven by this test);
-the real-node branch of the launcher (root check, `PATH` reset, ownership check of the install folder): it needs a Proxmox node.
+the root branch of the launcher on a real file system (fixed `PATH`, folder checks, credential owner): the two PENDING rows above.
+A CI step runs the whole file as root on Linux. It has **never run**. Expect defects in it.
 
 ## 2. Host protection - PASS (fixture)
 
@@ -110,9 +120,14 @@ create exactly one VM. A VMID taken by someone else between the plan and the cre
   `disposable` removes only the diagnostic VM and leaves a foreign VM running. `last` refuses to erase user data
   without the flag. `purge` needs the confirmation and keeps manifest and journal. A VM that lost the installer's
   identity is left alone with its snippet (exit 10). Identity is checked again after the stop, right before the destroy.
-  A snippet that was edited after the install is left in place. `last` after an upgrade returns to the previous release.
+  A snippet that was edited after the install is left in place. A snippet with content of an earlier run of this
+  installation is removed. `last` after an upgrade returns to the previous release.
   `qm destroy` is never asked to remove unreferenced disks.
 - Full-desktop profile: the clone moves to the lab bridge. A missing template skips that VM only.
+- Files in folders that administrators use too (cloud-init snippet, network helper): created only on a free name,
+  kept when identical, replaced or removed only when the content is content this installation wrote. A foreign file
+  under the snippet name, or a snippet edited by an administrator, stops the install with exit 6 and stays untouched.
+  A folder under the name is left alone. Refusing a symbolic link: **PENDING** (the test needs Linux).
 
 Limit: the simulator answers the command lines the engine sends. It proves decisions, ordering and recovery.
 It does not prove that real `qm`, `pvesh` and `pvesm` accept those command lines or answer in that format.
@@ -181,8 +196,10 @@ Stock node: three confirmations and no other question, then bridge, snippets, VM
 with no node change. Cancel changes nothing. Declining the plan writes only the inventory. Advanced answers honoured.
 Pending network changes block the bridge. A failed `ifup` restores `/etc/network/interfaces` byte for byte.
 A second install does not touch the node. `purge` removes only this installation's block (also when another installation's name starts the same way), leaves a
-stanza that was rewritten, edited or has no recorded digest, leaves a helper script that was edited, and takes back
-only the `snippets` setting. A rehearsal never uses the real inventory path.
+stanza that was rewritten, edited or has no recorded digest, and takes back only the `snippets` setting.
+A helper script that was edited is never executed by the installer: no `ifdown`, the bridge and its stanza stay, exit 10.
+A foreign file under the helper name stops the install before any interface is touched. An interfaces file that
+someone else changed during the install is not overwritten. A rehearsal never uses the real inventory path.
 The generated helper passes ShellCheck and stops on the first failed rule.
 
 Not proven: real `ifup` with ifupdown2, the NAT and isolation rules on a real node, working egress for guests.
@@ -213,5 +230,9 @@ Not proven: real `ifup` with ifupdown2, the NAT and isolation rules on a real no
 
 - Console traffic between node and VM is plain HTTP on the lab bridge (decision D6).
 - DHCP for guests is not supported. TLS on the console is not implemented.
+- No lock spans the identity check of a VM and `qm destroy`. The check runs twice, the second time right before the destroy.
+- The launcher protects itself only when it is started as published, with `/bin/bash -p`. As root it refuses folders
+  that others can write, `/tmp` included, and a path with a symbolic link (for example `/opt` as a link).
+- Open items of the last review: `docs/GAUNTLET-ROUND-4.md`, section "What stays open".
 - The simulator once wrote test data to `G:\var\lib\proxmox-agent-lab` on the development PC (path bug, fixed).
   The folder holds only simulated data and can be deleted.

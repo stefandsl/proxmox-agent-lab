@@ -1,0 +1,14 @@
+{
+  "commands": {
+    "credential": "install -d -m 700 /root/.config/pal && ( umask 077; read -rsp 'Token GitHub di sola lettura: ' T && echo && printf 'header = \"Authorization: Bearer %s\"\\n' \"$T\" > /root/.config/pal/github.curlrc )",
+    "guided": "[ -s /root/.config/pal/github.curlrc ] || { install -d -m 700 /root/.config/pal && ( umask 077; read -rsp 'Token GitHub di sola lettura: ' T && echo && printf 'header = \"Authorization: Bearer %s\"\\n' \"$T\" > /root/.config/pal/github.curlrc ); } \\\n  && curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=936f6ab3521f8fd131661fa1a2ba1f9f020c492b' && echo '041564664c33f2a3e2cdcce21074f3d87b4cf58a18e03829f9e19834e66f7707  /root/pal-bootstrap.sh' | sha256sum --check --strict - \\\n  && /bin/bash -p /root/pal-bootstrap.sh --ref 936f6ab3521f8fd131661fa1a2ba1f9f020c492b",
+    "install": "curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=936f6ab3521f8fd131661fa1a2ba1f9f020c492b' && echo '041564664c33f2a3e2cdcce21074f3d87b4cf58a18e03829f9e19834e66f7707  /root/pal-bootstrap.sh' | sha256sum --check --strict - \\\n  && /bin/bash -p /root/pal-bootstrap.sh --ref 936f6ab3521f8fd131661fa1a2ba1f9f020c492b install --plan-id ID_DEL_PIANO --yes",
+    "plan": "curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=936f6ab3521f8fd131661fa1a2ba1f9f020c492b' && echo '041564664c33f2a3e2cdcce21074f3d87b4cf58a18e03829f9e19834e66f7707  /root/pal-bootstrap.sh' | sha256sum --check --strict - \\\n  && /bin/bash -p /root/pal-bootstrap.sh --ref 936f6ab3521f8fd131661fa1a2ba1f9f020c492b plan",
+    "run_prefix": "/bin/bash -p /root/pal-bootstrap.sh --ref 936f6ab3521f8fd131661fa1a2ba1f9f020c492b"
+  },
+  "launcher_sha256": "041564664c33f2a3e2cdcce21074f3d87b4cf58a18e03829f9e19834e66f7707",
+  "payload_sha256": "480027a63eceb091646b9e852eac46f0883c65ad87afb469025cc61853c6fffd",
+  "ref": "936f6ab3521f8fd131661fa1a2ba1f9f020c492b",
+  "repository": "stefandsl/proxmox-agent-lab",
+  "version": "0.1.3"
+}

@@ -203,6 +203,15 @@ def cmd_commands(args):
             with open(readme, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
             print("README.it.md updated.")
+            # The live checklist quotes the same command: keep its commit in step with the guide.
+            checklist = os.path.join(REPO, "docs", "LIVE-CHECKLIST.it.md")
+            if previous and previous.group(1) != ref and os.path.isfile(checklist):
+                with open(checklist, encoding="utf-8") as fh:
+                    body = fh.read()
+                if previous.group(1) in body:
+                    with open(checklist, "w", encoding="utf-8", newline="\n") as fh:
+                        fh.write(body.replace(previous.group(1), ref))
+                    print("docs/LIVE-CHECKLIST.it.md updated.")
     print(block)
 
 
