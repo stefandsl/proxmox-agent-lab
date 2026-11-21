@@ -7,7 +7,7 @@ It installs and talks to the third-party components below. Their licenses stay w
 
 | Component | Revision | License | How it is used | Copied into this repository |
 |---|---|---|---|---|
-| [Screenbox](https://github.com/dklymentiev/screenbox) | 0.16.1, commit `4ed01c4cda3e65f5d49515e6a1522dfda36fd36a` | AGPL-3.0 | Desktop runtime, MCP server, upstream dashboard. Downloaded at install time, verified against `lock/upstream.lock.json`, built inside the application VM. Used unmodified. | No |
+| [Screenbox](https://github.com/dklymentiev/screenbox) | 0.16.1, commit `4ed01c4cda3e65f5d49515e6a1522dfda36fd36a` | AGPL-3.0 | Desktop runtime, MCP server, upstream dashboard. Downloaded at install time, verified against `lock/upstream.lock.json`, built inside the application VM. One patch is applied before the build: `0001` in `guest/patches/patches.json` (one line of `src/screenbox/manager.py`). | No. The patch text is in this repository |
 | noVNC (inside the Screenbox dashboard) | as shipped in the Screenbox revision | MPL-2.0 | Browser VNC client served by the upstream dashboard. | No |
 | pako (inside noVNC) | as shipped | MIT and zlib | Used by noVNC. | No |
 | Debian 13 genericcloud image | build `20261116-2664` | Debian (DFSG, per package) | Operating system of the application VM. Downloaded and verified by SHA-512. | No |
@@ -17,7 +17,12 @@ It installs and talks to the third-party components below. Their licenses stay w
 
 ## AGPL-3.0 note for Screenbox
 
-- The lab runs Screenbox **unmodified** at the pinned commit. The source is public at that commit.
+- The lab runs Screenbox at the pinned commit **with one patch**. The source is public at that commit.
+  The patch changes one line of `src/screenbox/manager.py`: a desktop mounts only its own folder of the data volume,
+  not the whole volume. The exact text, the reason and the digests before and after are in `guest/patches/patches.json`.
+  The patch is AGPL-3.0, like the file it changes.
+- That file is part of every installation: in the application VM it is at `/opt/pal/current/guest/patches/patches.json`.
+  The changed source is therefore the public commit plus this patch. Give both to anyone who uses the lab and asks.
 - The lab console (`guest/gateway`) is a separate program. It talks to Screenbox over HTTP and WebSocket only.
 - If someone changes Screenbox itself and lets other people use it over a network, AGPL-3.0 section 13 requires offering
   them the changed source. Keep such changes as patches under `guest/patches/` with this notice, and publish them to those users.

@@ -4,7 +4,8 @@
   build     Build the payload deterministically from tracked files, stamp its
             digest into bootstrap.sh and write releases/<version>/manifest.json.
   commands  After the release commit is pushed: print the exact operator
-            commands for that commit and write them into README.it.md.
+            commands for that commit and write them into README.it.md,
+            README.md and the live checklist.
 """
 
 import argparse
@@ -203,6 +204,27 @@ def cmd_commands(args):
             with open(readme, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
             print("README.it.md updated.")
+            # The front page of the repository shows the same release: one command, in English.
+            front = os.path.join(REPO, "README.md")
+            if os.path.isfile(front):
+                with open(front, encoding="utf-8") as fh:
+                    page = fh.read()
+                if BEGIN in page and END in page:
+                    block_en = "\n".join([
+                        BEGIN,
+                        "Release **%s**, commit `%s`" % (ver, ref),
+                        "",
+                        "SHA-256 of `bootstrap.sh`: `%s`" % launcher,
+                        "",
+                        "Paste this in the root shell of the node. The first run asks for the token (hidden input). Then it downloads the",
+                        "launcher, checks its digest and starts the guided questions. Nothing is created before you approve the plan.",
+                        "",
+                        "```bash", cmds["guided"], "```",
+                        END,
+                    ])
+                    with open(front, "w", encoding="utf-8", newline="\n") as fh:
+                        fh.write(page[:page.index(BEGIN)] + block_en + page[page.index(END) + len(END):])
+                    print("README.md updated.")
             # The live checklist quotes the same command: keep its commit in step with the guide.
             checklist = os.path.join(REPO, "docs", "LIVE-CHECKLIST.it.md")
             if previous and previous.group(1) != ref and os.path.isfile(checklist):

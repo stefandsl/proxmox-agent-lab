@@ -1,4 +1,142 @@
 # proxmox-agent-lab
 
 Private installer for an agent desktop lab on a dedicated Proxmox VE node.
-Operator guide (Italian): `README.it.md`.
+
+One command, pasted in the root shell of the node, creates a VM with Docker, a desktop runtime and a dashboard.
+From the dashboard an operator creates Linux desktops with a browser. Each desktop has one agent key.
+An agent with that key sees and controls only its own desktop, through MCP.
+
+> **Status: built and tested before the live run. It has not run on a real Proxmox node yet.**
+> What is proven and what is not: [docs/TEST-REPORT.md](docs/TEST-REPORT.md).
+
+Operator guide, in Italian: **[README.it.md](README.it.md)**. Start there if you install or run the lab.
+
+## Install in one paste
+
+You need:
+
+- a Proxmox VE node that is used only for the lab, version 8.1 or later (9.x too), with root shell access;
+- a read-only GitHub token for this repository (fine-grained, `Contents: Read-only`);
+- Internet access for the new VM (packages and images).
+
+<!-- BEGIN GENERATED COMMANDS -->
+Release **0.1.3**, commit `936f6ab3521f8fd131661fa1a2ba1f9f020c492b`
+
+SHA-256 of `bootstrap.sh`: `041564664c33f2a3e2cdcce21074f3d87b4cf58a18e03829f9e19834e66f7707`
+
+Paste this in the root shell of the node. The first run asks for the token (hidden input). Then it downloads the
+launcher, checks its digest and starts the guided questions. Nothing is created before you approve the plan.
+
+```bash
+[ -s /root/.config/pal/github.curlrc ] || { install -d -m 700 /root/.config/pal && ( umask 077; read -rsp 'Token GitHub di sola lettura: ' T && echo && printf 'header = "Authorization: Bearer %s"\n' "$T" > /root/.config/pal/github.curlrc ); } \
+  && curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=936f6ab3521f8fd131661fa1a2ba1f9f020c492b' && echo '041564664c33f2a3e2cdcce21074f3d87b4cf58a18e03829f9e19834e66f7707  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
+  && /bin/bash -p /root/pal-bootstrap.sh --ref 936f6ab3521f8fd131661fa1a2ba1f9f020c492b
+```
+<!-- END GENERATED COMMANDS -->
+
+What the command does:
+
+1. It asks for the token once and stores it in a file that only root can read. The token is never a command argument.
+2. It downloads `bootstrap.sh` at the pinned commit and checks its SHA-256. If the digest is wrong, nothing runs.
+3. The launcher downloads the release payload, checks its digest, and starts the installer.
+4. The installer asks "use the default settings?". The defaults come from the node: first free VMID, storage with most space, lab network.
+5. It shows the plan. Up to this point no VM exists and the network of the node is unchanged.
+6. After you confirm, it creates the VM and the stack, waits until every service is ready, and prints how to open the dashboard.
+
+A run without questions, with an inventory file, is in the guide (chapter 10). The example file is [inventory.example.toml](inventory.example.toml).
+
+## What you get
+
+| Thing | What it is | Where it runs |
+|---|---|---|
+| Application VM | Debian 13 with Docker, the desktop backend, the lab console and the agent endpoint | on the Proxmox node |
+| Desktop | a Linux desktop with a browser, in a Docker container. It is not a Proxmox VM | inside the application VM |
+| Lab console | login, "Create desktop", one agent key per desktop, start, stop, reset, export, delete | inside the application VM, the only published port |
+
+The desktop runtime is [Screenbox](https://github.com/dklymentiev/screenbox) 0.16.1 at a pinned commit, with one small patch.
+The lab console is this project's own code. It stands in front of Screenbox and is the only way in.
+
+## Commands of the launcher
+
+| Command | What it does |
+|---|---|
+| (none) | guided mode: a few questions, the plan, then the installation |
+| `plan` | shows what would be done. Changes nothing |
+| `install --plan-id <id> --yes` | runs exactly the plan that was shown |
+| `status` | state of the VMs and services. Exit code 0 means healthy |
+| `diagnose` | read-only report for support |
+| `credentials` | how to log in the first time (`--reset` if the password is lost) |
+| `acceptance` | end-to-end test: agent control, human view, persistence, isolation, reset |
+| `rollback --mode last\|disposable\|purge` | preview first, then apply with the id of that preview |
+| `--simulate <dir>` | rehearsal on a simulated node. It does not touch Proxmox |
+
+Exit codes: `0` ok, `2` bad input, `3` permission or credential, `4` node not supported, `5` blocked before any change,
+`6` provisioning failed, `7` services not ready, `8` integrity check failed, `9` another installation is running,
+`10` rollback incomplete.
+
+## Safety rules of the installer
+
+- It changes only what the plan showed. A VMID, bridge or file that belongs to someone else is never touched.
+- Rerun the same command after a failure. It continues, reuses what is healthy and repairs the rest.
+- The management network of the node is never used for guests. The lab bridge is isolated, with outbound NAT only.
+- Every download is pinned and checked: launcher, payload, cloud image, upstream source, Python packages.
+- A credential is never sent to another host: the launcher follows no redirect.
+- A live run never switches to simulation by itself. Simulation needs the explicit `--simulate` option.
+- An agent key opens one desktop. The console refuses every tool call that names another desktop.
+- A desktop is built so that it cannot open connections to other desktops, to the backend, to the Docker API or to
+  the lab network. This rule is designed and fixture-tested. It is not yet shown on a real Docker host.
+
+## Status of the evidence
+
+The test report uses these words and no others:
+
+| Status | Meaning | Today |
+|---|---|---|
+| PASS (fixture) | real project code against the simulated node or the fake backend | installer engine, guided mode, lab console |
+| PASS (real services) | run against a real outside service | private download path against the GitHub API |
+| PASS (live PVE) | run on the real node | **nothing yet** |
+| PENDING | written, never executed | the real Docker stack, the launcher as root on Linux, everything on the node |
+
+An outside judge from another vendor reviewed four releases. It found defects each time.
+The records are in `docs/GAUNTLET-ROUND-1.md` to [docs/GAUNTLET-ROUND-4.md](docs/GAUNTLET-ROUND-4.md).
+Treat the code as reviewed, not as proven.
+
+## Repository layout
+
+| Path | Content |
+|---|---|
+| `bootstrap.sh` | the launcher. It only checks, downloads, verifies and starts |
+| `pal/` | the installer engine. Python standard library only: plan, install, status, diagnose, rollback, guided mode, simulator |
+| `guest/` | what runs in the application VM: setup, firewall, Compose file, systemd units, the lab console (`guest/gateway`) |
+| `lock/` | pinned upstream revisions and digests |
+| `release/` | builds the deterministic payload and writes the operator commands into the guides |
+| `releases/` | the payload and the record of the current release |
+| `tests/` | fixture tests, the fake backend, the private download test |
+| `docs/` | decisions, test report, live checklist, review records, evidence |
+
+## Development
+
+```bash
+python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway
+shellcheck -x -S style bootstrap.sh guest/*.sh tests/test_distribution.sh
+TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
+```
+
+The console tests need the packages of `guest/gateway/requirements.lock`.
+The CI workflow starts by hand only (`gh workflow run ci`), because GitHub Actions is not active for this account's private repositories at the moment.
+
+A release is two steps: `python release/release.py build`, commit and push, then `python release/release.py commands --ref <commit>`.
+The second step writes the commit and the digests into this file, the Italian guide and the checklist. Do not edit those blocks by hand.
+
+## Documents
+
+- [README.it.md](README.it.md): operator guide (Italian)
+- [docs/LIVE-CHECKLIST.it.md](docs/LIVE-CHECKLIST.it.md): checklist for the first run on the real node (Italian)
+- [docs/TEST-REPORT.md](docs/TEST-REPORT.md): what is proven, at which level, and what is pending
+- [docs/DECISIONS.md](docs/DECISIONS.md): design decisions and the isolation gaps found in the upstream runtime
+- [NOTICE.md](NOTICE.md): third-party components and licenses
+
+## License
+
+This repository is private and is not open source. Third-party components keep their own licenses.
+Screenbox is AGPL-3.0: see [NOTICE.md](NOTICE.md) for how it is used and for the one patch that the installer applies.
