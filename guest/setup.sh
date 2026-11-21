@@ -25,7 +25,8 @@ FIRST_RUN=1
 # ---- 1. outbound access (host prerequisite, checked before anything is changed) -------------
 if ! command -v docker >/dev/null 2>&1; then
   log "Checking outbound access for package downloads"
-  if ! retry 4 5 curl --fail --silent --show-error --max-time 20 --output /dev/null https://download.docker.com/linux/debian/gpg; then
+  # python3 is always in the cloud image (cloud-init needs it). curl is not: it is installed in step 2.
+  if ! retry 4 5 python3 -c "import urllib.request; urllib.request.urlopen('https://download.docker.com/linux/debian/gpg', timeout=20).read(64)"; then
     fail "no-egress: this VM cannot reach download.docker.com over HTTPS. Give the lab network an outbound route (NAT on the lab bridge) and DNS, then run install again. See README.it.md, 'Prerequisiti di rete'." 20
   fi
 fi

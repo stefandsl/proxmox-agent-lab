@@ -5,6 +5,7 @@ before the request reaches the upstream server, and independently of upstream's
 own checks. Default is deny.
 """
 
+import json
 import re
 
 DESKTOP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
@@ -28,6 +29,33 @@ MANAGE_ALLOWED = frozenset({
 PASS_METHODS = frozenset({"initialize", "ping", "tools/list", "resources/list", "resources/templates/list", "prompts/list"})
 
 
+def _names_other_desktop(actions, desktop_id, depth=0):
+    """True when a batch names any desktop other than the agent's own, at any nesting level.
+
+    The batch is a JSON text or a list. Text that is not JSON cannot be checked, so it is refused.
+    """
+    if depth > 6:
+        return True
+    if isinstance(actions, str):
+        if not actions.strip():
+            return False
+        try:
+            actions = json.loads(actions)
+        except ValueError:
+            return True
+    if isinstance(actions, dict):
+        for key, value in actions.items():
+            if key in ("desktop_id", "desktop", "target_desktop") and value != desktop_id:
+                return True
+            if key in ("actions", "steps", "params", "arguments", "args") and isinstance(value, (dict, list, str)) \
+                    and _names_other_desktop(value, desktop_id, depth + 1):
+                return True
+        return False
+    if isinstance(actions, list):
+        return any(_names_other_desktop(item, desktop_id, depth + 1) for item in actions if isinstance(item, (dict, list)))
+    return False
+
+
 def check_call(desktop_id, name, arguments):
     """Return None when the tool call is allowed, else the reason for the refusal."""
     if not isinstance(arguments, dict):
@@ -38,6 +66,8 @@ def check_call(desktop_id, name, arguments):
     if name in DESKTOP_TOOLS:
         if target != desktop_id:
             return "this key is scoped to desktop '%s'" % desktop_id
+        if name == "desktop_batch" and _names_other_desktop(arguments.get("actions"), desktop_id):
+            return "a batch may only act on desktop '%s'" % desktop_id
         return None
     if name == "desktop_manage":
         action = arguments.get("action")
@@ -59,8 +89,12 @@ def check_message(desktop_id, message):
     if method in PASS_METHODS or (isinstance(method, str) and method.startswith("notifications/")):
         return None
     if method == "tools/call":
-        params = message.get("params") or {}
-        return check_call(desktop_id, params.get("name"), params.get("arguments"))
+        params = message.get("params")
+        if not isinstance(params, dict) or not isinstance(params.get("name"), str):
+            return "invalid tools/call parameters"
+        if params.get("arguments") is not None and not isinstance(params["arguments"], dict):
+            return "tool arguments must be an object"
+        return check_call(desktop_id, params["name"], params.get("arguments"))
     return "method '%s' is not available to a scoped agent" % method
 
 

@@ -238,6 +238,31 @@ class NodeChanges(unittest.TestCase):
         self.assertIn("iface vmbr8 inet static", after)
         self.assertNotIn("# BEGIN proxmox-agent-lab lab", after)
 
+    def test_an_installation_with_a_longer_name_is_not_touched(self):
+        self.assertEqual(self.lab.install()[0], 0)
+        other = ("\n# BEGIN proxmox-agent-lab lab2 (blocco gestito dall'installer: non modificare)\nauto vmbr8\n"
+                 "iface vmbr8 inet static\n\taddress 10.99.0.1/24\n\tbridge-ports none\n# END proxmox-agent-lab lab2\n")
+        with open(self.lab.sim.interfaces_path, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write(other)
+        code, text = self.lab.rollback("purge", "--erase-user-data", "--confirm", "lab")
+        self.assertEqual(code, 0, text)
+        after = self.interfaces()
+        self.assertIn("# BEGIN proxmox-agent-lab lab2 ", after)
+        self.assertIn("# END proxmox-agent-lab lab2", after)
+        self.assertIn("iface vmbr8 inet static", after)
+        self.assertNotIn("iface vmbr1 inet static", after)
+
+    def test_a_stanza_edited_inside_the_markers_is_left_alone(self):
+        self.assertEqual(self.lab.install()[0], 0)
+        edited = self.interfaces().replace("\tbridge-ports none", "\tbridge-ports eno2")
+        self.assertNotEqual(edited, self.interfaces())
+        with open(self.lab.sim.interfaces_path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(edited)
+        code, text = self.lab.rollback("purge", "--erase-user-data", "--confirm", "lab")
+        self.assertEqual(code, 10, text)
+        self.assertEqual(self.interfaces(), edited, "a stanza someone changed is not removed")
+        self.assertFalse([o for o in self.lab.sim.ops() if o["argv"][0] == "ifdown"], "and the bridge is not taken down")
+
     def test_a_bridge_rewritten_by_an_administrator_is_left_alone(self):
         self.assertEqual(self.lab.install()[0], 0)
         text = self.interfaces()

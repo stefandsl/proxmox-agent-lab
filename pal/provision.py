@@ -384,10 +384,21 @@ class Installer:
             if args:
                 self.pve.qm("set", vmid, *args)
                 changed.append("cloud-init")
+        lab_bridge = "bridge=%s" % self.inv["network"]["bridge"]
         final = self.pve.vm_config(node, vmid) or {}
-        if "bridge=%s" % self.inv["network"]["bridge"] not in str(final.get("net0", "")).split(","):
-            raise ProvisionFailed("La VM %s non è collegata al bridge del lab %s: non viene avviata." % (label, self.inv["network"]["bridge"]),
-                                  hint="Scheda di rete attuale: %s" % final.get("net0", "assente"))
+        for key in sorted(k for k in final if re.fullmatch(r"net\d+", k)):
+            # A cloned template can bring more than one card. None may stay on another bridge.
+            card = str(final[key])
+            if lab_bridge not in card.split(","):
+                want = re.sub(r"bridge=[^,]+", lab_bridge, card) if "bridge=" in card else card + "," + lab_bridge
+                self.pve.qm("set", vmid, "--%s" % key, want)
+                changed.append("rete %s" % key)
+        final = self.pve.vm_config(node, vmid) or {}
+        cards = {k: str(v) for k, v in final.items() if re.fullmatch(r"net\d+", k)}
+        wrong = [k for k, v in cards.items() if lab_bridge not in v.split(",")]
+        if not cards or wrong:
+            raise ProvisionFailed("La VM %s non è collegata solo al bridge del lab %s: non viene avviata." % (label, self.inv["network"]["bridge"]),
+                                  hint="Schede di rete: %s" % (", ".join("%s=%s" % kv for kv in sorted(cards.items())) or "nessuna"))
         if self.pve.vm_status(node, vmid) != "running":
             self._journal("vm_start", "intent", target=str(vmid))
             self.pve.qm("start", vmid, timeout=300)

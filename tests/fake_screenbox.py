@@ -51,6 +51,8 @@ class Fake:
         self.assign = {}        # desktop -> agent
         self.calls = []
         self.create_delay = 0.3
+        self.mcp_bodies = []
+        self.session_count = 0
         self.open_targets = set()
         self.sockets = set()
 
@@ -187,8 +189,13 @@ class Fake:
         if "id" not in message:
             return web.Response(status=202)
         method = message.get("method")
+        self.mcp_bodies.append(await request.text())
         if method == "initialize":
             result = {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}}, "serverInfo": {"name": "screenbox-fake", "version": "0.16.1"}}
+            self.session_count += 1
+            body = {"jsonrpc": "2.0", "id": message["id"], "result": result}
+            return web.Response(text="event: message\ndata: %s\n\n" % json.dumps(body), content_type="text/event-stream",
+                                headers={"Mcp-Session-Id": "sess-%s-%d" % (agent, self.session_count)})
         elif method == "tools/list":
             result = {"tools": [{"name": n, "inputSchema": {"type": "object", "properties": {"desktop_id": {"type": "string"}}}} for n in TOOLS]}
         elif method == "tools/call":

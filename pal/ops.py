@@ -75,9 +75,7 @@ def rollback_id(plan):
     """Short digest of exactly what a rollback would touch. The operator passes it back to apply."""
     import hashlib
     import json
-    items = [(o["kind"], o.get("vmid"), o.get("path"), o.get("owner"), o.get("from"), o.get("to"),
-              (o.get("change") or {}).get("bridge"), (o.get("change") or {}).get("storage")) for o in plan["objects"]]
-    return hashlib.sha256(json.dumps([plan["mode"], items], sort_keys=True).encode()).hexdigest()[:12]
+    return hashlib.sha256(json.dumps([plan["mode"], plan["objects"], plan["notes"]], sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 
 def render_rollback(plan, simulated=False):
@@ -123,6 +121,16 @@ def rollback_apply(pve, inv, state, plan, erase_user_data, run_id):
                     continue
                 if obj["owner"] != "owned":
                     failures.append("VM %d non verificata come nostra: lasciata intatta (%s)" % (obj["vmid"], obj["why"]))
+                    continue
+                # Look again right before destroying: the VM must still carry this installation's identity.
+                guests = {int(g["vmid"]): g for g in pve.guests()}
+                cfg = pve.vm_config(node, obj["vmid"]) or {}
+                now = {"guests": {k: {"vmid": k, "name": g.get("name", ""), "type": g.get("type", ""), "status": g.get("status", ""),
+                                      "tags": g.get("tags", "") or "", "template": int(g.get("template", 0) or 0)} for k, g in guests.items()},
+                       "guest_details": {obj["vmid"]: {"description": cfg.get("description", ""), "smbios1": cfg.get("smbios1", "")}}}
+                owner_now, why_now = preflight.ownership({"vmid": obj["vmid"]}, now, manifest)
+                if owner_now != "owned" or guests.get(obj["vmid"], {}).get("name", "") != obj["name"]:
+                    failures.append("VM %d cambiata dopo l'anteprima: lasciata intatta (%s)" % (obj["vmid"], why_now or "nome diverso"))
                     continue
                 state.journal(run_id, "vm_destroy", "intent", target=str(obj["vmid"]))
                 if pve.vm_status(node, obj["vmid"]) == "running":

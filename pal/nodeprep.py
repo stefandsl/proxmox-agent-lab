@@ -8,6 +8,7 @@ existing interfaces of the node are never touched: the installer adds one
 marked block to /etc/network/interfaces and brings up only the new bridge.
 """
 
+import hashlib
 import ipaddress
 import os
 import re
@@ -142,10 +143,11 @@ def create_bridge(pve, inv, state, manifest, journal):
         fh.write(helper_script(inv))
     os.chmod(helper, 0o755)
     manifest["node_changes"] = [c for c in manifest.get("node_changes", []) if c.get("kind") != "bridge"]
+    block = bridge_block(inv, helper)
     manifest["node_changes"].append({"kind": "bridge", "bridge": net["bridge"], "interfaces": path, "helper": helper, "backup": backup,
-                                     "deployment": inv["deployment"]})
+                                     "deployment": inv["deployment"], "block_sha256": hashlib.sha256(block.strip().encode()).hexdigest()})
     state.save(manifest)
-    replace_file(path, original.rstrip("\n") + "\n\n" + bridge_block(inv, helper))
+    replace_file(path, original.rstrip("\n") + "\n\n" + block)
     res = runner.run(["ifup", net["bridge"]], timeout=60)
     live = {n["iface"]: n for n in pve.networks(inv["node"])}
     ok = res.ok and net["bridge"] in live and str(live[net["bridge"]].get("address", "")) == net["gateway"]
@@ -170,8 +172,12 @@ def remove_bridge(pve, change):
     try:
         with open(path, "r", encoding="utf-8") as fh:
             text = fh.read()
-        block = re.search(r"\n*%s\n(.*?)%s\n?" % (re.escape(begin), re.escape(end)), text, re.S)
-        if block is None or not re.search(r"^iface %s\b" % re.escape(change["bridge"]), block.group(1), re.M):
+        # Whole lines only ("lab" must not match "lab2"), and the text between them must be byte for byte
+        # what this installation wrote. Anything else means someone changed it: hands off.
+        block = re.search(r"(?:\n*)(^%s$\n.*?^%s$)\n?" % (re.escape(begin), re.escape(end)), text, re.S | re.M)
+        same = block is not None and block.group(1).count("# BEGIN proxmox-agent-lab") == 1 and (
+            not change.get("block_sha256") or hashlib.sha256(block.group(1).strip().encode()).hexdigest() == change["block_sha256"])
+        if not same:
             # The stanza is no longer the one this installation wrote. Leave the interface and the file alone.
             return ("il blocco di rete di questa installazione non è più in %s (file riscritto, per esempio dalla GUI): "
                     "il bridge %s non è stato toccato, rimuoverlo a mano se non serve" % (path, change["bridge"]))

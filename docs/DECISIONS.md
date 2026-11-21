@@ -81,7 +81,30 @@ in the tests and in this document.
 `--simulate DIR` runs the same engine against a simulated node. It is explicit, prints a banner, writes its state
 under DIR, and a live run refuses a state directory created by a simulation. It is also a rehearsal tool for the operator.
 
-## D10. Not done, on purpose
+## D10. Tools used to study the upstream
+
+- **Source reading** did the main work: Screenbox is open source, and both reverse-engineering skills say to read
+  the source when the question is about source.
+- **craft-anything 0.6.1** (`js-app-map`, deep mode) mapped the browser side of the upstream dashboard: 66 source
+  files, 6 network endpoints, coverage partial (62 of 78 examined), evidence id `ev_283a5632a98f61f7...`.
+  Derived fact used in the design: the dashboard pages use root-absolute paths (`/api/...`, `/ws/events`,
+  `/vnc/<id>`, `/novnc/...`), so the console must serve them at the same paths and cannot move them under a prefix.
+  Cross-checked with a text search of the same files (observed).
+- **REA (reverse-engineer-anything)** was loaded and not run: no claim in this project depended on a shipped binary.
+  Its evidence discipline (observed, derived, inferred; state what was not searched) is used in this file and in the test report.
+- Both tools can record a live web application. That would have been the right use on a running Screenbox.
+  It was not possible: no Docker host was available.
+
+## D11. Changes made because of the outside review
+
+See `docs/GAUNTLET-ROUND-1.md`. The ones that changed the design:
+
+- The firewall unit starts before Docker and Docker requires it. If the rules cannot be installed, no container starts.
+- Rollback is two steps. `--apply` needs the id printed by the preview, so nothing is removed that the operator did not see.
+- The console checks the raw request path and refuses to forward anything without an operator session, whatever route matched.
+- A VM is started only when its network card is on the lab bridge.
+
+## D12. Not done, on purpose
 
 - LXC profile: not implemented.
 - Browser access to full-desktop VMs (Guacamole): not implemented. The clone path is implemented and fixture-tested.

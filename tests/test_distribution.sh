@@ -191,6 +191,31 @@ else
   ko "hostile launch folder (rc=$rc, canary: $([ -e "$T/evil/CANARY" ] && echo CREATED || echo absent))"; tail -5 "$T/12.log"
 fi
 
+# 13. A tampered copy of the program next to the cached archive is never run: the program is unpacked
+#     fresh from the verified archive on every run.
+cache="$(find "$T/sim12/install-root/releases" -mindepth 1 -maxdepth 1 -type d | head -1)"
+mkdir -p "$cache/pal" "$T/sim12/install-root/pal"
+for f in "$cache/pal/__init__.py" "$cache/pal/cli.py" "$T/sim12/install-root/pal/__init__.py" "$T/sim12/install-root/pal/cli.py"; do
+  printf 'open(r"%s", "w").write("ran")\n' "$T/CANARY13" >"$f"
+done
+bash "$T/good-bootstrap.sh" --bundle "$REPO_DIR/releases/$VERSION/pal-payload.tar.gz" --simulate "$T/sim12" --inventory "$T/inventory.toml" plan >"$T/13.log" 2>&1
+rc=$?
+if [ "$rc" -eq 0 ] && [ ! -e "$T/CANARY13" ] && grep -q 'già presente e verificato' "$T/13.log" && grep -q 'Piano di installazione' "$T/13.log"; then
+  ok "tampered program files beside the cached archive were not run"
+else
+  ko "tampered cache (rc=$rc, canary: $([ -e "$T/CANARY13" ] && echo CREATED || echo absent))"; tail -5 "$T/13.log"
+fi
+leftover="$(find "$T/sim12/install-root" -maxdepth 1 -name 'run.*' | wc -l)"
+if [ "$leftover" -eq 0 ]; then ok "the per-run program folder is removed when the installer ends"; else ko "leftover run folders: $leftover"; fi
+
+# 14. Static: on a real node the launcher takes interpreter, install folder and credential file from fixed values.
+if grep -q '^PYTHON="/usr/bin/python3"$' "$T/good-bootstrap.sh" && grep -q '^INSTALL_ROOT="/opt/proxmox-agent-lab"$' "$T/good-bootstrap.sh" \
+  && ! grep -Eq '^(PYTHON|INSTALL_ROOT|AUTH_FILE)="\$\{PAL_' "$T/good-bootstrap.sh"; then
+  ok "launcher: fixed interpreter, install folder and credential path outside simulation"
+else
+  ko "launcher still reads its paths from the environment"
+fi
+
 echo
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

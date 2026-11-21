@@ -461,6 +461,46 @@ class AgentScope(Base):
         self.assertEqual(len(self.stack.fake.calls), before)
         self.assertGreaterEqual(len(names), 20)
 
+    def post_mcp(self, key, body, session=None):
+        headers = {"Content-Type": "application/json", "X-API-Key": key, "Accept": "application/json, text/event-stream"}
+        if session:
+            headers["Mcp-Session-Id"] = session
+        req = urllib.request.Request(self.stack.base + "/mcp", method="POST", data=body if isinstance(body, bytes) else json.dumps(body).encode(), headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                return resp.status, resp.read().decode()
+        except urllib.error.HTTPError as err:
+            return err.code, err.read().decode()
+
+    def test_a_session_belongs_to_the_key_that_opened_it(self):
+        self.assertTrue(self.a.session_id and self.b.session_id, "the backend hands out session ids")
+        call = {"jsonrpc": "2.0", "id": 9, "method": "tools/list"}
+        self.assertEqual(self.post_mcp(self.key_a, call, self.a.session_id)[0], 200)
+        before = len(self.stack.fake.mcp_bodies)
+        self.assertEqual(self.post_mcp(self.key_b, call, self.a.session_id)[0], 404, "B cannot ride on A's session")
+        self.assertEqual(self.post_mcp(self.key_a, call, "sess-made-up")[0], 404)
+        for method in ("GET", "DELETE"):
+            req = urllib.request.Request(self.stack.base + "/mcp", method=method, headers={"X-API-Key": self.key_b, "Mcp-Session-Id": self.a.session_id})
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req, timeout=20)
+            self.assertEqual(ctx.exception.code, 404, method)
+        self.assertEqual(len(self.stack.fake.mcp_bodies), before, "nothing with a foreign session reached the backend")
+
+    def test_malformed_and_ambiguous_requests_are_refused_before_the_backend(self):
+        before = len(self.stack.fake.mcp_bodies)
+        duplicate = b'{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "desktop_shell", ' \
+                    b'"arguments": {"desktop_id": "desk-b", "command": "id", "desktop_id": "desk-a"}}}'
+        self.assertEqual(self.post_mcp(self.key_b, duplicate)[0], 400, "a repeated key is refused: parsers disagree on which copy wins")
+        for params in ("text", ["a"], 5, {"name": 7}, {"name": "desktop_shell", "arguments": "desk-a"}, {"name": "desktop_shell", "arguments": ["desk-a"]}):
+            status, raw = self.post_mcp(self.key_b, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+            self.assertEqual(status, 403, "params %r -> %s %s" % (params, status, raw[:80]))
+        self.assertEqual(self.post_mcp(self.key_b, b"not json")[0], 400)
+        self.assertEqual(len(self.stack.fake.mcp_bodies), before)
+        spaced = b'{ "jsonrpc":"2.0",  "id":3, "method":"tools/call", "params":{"name":"desktop_shell","arguments":{"desktop_id":"desk-b","command":"echo ok"}} }'
+        self.assertEqual(self.post_mcp(self.key_b, spaced)[0], 200)
+        self.assertEqual(json.loads(self.stack.fake.mcp_bodies[-1])["params"]["arguments"]["desktop_id"], "desk-b")
+        self.assertNotIn("  ", self.stack.fake.mcp_bodies[-1], "the backend gets the checked encoding, not the caller's bytes")
+
     def test_only_agent_keys_open_the_agent_endpoint(self):
         for key in (None, "not-a-key", TOKEN):
             with self.assertRaises(McpError) as ctx:
@@ -696,6 +736,17 @@ class PolicyUnit(unittest.TestCase):
         self.assertIsNone(policy.check_message("a", {"method": "notifications/initialized"}))
         self.assertEqual(policy.check_payload("a", [])[0], False)
         self.assertEqual(policy.check_payload("a", "junk")[0], False)
+
+    def test_a_batch_cannot_name_another_desktop_at_any_depth(self):
+        def batch(actions):
+            return policy.check_call("a", "desktop_batch", {"desktop_id": "a", "actions": actions})
+        self.assertIsNone(batch('[{"action": "click", "x": 1, "y": 2}, {"action": "type", "text": "hi"}]'))
+        self.assertIsNone(batch([{"action": "key", "keys": "Return"}]))
+        self.assertIsNone(batch(""))
+        self.assertIsNotNone(batch('[{"action": "shell", "desktop_id": "b", "command": "id"}]'))
+        self.assertIsNotNone(batch([{"action": "x", "params": {"desktop_id": "b"}}]))
+        self.assertIsNotNone(batch([{"action": "batch", "actions": json.dumps([{"desktop_id": "b"}])}]))
+        self.assertIsNotNone(batch("not json at all"))
 
 
 if __name__ == "__main__":

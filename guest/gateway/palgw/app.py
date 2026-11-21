@@ -79,6 +79,8 @@ class Gateway:
         self.exports_dir = os.path.join(config.data_dir, "exports")
         os.makedirs(self.exports_dir, exist_ok=True)
         self.jobs = {}
+        self.mcp_sessions = {}
+        self._config_ok = False
         self.failures = {}
         self.locks = {}
         self._reconcile_task = None
@@ -113,8 +115,10 @@ class Gateway:
                 with open(tmp, "w", encoding="utf-8") as fh:
                     json.dump(merged, fh, indent=2)
                 os.replace(tmp, path)
+            self._config_ok = True
         except (OSError, ValueError):
-            pass
+            # The data volume may not be writable yet on a cold start. The reconcile loop tries again.
+            self._config_ok = False
 
     # ---------------------------------------------------------------- lifecycle
     async def ensure_identity(self, desktop_id, label="", new_key=False):
@@ -149,6 +153,8 @@ class Gateway:
 
     async def _reconcile_loop(self):
         while True:
+            if not self._config_ok:
+                self.ensure_upstream_config()
             try:
                 await self.reconcile()
             except (UpstreamError, aiohttp.ClientError, asyncio.TimeoutError):
@@ -656,16 +662,23 @@ async def proxy_mcp(request):
     if desktop_id is None:
         await asyncio.sleep(0.3)
         return json_error(401, "Unknown or missing agent key.")
-    hdrs = {k: v for k, v in request.headers.items() if k.lower() in ("content-type", "accept", "mcp-session-id", "mcp-protocol-version", "last-event-id")}
+    hdrs = {k: v for k, v in request.headers.items() if k.lower() in ("accept", "mcp-session-id", "mcp-protocol-version", "last-event-id")}
     hdrs["X-API-Key"] = key
+    # A session id belongs to the key that opened it. An id this console did not hand to this desktop is
+    # answered like an expired session (404): the client starts a new one. It is never forwarded.
+    session_id = request.headers.get("Mcp-Session-Id")
+    if session_id is not None and g.mcp_sessions.get(session_id) != desktop_id:
+        return json_error(404, "Unknown session. Initialize again.")
     body = None
     listing = False
     if request.method == "POST":
-        body = await request.read()
         try:
-            payload = json.loads(body)
+            payload = json.loads(await request.read(), object_pairs_hook=_no_duplicate_keys)
         except ValueError:
-            return json_error(400, "Body must be JSON-RPC.")
+            return json_error(400, "Body must be JSON-RPC without duplicate keys.")
+        # The backend receives exactly the bytes that were checked, never the caller's original text.
+        body = json.dumps(payload).encode("utf-8")
+        hdrs["Content-Type"] = "application/json"
         allowed, denials = policy.check_payload(desktop_id, payload)
         if not allowed:
             g.store.audit("agent:" + desktop_id, "mcp-denied", desktop_id, "; ".join(r for _, r in denials))
@@ -677,6 +690,14 @@ async def proxy_mcp(request):
         async with g.up.http.request(request.method, g.cfg.api_url + "/mcp", headers=hdrs, data=body, allow_redirects=False,
                                      timeout=aiohttp.ClientTimeout(total=None, sock_read=600)) as resp:
             passthrough = {k: v for k, v in resp.headers.items() if k.lower() in ("content-type", "mcp-session-id", "cache-control")}
+            issued = resp.headers.get("Mcp-Session-Id")
+            if issued:
+                if len(g.mcp_sessions) > 4000:
+                    for stale in list(g.mcp_sessions)[:2000]:
+                        g.mcp_sessions.pop(stale, None)
+                g.mcp_sessions[issued] = desktop_id
+            if request.method == "DELETE" and session_id:
+                g.mcp_sessions.pop(session_id, None)
             if listing and resp.status == 200:
                 return web.Response(status=200, body=_filter_listing(await resp.read(), resp.headers.get("Content-Type", "")), headers=passthrough)
             out = web.StreamResponse(status=resp.status, headers=passthrough)
@@ -687,6 +708,16 @@ async def proxy_mcp(request):
             return out
     except (aiohttp.ClientError, asyncio.TimeoutError):
         return json_error(502, "Agent backend unreachable.")
+
+
+def _no_duplicate_keys(pairs):
+    """JSON object builder that refuses a repeated key. Parsers disagree on which copy wins."""
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError("duplicate key %r" % key)
+        out[key] = value
+    return out
 
 
 def _filter_listing(raw, content_type):

@@ -25,9 +25,11 @@ EXIT_INTEGRITY=8
 
 REF=""
 BUNDLE=""
-AUTH_FILE="${PAL_AUTH_FILE:-/root/.config/pal/github.curlrc}"
-INSTALL_ROOT="${PAL_INSTALL_ROOT:-/opt/proxmox-agent-lab}"
-PYTHON="${PAL_PYTHON:-python3}"
+# Fixed on a real node. The environment cannot change them: a variable inherited from another user must
+# never choose the interpreter, the install folder or the credential file of a root installer.
+AUTH_FILE="/root/.config/pal/github.curlrc"
+INSTALL_ROOT="/opt/proxmox-agent-lab"
+PYTHON="/usr/bin/python3"
 SIMULATE=""
 ENGINE_ARGS=()
 
@@ -107,22 +109,39 @@ fi
 
 # ---- node preflight (read only) ---------------------------------------------
 need() { command -v "$1" >/dev/null 2>&1 || die "$EXIT_UNSUPPORTED" "Comando richiesto assente sul nodo: $1"; }
-for tool in curl sha256sum tar mktemp ssh scp ssh-keygen "$PYTHON"; do need "$tool"; done
+if [ -z "$SIMULATE" ]; then
+  # Real node: system tools only, whatever the caller's environment says.
+  PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  export PATH
+  unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE IFS CDPATH BASH_ENV ENV
+  [ "$(id -u)" -eq 0 ] || die "$EXIT_PERMISSION" "Eseguire come root nella shell del nodo Proxmox."
+  command -v pveversion >/dev/null 2>&1 || die "$EXIT_UNSUPPORTED" "Questo host non è un nodo Proxmox VE (pveversion assente)."
+  command -v qm >/dev/null 2>&1 || die "$EXIT_UNSUPPORTED" "Comando qm assente: nodo Proxmox VE incompleto."
+  install -d -m 0755 "$INSTALL_ROOT"
+  if [ "$(stat -c %u "$INSTALL_ROOT")" != "0" ] || [ -n "$(find "$INSTALL_ROOT" -maxdepth 0 -perm /022)" ]; then
+    die "$EXIT_PERMISSION" "$INSTALL_ROOT deve appartenere a root e non essere scrivibile da altri utenti."
+  fi
+else
+  # Rehearsal on a simulated node. Only here may the environment pick the interpreter and the credential
+  # file (the tests use this). Nothing of the real installation is read or written.
+  INSTALL_ROOT="$SIMULATE/install-root"
+  PYTHON="${PAL_PYTHON:-python3}"
+  [ "$AUTH_FILE" != "/root/.config/pal/github.curlrc" ] || AUTH_FILE="${PAL_AUTH_FILE:-$AUTH_FILE}"
+  mkdir -p "$INSTALL_ROOT"
+fi
+for tool in curl sha256sum tar mktemp find ssh scp ssh-keygen "$PYTHON"; do need "$tool"; done
 # -I: isolated mode. Python ignores the current folder, the user site and PYTHON* variables.
 if ! "$PYTHON" -I -c 'import sys, tomllib; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then
   die "$EXIT_UNSUPPORTED" "Serve Python 3.11 o successivo (presente su Proxmox VE 8 e 9)."
 fi
-if [ -z "$SIMULATE" ]; then
-  [ "$(id -u)" -eq 0 ] || die "$EXIT_PERMISSION" "Eseguire come root nella shell del nodo Proxmox."
-  command -v pveversion >/dev/null 2>&1 || die "$EXIT_UNSUPPORTED" "Questo host non è un nodo Proxmox VE (pveversion assente)."
-  command -v qm >/dev/null 2>&1 || die "$EXIT_UNSUPPORTED" "Comando qm assente: nodo Proxmox VE incompleto."
-else
-  INSTALL_ROOT="$SIMULATE/install-root"
-fi
 
 # ---- obtain the payload -------------------------------------------------------
 WORK="$(mktemp -d)"
-cleanup() { rm -rf "$WORK"; }
+RUN_DIR=""
+cleanup() {
+  rm -rf "$WORK"
+  [ -z "$RUN_DIR" ] || rm -rf "$RUN_DIR"
+}
 trap cleanup EXIT
 
 check_auth_file() {
@@ -177,10 +196,12 @@ verify_sha256() {
 
 RELEASE_ID="${PAL_VERSION}+${REF:0:12}"
 [ -n "$REF" ] || RELEASE_ID="${PAL_VERSION}+bundle"
+# The release folder keeps only the payload archive. Its digest is checked on every run and the program
+# is unpacked fresh from it every time, so the code that runs is always the code that was verified.
 RELEASE_DIR="${INSTALL_ROOT}/releases/${PAL_VERSION}-${PAL_PAYLOAD_SHA256:0:12}"
 PAYLOAD="${RELEASE_DIR}/pal-payload.tar.gz"
 
-if [ -f "$PAYLOAD" ] && [ "$(sha256sum "$PAYLOAD" | cut -d' ' -f1)" = "$PAL_PAYLOAD_SHA256" ] && [ -f "$RELEASE_DIR/pal/__main__.py" ]; then
+if [ -f "$PAYLOAD" ] && [ "$(sha256sum "$PAYLOAD" | cut -d' ' -f1)" = "$PAL_PAYLOAD_SHA256" ]; then
   say "Rilascio ${PAL_VERSION} già presente e verificato: ${RELEASE_DIR}"
 else
   if [ -n "$BUNDLE" ]; then
@@ -194,15 +215,10 @@ else
   fi
   verify_sha256 "$WORK/payload.tar.gz" "$PAL_PAYLOAD_SHA256"
   say "Payload verificato (sha256 ${PAL_PAYLOAD_SHA256:0:16}...)."
-  if tar -tzf "$WORK/payload.tar.gz" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
-    die "$EXIT_INTEGRITY" "Il payload contiene percorsi non ammessi."
-  fi
-  rm -rf "$RELEASE_DIR.new"
-  mkdir -p "$RELEASE_DIR.new"
-  tar -xzf "$WORK/payload.tar.gz" -C "$RELEASE_DIR.new" --no-same-owner
-  cp "$WORK/payload.tar.gz" "$RELEASE_DIR.new/pal-payload.tar.gz"
   rm -rf "$RELEASE_DIR"
-  mv "$RELEASE_DIR.new" "$RELEASE_DIR"
+  mkdir -p "$RELEASE_DIR"
+  cp "$WORK/payload.tar.gz" "$PAYLOAD.part"
+  mv "$PAYLOAD.part" "$PAYLOAD"
   chmod -R go-w "$RELEASE_DIR"
 fi
 
@@ -210,6 +226,16 @@ if [ "$COMMAND" = "verify" ]; then
   say "Verifica completata. Rilascio: ${RELEASE_ID}"
   exit 0
 fi
+
+# ---- unpack the verified archive for this run only -----------------------------------
+if tar -tzf "$PAYLOAD" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+  die "$EXIT_INTEGRITY" "Il payload contiene percorsi non ammessi."
+fi
+find "$INSTALL_ROOT" -maxdepth 1 -name 'run.*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
+RUN_DIR="$(mktemp -d "$INSTALL_ROOT/run.XXXXXXXX")"
+chmod 700 "$RUN_DIR"
+tar -xzf "$PAYLOAD" -C "$RUN_DIR" --no-same-owner
+[ -f "$RUN_DIR/pal/cli.py" ] || die "$EXIT_INTEGRITY" "Il payload verificato non contiene il programma di installazione."
 
 # ---- hand over to the installer -------------------------------------------------
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
@@ -220,10 +246,15 @@ ENTRY="bash $SELF"
 export PAL_ENTRY="$ENTRY"
 export PAL_RELEASE="$RELEASE_ID"
 export PAL_PAYLOAD="$PAYLOAD"
-export PAL_LOCK="$RELEASE_DIR/lock/upstream.lock.json"
-trap - EXIT
-cleanup
-# Only the verified release folder is on the import path. The launch folder is never searched.
+export PAL_LOCK="$RUN_DIR/lock/upstream.lock.json"
+# Only the folder unpacked a moment ago from the verified archive is on the import path.
+# The launch folder is never searched. The folder is removed when the installer ends.
 cd /
-exec "$PYTHON" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from pal.cli import main; sys.exit(main(sys.argv[2:]))' \
-  "$RELEASE_DIR" "${ENGINE_ARGS[@]}" "$COMMAND" "$@"
+set +e
+"$PYTHON" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from pal.cli import main; sys.exit(main(sys.argv[2:]))' \
+  "$RUN_DIR" "${ENGINE_ARGS[@]}" "$COMMAND" "$@"
+rc=$?
+set -e
+cleanup
+trap - EXIT
+exit "$rc"

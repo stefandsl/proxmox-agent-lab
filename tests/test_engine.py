@@ -621,6 +621,33 @@ class ReviewRegressions(unittest.TestCase):
         net_set = [i for i, o in enumerate(ops) if o[1] == "set" and "--net0" in o][0]
         self.assertLess(net_set, verbs.index("start"), "the bridge is changed before the VM starts")
 
+    def test_every_network_card_of_a_clone_moves_to_the_lab_bridge(self):
+        lab = Lab()
+        self.addCleanup(lab.close)
+        with open(lab.inventory) as fh:
+            head = fh.read().split("[image]")[0]
+        with open(lab.inventory, "w") as fh:
+            fh.write(head + "[image]\ntemplate_vmid = 9000\n")
+        lab.edit(lambda s: s["vms"].update({"9000": {"config": {"name": "tmpl", "net0": "virtio=AA:BB:CC:00:00:01,bridge=vmbr0",
+                                                               "net1": "virtio=AA:BB:CC:00:00:02,bridge=vmbr0,firewall=1",
+                                                               "scsi0": "local-lvm:base-9000-disk-0,size=3G"},
+                                                     "status": "stopped", "type": "qemu", "template": 1}}))
+        code, text = lab.install()
+        self.assertEqual(code, 0, text)
+        cfg = lab.state()["vms"]["9100"]["config"]
+        self.assertEqual(cfg["net0"], "virtio=AA:BB:CC:00:00:01,bridge=vmbr1")
+        self.assertEqual(cfg["net1"], "virtio=AA:BB:CC:00:00:02,bridge=vmbr1,firewall=1", "a second card does not stay on the management bridge")
+
+    def test_rollback_preview_id_covers_what_the_operator_read(self):
+        from pal import ops
+        base = {"mode": "disposable", "notes": [], "objects": [{"kind": "vm", "vmid": 9190, "name": "pal-diag", "role": "diagnostic",
+                                                                "owner": "owned", "why": "", "user_data": False, "reason": "x", "status": "running"}]}
+        other = {"mode": "disposable", "notes": [], "objects": [dict(base["objects"][0], name="someone-elses-vm")]}
+        stopped = {"mode": "disposable", "notes": [], "objects": [dict(base["objects"][0], status="stopped")]}
+        self.assertNotEqual(ops.rollback_id(base), ops.rollback_id(other))
+        self.assertNotEqual(ops.rollback_id(base), ops.rollback_id(stopped))
+        self.assertEqual(ops.rollback_id(base), ops.rollback_id(dict(base)))
+
     def test_a_vm_on_the_wrong_bridge_is_never_started(self):
         lab = Lab()
         self.addCleanup(lab.close)
