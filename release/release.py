@@ -193,7 +193,12 @@ def cmd_commands(args):
         with open(readme, encoding="utf-8") as fh:
             text = fh.read()
         if BEGIN in text and END in text:
+            previous = re.search(r"commit `([0-9a-f]{40})`", text[text.index(BEGIN):text.index(END)])
             text = text[:text.index(BEGIN)] + block + text[text.index(END) + len(END):]
+            # Every example in the guide carries the real commit, so the operator never has to fill it in.
+            text = text.replace("--ref COMMIT", "--ref %s" % ref)
+            if previous and previous.group(1) != ref:
+                text = text.replace(previous.group(1), ref)
             with open(readme, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
             print("README.it.md updated.")

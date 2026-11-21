@@ -1,4 +1,4 @@
-# Test report - release 0.1.0, before the live run
+# Test report - release 0.1.1, before the live run
 
 Statuses used, and nothing else:
 
@@ -14,19 +14,22 @@ Statuses used, and nothing else:
 
 | Area | Status | Count |
 |---|---|---|
-| Installer engine on the simulated node | PASS (fixture) | 55 tests |
-| Guided mode and node changes on the simulated node | PASS (fixture) | 17 tests |
-| Lab console against the fake backend | PASS (fixture) | 34 tests |
-| Private download path against the real private repository | PASS (real services: GitHub API) | 15 checks |
+| Installer engine on the simulated node | PASS (fixture) | 57 tests |
+| Guided mode and node changes on the simulated node | PASS (fixture) | 19 tests |
+| Lab console against the fake backend | PASS (fixture) | 37 tests |
+| Private download path against the real private repository | PASS (real services: GitHub API) | 18 checks |
 | Shell lint (ShellCheck 0.11.0, style level) | PASS (real tool) | 10 scripts and 1 generated script, 0 findings |
 | Compose file (`docker compose config`) | PASS (real tool, no daemon) | 1 file |
 | Outside review, round 1 (different vendor) | 37 findings: 35 fixed, 1 accepted as a limit, 1 not a defect | `docs/GAUNTLET-ROUND-1.md` |
+| Outside review, round 2 | 2 round 1 fixes judged not closed, 6 new findings (2 blockers): all fixed in 0.1.1 | `docs/GAUNTLET-ROUND-2.md` |
+| Outside review, round 3 (last allowed) | see `docs/GAUNTLET-ROUND-3.md` | |
 | Real stack: Screenbox + console in Docker | **PENDING** | job `real-services`, never run |
 | Anything on a real Proxmox node | **PENDING** | live run |
 
-Release: version 0.1.0, commit `f414462bd13dbfe255d00e57e2b128332f2c4ee0`.
-Launcher SHA-256 `3e43658ae74567d3413ade51631789be0037ef53817d45b868df672d2d03957c`.
-Payload SHA-256 `0b7a1f44b4f4bebe5db7b179b7ad5d0ed7a9803aeac6df8dec06456d1fd70613` (50 files). Source: `releases/0.1.0/RELEASE.json`.
+Release: version 0.1.1, commit `a7ec676e436257c627eff01152c09c282ed6bd07`.
+Launcher SHA-256 `055dea34c84492db21cb6e5d6148a0a453c2696217238c71b492b9ffd69657be`.
+Payload SHA-256 `ee4838908583ddcbdd93aadf0be5af7c75755ac6b6e69bb7e73275fbb90a7f2a` (50 files). Source: `releases/0.1.1/RELEASE.json`.
+Release 0.1.0 (commit `f414462b`) is superseded: it has the defects listed in round 2. Do not install it.
 
 **Why real services are pending.** Two independent ways to run Docker were closed when this was written.
 (1) GitHub Actions does not start jobs on private repositories of this account: *"recent account payments have failed
@@ -44,7 +47,7 @@ TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 
 ## 1. Private installation path - PASS (real services: GitHub API)
 
-Evidence: `docs/evidence/distribution-0.1.0.txt`. The GitHub side is real: private repository, real token, real HTTP
+Evidence: `docs/evidence/distribution-0.1.1.txt`. The GitHub side is real: private repository, real token, real HTTP
 answers. The node is simulated. "Nothing executed" means two things were checked: no banner of the release program in
 the output, and the release folder was never created.
 
@@ -64,9 +67,13 @@ the output, and the release folder was never created.
 | The launcher text contains no redirect-following option on a request with the credential | PASS (static check) |
 | The token is in no file the test produced (searched with a pattern file, the credential file excluded) | PASS |
 | Hostile launch folder: planted `tomllib.py`, `json.py` and `pal/` are not imported | PASS |
+| Tampered program files beside the cached archive are not run (the program is unpacked fresh each run) | PASS |
+| The per-run program folder is removed when the installer ends | PASS |
+| Outside simulation the launcher text takes interpreter, install folder and credential path from fixed values | PASS (static check) |
 
 Not covered: a real redirect from GitHub (the launcher refuses all redirects, so a redirect is a failed download);
-the hidden token prompt of the single guided command (typed input cannot be driven by this test).
+the hidden token prompt of the single guided command (typed input cannot be driven by this test);
+the real-node branch of the launcher (root check, `PATH` reset, ownership check of the install folder): it needs a Proxmox node.
 
 ## 2. Host protection - PASS (fixture)
 
@@ -91,8 +98,10 @@ create exactly one VM. A VMID taken by someone else between the plan and the cre
 - Drift: a stopped VM is repaired, a deleted VM is recreated and reported.
 - Another host answering on the VM address is rejected before any file is transferred.
 - Corrupt cloud image, corrupt upstream source, file altered in transit: exit 8 each.
-- A clone leaves the template's bridge before it boots. A VM that is not on the lab bridge is never started.
-- Rollback is two steps: a preview with an id, then apply with that id. A changed list is refused.
+- A clone leaves the template's bridge before it boots, with every network card it has. A VM with any card off the lab
+  bridge is never started.
+- Rollback is two steps: a preview with an id, then apply with that id. The id is a digest of everything shown.
+  A changed list is refused.
   `disposable` removes only the diagnostic VM and leaves a foreign VM running. `last` refuses to erase user data
   without the flag. `purge` needs the confirmation and keeps manifest and journal. A VM that lost the installer's
   identity is left alone with its snippet (exit 10). `last` after an upgrade returns to the previous release.
@@ -113,6 +122,9 @@ It does not prove that real `qm`, `pvesh` and `pvesm` accept those command lines
 - The upstream admin cookie never reaches the browser. Public share links are refused.
 - A desktop created outside the console is adopted and assigned to its own agent.
 - The operator session, the desktop mapping and the agent key survive a console restart.
+- A session id of the agent endpoint works only with the key it was issued to (POST, GET, DELETE). Repeated JSON keys
+  and malformed parameters are refused before the backend. The backend receives the checked encoding. A batch
+  cannot name another desktop at any depth.
 
 **Browser, by hand, on the fake backend: PASS (fixture).** Login, forced password change, create with progress, key
 dialog, card labelled "Desktop in container Docker ... Non è una VM Proxmox", viewer page, 375 px width, light and
@@ -162,8 +174,8 @@ treat desktop isolation as designed, not as shown. The probes cover the listed a
 Stock node: three confirmations and no other question, then bridge, snippets, VM and stack. Existing bridge reused
 with no node change. Cancel changes nothing. Declining the plan writes only the inventory. Advanced answers honoured.
 Pending network changes block the bridge. A failed `ifup` restores `/etc/network/interfaces` byte for byte.
-A second install does not touch the node. `purge` removes only this installation's block, leaves a stanza an
-administrator rewrote, and takes back only the `snippets` setting. A rehearsal never uses the real inventory path.
+A second install does not touch the node. `purge` removes only this installation's block (also when another installation's name starts the same way), leaves a
+stanza that was rewritten or edited, and takes back only the `snippets` setting. A rehearsal never uses the real inventory path.
 The generated helper passes ShellCheck and stops on the first failed rule.
 
 Not proven: real `ifup` with ifupdown2, the NAT and isolation rules on a real node, working egress for guests.
@@ -181,6 +193,9 @@ Not proven: real `ifup` with ifupdown2, the NAT and isolation rules on a real no
 7. `desktop_chrome` `click` and `eval`, and dashboard input of type `type`, behave as the acceptance script uses them.
 8. A new desktop shows a screen within 120 seconds on the lab hardware.
 9. `ifup` of a new stanza with a `post-up` helper works on the node. Docker starts only after `pal-firewall`.
+10. The backend hands out session ids in a response header, or none at all. A client that sends a session id the
+    console has not seen (for example after a console restart) gets 404 and must initialize again.
+11. The Debian cloud image has `python3` before any package is installed (the egress check uses it).
 
 ## 10. Optional profiles
 

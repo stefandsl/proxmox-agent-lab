@@ -1,7 +1,7 @@
-# Private distribution test - 2026-11-21T01:47Z
+# Private distribution test - 2026-11-21T02:25Z
 # Host: development PC (Git Bash). Repository: stefandsl/proxmox-agent-lab (PRIVATE). GitHub API: real. Proxmox node: simulated.
-release 0.1.0  ref f414462bd13dbfe255d00e57e2b128332f2c4ee0
-launcher sha256 3e43658ae74567d3413ade51631789be0037ef53817d45b868df672d2d03957c
+release 0.1.1  ref a7ec676e436257c627eff01152c09c282ed6bd07
+launcher sha256 055dea34c84492db21cb6e5d6148a0a453c2696217238c71b492b9ffd69657be
 PASS  published plan command: authenticated download, digest verified, plan printed
 PASS  downloaded launcher digest equals the published digest
 PASS  launcher verified the payload digest before unpacking
@@ -17,5 +17,8 @@ PASS  credential file with extra curl options: refused (exit 3)
 PASS  launcher never follows a redirect on an authenticated request
 PASS  token found in no log and in no file produced by the test (credential file excluded)
 PASS  hostile launch folder: planted Python modules were not imported, the verified release ran
+PASS  tampered program files beside the cached archive were not run
+PASS  the per-run program folder is removed when the installer ends
+PASS  launcher: fixed interpreter, install folder and credential path outside simulation
 
-RESULT pass=15 fail=0
+RESULT pass=18 fail=0
