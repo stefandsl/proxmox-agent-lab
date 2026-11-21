@@ -216,6 +216,15 @@ else
   ko "launcher still reads its paths from the environment"
 fi
 
+# 15. Static: the launcher hashes and unpacks one private copy of the archive, and root never takes tools from the environment.
+# shellcheck disable=SC2016 # the dollar signs are literal text to find in the launcher
+if grep -q 'verify_sha256 "$RUN_DIR/payload.tar.gz"' "$T/good-bootstrap.sh" && grep -q 'tar -xzf "$RUN_DIR/payload.tar.gz"' "$T/good-bootstrap.sh" \
+  && [ "$(grep -c 'unset PYTHONPATH' "$T/good-bootstrap.sh")" -eq 2 ]; then
+  ok "launcher: the copy that is hashed is the copy that is unpacked; root rehearsal uses fixed tools too"
+else
+  ko "launcher hash-then-use or root rehearsal hardening missing"
+fi
+
 echo
 echo "RESULT pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

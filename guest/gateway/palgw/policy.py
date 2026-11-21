@@ -29,6 +29,32 @@ MANAGE_ALLOWED = frozenset({
 PASS_METHODS = frozenset({"initialize", "ping", "tools/list", "resources/list", "resources/templates/list", "prompts/list"})
 
 
+def no_duplicate_keys(pairs):
+    """JSON object builder that refuses a repeated key. Parsers disagree on which copy wins."""
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError("duplicate key %r" % key)
+        out[key] = value
+    return out
+
+
+def canonical(payload):
+    """Return the payload with every batch written in one unambiguous encoding.
+
+    A batch may arrive as JSON text inside the arguments. The text that was checked is replaced by a fresh
+    encoding of the parsed value, so the backend cannot read it differently from the policy.
+    """
+    for message in (payload if isinstance(payload, list) else [payload]):
+        if not isinstance(message, dict) or message.get("method") != "tools/call":
+            continue
+        params = message.get("params")
+        args = params.get("arguments") if isinstance(params, dict) else None
+        if isinstance(args, dict) and params.get("name") == "desktop_batch" and isinstance(args.get("actions"), str) and args["actions"].strip():
+            args["actions"] = json.dumps(json.loads(args["actions"], object_pairs_hook=no_duplicate_keys))
+    return payload
+
+
 def _names_other_desktop(actions, desktop_id, depth=0):
     """True when a batch names any desktop other than the agent's own, at any nesting level.
 
@@ -40,7 +66,7 @@ def _names_other_desktop(actions, desktop_id, depth=0):
         if not actions.strip():
             return False
         try:
-            actions = json.loads(actions)
+            actions = json.loads(actions, object_pairs_hook=no_duplicate_keys)
         except ValueError:
             return True
     if isinstance(actions, dict):
@@ -58,6 +84,8 @@ def _names_other_desktop(actions, desktop_id, depth=0):
 
 def check_call(desktop_id, name, arguments):
     """Return None when the tool call is allowed, else the reason for the refusal."""
+    if not isinstance(name, str):
+        return "invalid tool name"
     if not isinstance(arguments, dict):
         arguments = {}
     target = arguments.get("desktop_id")
@@ -71,7 +99,7 @@ def check_call(desktop_id, name, arguments):
         return None
     if name == "desktop_manage":
         action = arguments.get("action")
-        if action not in MANAGE_ALLOWED:
+        if not isinstance(action, str) or action not in MANAGE_ALLOWED:
             return "action '%s' is reserved to the lab operator" % action
         if target != desktop_id:
             return "this key is scoped to desktop '%s'" % desktop_id

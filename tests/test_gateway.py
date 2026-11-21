@@ -486,6 +486,48 @@ class AgentScope(Base):
             self.assertEqual(ctx.exception.code, 404, method)
         self.assertEqual(len(self.stack.fake.mcp_bodies), before, "nothing with a foreign session reached the backend")
 
+    def test_repeated_headers_and_rotated_keys_do_not_carry_a_session(self):
+        before = len(self.stack.fake.mcp_bodies)
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        for repeated in ("Mcp-Session-Id", "X-API-Key", "Accept"):
+            conn = http.client.HTTPConnection("127.0.0.1", self.stack.gw_port, timeout=10)
+            conn.putrequest("POST", "/mcp")
+            conn.putheader("Content-Type", "application/json")
+            conn.putheader("Content-Length", str(len(body)))
+            values = {"Mcp-Session-Id": (self.b.session_id, self.a.session_id), "X-API-Key": (self.key_b, self.key_a),
+                      "Accept": ("application/json", "text/event-stream")}[repeated]
+            if repeated != "X-API-Key":
+                conn.putheader("X-API-Key", self.key_b)
+            conn.putheader(repeated, values[0])
+            conn.putheader(repeated, values[1])
+            conn.endheaders(body.encode())
+            self.assertEqual(conn.getresponse().status, 400, "a repeated %s header is refused" % repeated)
+            conn.close()
+        self.assertEqual(len(self.stack.fake.mcp_bodies), before, "nothing reached the backend")
+        old_session = self.a.session_id
+        status, data = self.browser.json("POST", "/lab/api/desktops/desk-a/rotate-key", {})
+        self.assertEqual(status, 200)
+        call = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+        self.assertEqual(self.post_mcp(data["agent_key"], call, old_session)[0], 404, "a session does not survive a key change")
+        self.assertEqual(self.post_mcp(data["agent_key"], call)[0], 200)
+
+    def test_odd_types_and_nested_batches_are_refused_or_normalized(self):
+        before = len(self.stack.fake.mcp_bodies)
+        for params in ({"name": ["desktop_shell"], "arguments": {"desktop_id": "desk-b"}},
+                       {"name": {"x": 1}, "arguments": {}},
+                       {"name": "desktop_manage", "arguments": {"action": ["status"], "desktop_id": "desk-b"}},
+                       {"name": "desktop_manage", "arguments": {"action": {"a": 1}, "desktop_id": "desk-b"}},
+                       {"name": "desktop_batch", "arguments": {"desktop_id": "desk-b", "actions": '[{"action": "x", "desktop_id": "desk-b", "desktop_id": "desk-a"}]'}}):
+            status, raw = self.post_mcp(self.key_b, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
+            self.assertEqual(status, 403, "%r -> %s %s" % (params, status, raw[:80]))
+        self.assertEqual(len(self.stack.fake.mcp_bodies), before)
+        loose = '[ {"action":"click",   "x":1, "y":2} ]'
+        status, _ = self.post_mcp(self.key_b, {"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                                              "params": {"name": "desktop_batch", "arguments": {"desktop_id": "desk-b", "actions": loose}}})
+        self.assertEqual(status, 200)
+        sent = json.loads(self.stack.fake.mcp_bodies[-1])["params"]["arguments"]["actions"]
+        self.assertEqual(sent, '[{"action": "click", "x": 1, "y": 2}]', "the batch text is re-encoded before it is forwarded")
+
     def test_malformed_and_ambiguous_requests_are_refused_before_the_backend(self):
         before = len(self.stack.fake.mcp_bodies)
         duplicate = b'{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "desktop_shell", ' \

@@ -1,5 +1,6 @@
 """Guided mode and optional node changes, on the simulated node. Evidence level: PASS (fixture)."""
 
+import json
 import os
 import subprocess
 import sys
@@ -262,6 +263,31 @@ class NodeChanges(unittest.TestCase):
         self.assertEqual(code, 10, text)
         self.assertEqual(self.interfaces(), edited, "a stanza someone changed is not removed")
         self.assertFalse([o for o in self.lab.sim.ops() if o["argv"][0] == "ifdown"], "and the bridge is not taken down")
+
+    def test_a_bridge_without_a_recorded_digest_is_left_alone(self):
+        self.assertEqual(self.lab.install()[0], 0)
+        path = os.path.join(self.lab.dir, "state", "lab", "manifest.json")
+        with open(path) as fh:
+            manifest = json.load(fh)
+        for change in manifest["node_changes"]:
+            change.pop("block_sha256", None)
+        with open(path, "w") as fh:
+            json.dump(manifest, fh)
+        before = self.interfaces()
+        code, text = self.lab.rollback("purge", "--erase-user-data", "--confirm", "lab")
+        self.assertEqual(code, 10, text)
+        self.assertEqual(self.interfaces(), before)
+        self.assertFalse([o for o in self.lab.sim.ops() if o["argv"][0] == "ifdown"])
+
+    def test_a_helper_script_changed_after_install_is_not_deleted(self):
+        self.assertEqual(self.lab.install()[0], 0)
+        helper = os.path.join(self.lab.sim.sbin_dir, "pal-lab-net-lab")
+        with open(helper, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write("# local change by an administrator\n")
+        code, text = self.lab.rollback("purge", "--erase-user-data", "--confirm", "lab")
+        self.assertEqual(code, 10, text)
+        self.assertIn("lasciato al suo posto", text)
+        self.assertTrue(os.path.isfile(helper))
 
     def test_a_bridge_rewritten_by_an_administrator_is_left_alone(self):
         self.assertEqual(self.lab.install()[0], 0)

@@ -1,5 +1,6 @@
 """Day-two operations: rollback, status, diagnosis, credentials and the handover text."""
 
+import hashlib
 import os
 import shutil
 import time
@@ -67,6 +68,7 @@ def rollback_plan(inv, state, facts, mode):
     for item in manifest.get("files", []):
         if item.get("vmid") in vmids:
             objects.append({"kind": "file", "path": item["path"], "vmid": item["vmid"], "user_data": False, "owner": "owned",
+                            "sha256": item.get("sha256", ""),
                             "reason": "snippet cloud-init della VM %d" % item["vmid"]})
     return {"mode": mode, "objects": objects, "notes": notes, "last_run": (last or {}).get("run_id")}
 
@@ -122,19 +124,20 @@ def rollback_apply(pve, inv, state, plan, erase_user_data, run_id):
                 if obj["owner"] != "owned":
                     failures.append("VM %d non verificata come nostra: lasciata intatta (%s)" % (obj["vmid"], obj["why"]))
                     continue
-                # Look again right before destroying: the VM must still carry this installation's identity.
-                guests = {int(g["vmid"]): g for g in pve.guests()}
-                cfg = pve.vm_config(node, obj["vmid"]) or {}
-                now = {"guests": {k: {"vmid": k, "name": g.get("name", ""), "type": g.get("type", ""), "status": g.get("status", ""),
-                                      "tags": g.get("tags", "") or "", "template": int(g.get("template", 0) or 0)} for k, g in guests.items()},
-                       "guest_details": {obj["vmid"]: {"description": cfg.get("description", ""), "smbios1": cfg.get("smbios1", "")}}}
-                owner_now, why_now = preflight.ownership({"vmid": obj["vmid"]}, now, manifest)
-                if owner_now != "owned" or guests.get(obj["vmid"], {}).get("name", "") != obj["name"]:
-                    failures.append("VM %d cambiata dopo l'anteprima: lasciata intatta (%s)" % (obj["vmid"], why_now or "nome diverso"))
+                # Look again before touching it: the VM must still carry this installation's identity.
+                problem = _not_ours_anymore(pve, node, obj, manifest)
+                if problem:
+                    failures.append(problem)
                     continue
                 state.journal(run_id, "vm_destroy", "intent", target=str(obj["vmid"]))
                 if pve.vm_status(node, obj["vmid"]) == "running":
                     pve.qm("stop", obj["vmid"], timeout=180)
+                    # Stopping takes time. Check once more, immediately before the destroy.
+                    problem = _not_ours_anymore(pve, node, obj, manifest)
+                    if problem:
+                        failures.append(problem)
+                        state.journal(run_id, "vm_destroy", "abandoned", target=str(obj["vmid"]), note="identity changed")
+                        continue
                 pve.qm("destroy", obj["vmid"], "--purge", 1, timeout=600)
                 state.journal(run_id, "vm_destroy", "done", target=str(obj["vmid"]))
                 vm_gone.add(obj["vmid"])
@@ -145,6 +148,11 @@ def rollback_apply(pve, inv, state, plan, erase_user_data, run_id):
                 if obj.get("vmid") not in vm_gone:
                     continue  # its VM is still there: the snippet stays with it
                 if os.path.isfile(obj["path"]):
+                    with open(obj["path"], "rb") as fh:
+                        digest = hashlib.sha256(fh.read()).hexdigest()
+                    if not obj.get("sha256") or digest != obj["sha256"]:
+                        failures.append("il file %s non è più quello scritto dall'installer: lasciato al suo posto" % obj["path"])
+                        continue
                     os.unlink(obj["path"])
                 manifest["files"] = [f for f in manifest["files"] if f.get("path") != obj["path"]]
                 removed.append(obj)
@@ -184,6 +192,19 @@ def rollback_apply(pve, inv, state, plan, erase_user_data, run_id):
         os.replace(state.dir, keep)
         return removed, keep
     return removed, None
+
+
+def _not_ours_anymore(pve, node, obj, manifest):
+    """Return a reason when the VM no longer carries this installation's identity and name, else ''."""
+    guests = {int(g["vmid"]): g for g in pve.guests()}
+    cfg = pve.vm_config(node, obj["vmid"]) or {}
+    now = {"guests": {k: {"vmid": k, "name": g.get("name", ""), "type": g.get("type", ""), "status": g.get("status", ""),
+                          "tags": g.get("tags", "") or "", "template": int(g.get("template", 0) or 0)} for k, g in guests.items()},
+           "guest_details": {obj["vmid"]: {"description": cfg.get("description", ""), "smbios1": cfg.get("smbios1", "")}}}
+    owner, why = preflight.ownership({"vmid": obj["vmid"]}, now, manifest)
+    if owner != "owned" or guests.get(obj["vmid"], {}).get("name", "") != obj["name"]:
+        return "VM %d cambiata dopo l'anteprima: lasciata intatta (%s)" % (obj["vmid"], why or "nome diverso")
+    return ""
 
 
 # -------------------------------------------------------------------- status

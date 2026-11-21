@@ -113,7 +113,8 @@ if [ -z "$SIMULATE" ]; then
   # Real node: system tools only, whatever the caller's environment says.
   PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
   export PATH
-  unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE IFS CDPATH BASH_ENV ENV
+  unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE IFS CDPATH BASH_ENV ENV TMPDIR
+  umask 077
   [ "$(id -u)" -eq 0 ] || die "$EXIT_PERMISSION" "Eseguire come root nella shell del nodo Proxmox."
   command -v pveversion >/dev/null 2>&1 || die "$EXIT_UNSUPPORTED" "Questo host non è un nodo Proxmox VE (pveversion assente)."
   command -v qm >/dev/null 2>&1 || die "$EXIT_UNSUPPORTED" "Comando qm assente: nodo Proxmox VE incompleto."
@@ -122,11 +123,20 @@ if [ -z "$SIMULATE" ]; then
     die "$EXIT_PERMISSION" "$INSTALL_ROOT deve appartenere a root e non essere scrivibile da altri utenti."
   fi
 else
-  # Rehearsal on a simulated node. Only here may the environment pick the interpreter and the credential
-  # file (the tests use this). Nothing of the real installation is read or written.
+  # Rehearsal on a simulated node. Nothing of the real installation is read or written.
+  # Only a rehearsal by a user who is not root may take the interpreter and the credential file
+  # from the environment (the tests use this).
   INSTALL_ROOT="$SIMULATE/install-root"
-  PYTHON="${PAL_PYTHON:-python3}"
-  [ "$AUTH_FILE" != "/root/.config/pal/github.curlrc" ] || AUTH_FILE="${PAL_AUTH_FILE:-$AUTH_FILE}"
+  if [ "$(id -u)" -eq 0 ]; then
+    # A rehearsal run by root gets the same fixed tools as a real run: the environment chooses nothing.
+    PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    export PATH
+    unset PYTHONPATH PYTHONHOME PYTHONSTARTUP PYTHONUSERBASE IFS CDPATH BASH_ENV ENV TMPDIR
+    umask 077
+  else
+    PYTHON="${PAL_PYTHON:-python3}"
+    [ "$AUTH_FILE" != "/root/.config/pal/github.curlrc" ] || AUTH_FILE="${PAL_AUTH_FILE:-$AUTH_FILE}"
+  fi
   mkdir -p "$INSTALL_ROOT"
 fi
 for tool in curl sha256sum tar mktemp find ssh scp ssh-keygen "$PYTHON"; do need "$tool"; done
@@ -228,14 +238,20 @@ if [ "$COMMAND" = "verify" ]; then
 fi
 
 # ---- unpack the verified archive for this run only -----------------------------------
-if tar -tzf "$PAYLOAD" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
-  die "$EXIT_INTEGRITY" "Il payload contiene percorsi non ammessi."
-fi
+# The archive is copied into a private folder that only this run can write. That copy is hashed, and
+# that same copy is unpacked: nothing can swap the bytes between the check and the use.
 find "$INSTALL_ROOT" -maxdepth 1 -name 'run.*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
 RUN_DIR="$(mktemp -d "$INSTALL_ROOT/run.XXXXXXXX")"
 chmod 700 "$RUN_DIR"
-tar -xzf "$PAYLOAD" -C "$RUN_DIR" --no-same-owner
-[ -f "$RUN_DIR/pal/cli.py" ] || die "$EXIT_INTEGRITY" "Il payload verificato non contiene il programma di installazione."
+cp "$PAYLOAD" "$RUN_DIR/payload.tar.gz"
+verify_sha256 "$RUN_DIR/payload.tar.gz" "$PAL_PAYLOAD_SHA256"
+if tar -tzf "$RUN_DIR/payload.tar.gz" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+  die "$EXIT_INTEGRITY" "Il payload contiene percorsi non ammessi."
+fi
+mkdir "$RUN_DIR/tree"
+tar -xzf "$RUN_DIR/payload.tar.gz" -C "$RUN_DIR/tree" --no-same-owner
+[ -f "$RUN_DIR/tree/pal/cli.py" ] || die "$EXIT_INTEGRITY" "Il payload verificato non contiene il programma di installazione."
+PAYLOAD="$RUN_DIR/payload.tar.gz"
 
 # ---- hand over to the installer -------------------------------------------------
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
@@ -246,13 +262,13 @@ ENTRY="bash $SELF"
 export PAL_ENTRY="$ENTRY"
 export PAL_RELEASE="$RELEASE_ID"
 export PAL_PAYLOAD="$PAYLOAD"
-export PAL_LOCK="$RUN_DIR/lock/upstream.lock.json"
+export PAL_LOCK="$RUN_DIR/tree/lock/upstream.lock.json"
 # Only the folder unpacked a moment ago from the verified archive is on the import path.
 # The launch folder is never searched. The folder is removed when the installer ends.
 cd /
 set +e
 "$PYTHON" -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from pal.cli import main; sys.exit(main(sys.argv[2:]))' \
-  "$RUN_DIR" "${ENGINE_ARGS[@]}" "$COMMAND" "$@"
+  "$RUN_DIR/tree" "${ENGINE_ARGS[@]}" "$COMMAND" "$@"
 rc=$?
 set -e
 cleanup

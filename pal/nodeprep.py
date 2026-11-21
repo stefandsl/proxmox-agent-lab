@@ -139,13 +139,15 @@ def create_bridge(pve, inv, state, manifest, journal):
     journal("node_bridge", "intent", target=net["bridge"], backup=backup)
     shutil.copy2(path, backup)
     os.makedirs(os.path.dirname(helper), exist_ok=True)
+    script = helper_script(inv)
     with open(helper, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(helper_script(inv))
+        fh.write(script)
     os.chmod(helper, 0o755)
     manifest["node_changes"] = [c for c in manifest.get("node_changes", []) if c.get("kind") != "bridge"]
     block = bridge_block(inv, helper)
     manifest["node_changes"].append({"kind": "bridge", "bridge": net["bridge"], "interfaces": path, "helper": helper, "backup": backup,
-                                     "deployment": inv["deployment"], "block_sha256": hashlib.sha256(block.strip().encode()).hexdigest()})
+                                     "deployment": inv["deployment"], "block_sha256": hashlib.sha256(block.strip().encode()).hexdigest(),
+                                     "helper_sha256": hashlib.sha256(script.encode("utf-8")).hexdigest()})
     state.save(manifest)
     replace_file(path, original.rstrip("\n") + "\n\n" + block)
     res = runner.run(["ifup", net["bridge"]], timeout=60)
@@ -175,8 +177,8 @@ def remove_bridge(pve, change):
         # Whole lines only ("lab" must not match "lab2"), and the text between them must be byte for byte
         # what this installation wrote. Anything else means someone changed it: hands off.
         block = re.search(r"(?:\n*)(^%s$\n.*?^%s$)\n?" % (re.escape(begin), re.escape(end)), text, re.S | re.M)
-        same = block is not None and block.group(1).count("# BEGIN proxmox-agent-lab") == 1 and (
-            not change.get("block_sha256") or hashlib.sha256(block.group(1).strip().encode()).hexdigest() == change["block_sha256"])
+        same = (block is not None and block.group(1).count("# BEGIN proxmox-agent-lab") == 1 and bool(change.get("block_sha256"))
+                and hashlib.sha256(block.group(1).strip().encode()).hexdigest() == change["block_sha256"])
         if not same:
             # The stanza is no longer the one this installation wrote. Leave the interface and the file alone.
             return ("il blocco di rete di questa installazione non è più in %s (file riscritto, per esempio dalla GUI): "
@@ -184,8 +186,16 @@ def remove_bridge(pve, change):
         res = runner.run(["ifdown", change["bridge"]], timeout=60)
         cleaned = text[:block.start()] + "\n" + text[block.end():]
         replace_file(path, cleaned.rstrip("\n") + "\n")
+        leftover = ""
         if os.path.isfile(change["helper"]):
-            os.unlink(change["helper"])
+            with open(change["helper"], "rb") as fh:
+                unchanged = bool(change.get("helper_sha256")) and hashlib.sha256(fh.read()).hexdigest() == change["helper_sha256"]
+            if unchanged:
+                os.unlink(change["helper"])
+            else:
+                leftover = "lo script %s è stato modificato dopo l'installazione: lasciato al suo posto" % change["helper"]
+        if leftover:
+            return leftover
     except OSError as err:
         return "ripristino di %s non riuscito: %s" % (path, err)
     return "" if res.ok else "ifdown %s: %s" % (change["bridge"], (res.err or res.out).strip()[:200])

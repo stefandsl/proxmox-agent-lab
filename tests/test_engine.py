@@ -551,6 +551,16 @@ class Rollback(Base):
         self.assertTrue(os.path.isfile(snippet), "the cloud-init snippet of a VM that stays is not deleted")
         self.assertTrue(any(f["path"] == snippet for f in self.lab.manifest()["files"]))
 
+    def test_a_snippet_changed_after_install_is_not_deleted(self):
+        snippet = [f["path"] for f in self.lab.manifest()["files"] if f["vmid"] == 9190][0]
+        with open(snippet, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write("# edited by an administrator\n")
+        code, text = self.lab.rollback("disposable")
+        self.assertEqual(code, 10, text)
+        self.assertIn("lasciato al suo posto", text)
+        self.assertTrue(os.path.isfile(snippet))
+        self.assertNotIn("9190", self.lab.state()["vms"], "the VM itself was removed")
+
     def test_destroy_never_asks_for_unreferenced_disks(self):
         self.assertEqual(self.lab.rollback("disposable")[0], 0)
         destroy = self.lab.qm_ops("destroy")

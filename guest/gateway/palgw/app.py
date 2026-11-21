@@ -662,13 +662,23 @@ async def proxy_mcp(request):
     if desktop_id is None:
         await asyncio.sleep(0.3)
         return json_error(401, "Unknown or missing agent key.")
-    hdrs = {k: v for k, v in request.headers.items() if k.lower() in ("accept", "mcp-session-id", "mcp-protocol-version", "last-event-id")}
-    hdrs["X-API-Key"] = key
+    # Each header that goes to the backend is read once and must be single. A repeated header could carry one
+    # value for the check and another for the backend.
+    hdrs = {"X-API-Key": key}
+    for name in ("X-API-Key", "Authorization", "Mcp-Session-Id", "Accept", "Mcp-Protocol-Version", "Last-Event-ID"):
+        if len(request.headers.getall(name, [])) > 1:
+            return json_error(400, "Repeated header: %s." % name)
+    for name in ("Accept", "Mcp-Protocol-Version", "Last-Event-ID"):
+        if name in request.headers:
+            hdrs[name] = request.headers[name]
+    owner = (desktop_id, policy_key_id(key))
     # A session id belongs to the key that opened it. An id this console did not hand to this desktop is
     # answered like an expired session (404): the client starts a new one. It is never forwarded.
     session_id = request.headers.get("Mcp-Session-Id")
-    if session_id is not None and g.mcp_sessions.get(session_id) != desktop_id:
-        return json_error(404, "Unknown session. Initialize again.")
+    if session_id is not None:
+        if g.mcp_sessions.get(session_id) != owner:
+            return json_error(404, "Unknown session. Initialize again.")
+        hdrs["Mcp-Session-Id"] = session_id
     body = None
     listing = False
     if request.method == "POST":
@@ -684,6 +694,8 @@ async def proxy_mcp(request):
             g.store.audit("agent:" + desktop_id, "mcp-denied", desktop_id, "; ".join(r for _, r in denials))
             return rpc_denied(payload, denials)
         listing = isinstance(payload, dict) and payload.get("method") == "tools/list"
+        payload = policy.canonical(payload)
+        body = json.dumps(payload).encode("utf-8")
     elif request.method not in ("GET", "DELETE"):
         return json_error(405, "Method not allowed.")
     try:
@@ -695,7 +707,7 @@ async def proxy_mcp(request):
                 if len(g.mcp_sessions) > 4000:
                     for stale in list(g.mcp_sessions)[:2000]:
                         g.mcp_sessions.pop(stale, None)
-                g.mcp_sessions[issued] = desktop_id
+                g.mcp_sessions[issued] = owner
             if request.method == "DELETE" and session_id:
                 g.mcp_sessions.pop(session_id, None)
             if listing and resp.status == 200:
@@ -710,14 +722,13 @@ async def proxy_mcp(request):
         return json_error(502, "Agent backend unreachable.")
 
 
-def _no_duplicate_keys(pairs):
-    """JSON object builder that refuses a repeated key. Parsers disagree on which copy wins."""
-    out = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError("duplicate key %r" % key)
-        out[key] = value
-    return out
+_no_duplicate_keys = policy.no_duplicate_keys
+
+
+def policy_key_id(key):
+    """Fingerprint of an agent key, so that a session stays tied to the key that opened it."""
+    import hashlib
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
 def _filter_listing(raw, content_type):

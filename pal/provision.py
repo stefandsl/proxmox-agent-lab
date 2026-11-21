@@ -4,6 +4,7 @@ Every step is idempotent and decides from the current Proxmox state, so a rerun
 after a crash continues instead of starting again.
 """
 
+import hashlib
 import ipaddress
 import json
 import os
@@ -278,8 +279,9 @@ class Installer:
         text, host_pub = self._user_data(vm)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         write_private(path, text)
-        if not any(f.get("path") == path for f in self.manifest["files"]):
-            self.manifest["files"].append({"kind": "snippet", "volid": volid, "path": path, "vmid": vm["vmid"]})
+        self.manifest["files"] = [f for f in self.manifest["files"] if f.get("path") != path]
+        self.manifest["files"].append({"kind": "snippet", "volid": volid, "path": path, "vmid": vm["vmid"],
+                                       "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()})
         self._pin_host(vm, host_pub)
         return volid
 
