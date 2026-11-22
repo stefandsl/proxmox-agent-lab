@@ -5,7 +5,7 @@ import os
 import shutil
 import time
 
-from . import nodeprep, preflight
+from . import computers, nodeprep, preflight
 from .errors import BadInput, Blocked, PalError, RollbackIncomplete
 from .provision import CMD_ACCEPTANCE, CMD_CREDENTIALS, CMD_HEALTH, Installer
 from .state import unlink_owned
@@ -42,7 +42,31 @@ def rollback_plan(inv, state, facts, mode):
     if mode == "disposable":
         objects = [vm_object(e, "VM usa e getta") for e in entries if e.get("disposable")]
     elif mode == "purge":
-        objects = [vm_object(e, "rimozione completa") for e in entries]
+        comp_change = next((c for c in manifest.get("node_changes", []) if c.get("kind") == "computers"), None)
+        comp_vms = []
+        if comp_change or inv.get("computers"):
+            vmid_range = comp_change.get("vmid_range") if comp_change else inv["computers"]["vmid_range"]
+            pool = comp_change.get("pool") if comp_change else computers.names(inv)["pool"]
+            for vmid in sorted(facts.get("guests", {})):
+                guest = facts["guests"][vmid]
+                details = facts.get("guest_details", {}).get(vmid, {})
+                ours, cid, _ = computers.computer_ownership(guest, details, manifest, vmid_range, pool)
+                if ours:
+                    comp_vms.append({
+                        "kind": "computer-vm", "vmid": vmid, "name": guest.get("name", ""),
+                        "computer_id": cid, "pool": pool, "vmid_range": list(vmid_range),
+                        "owner": "owned", "why": "", "user_data": True,
+                        "reason": "computer su richiesta (rimozione completa)",
+                        "status": guest.get("status", "assente"),
+                    })
+        objects = list(comp_vms)
+        if comp_change:
+            objects.append({
+                "kind": "node-computers", "change": comp_change, "user_data": False, "owner": "owned",
+                "reason": "controller computer su richiesta (unità %s, pool %s, utente %s, ruoli, ACL, firewall)"
+                % (comp_change["unit"], comp_change["pool"], comp_change["user"]),
+            })
+        objects.extend(vm_object(e, "rimozione completa") for e in entries)
     elif mode == "last":
         if last is None:
             notes.append("Nessuna esecuzione conclusa da annullare.")
@@ -92,6 +116,9 @@ def render_rollback(plan, simulated=False):
             mark = "" if obj["owner"] == "owned" else "   [NON TOCCATA: %s]" % (obj["why"] or "risorsa assente")
             lines.append("  - %s %d '%s' (%s, stato %s): %s. Motivo: %s%s"
                          % (RESOURCE_TYPE_VM, obj["vmid"], obj["name"], obj["role"], obj["status"], data, obj["reason"], mark))
+        elif obj["kind"] == "computer-vm":
+            lines.append("  - %s %d '%s' (computer su richiesta '%s', stato %s): %s. Motivo: %s"
+                         % (RESOURCE_TYPE_VM, obj["vmid"], obj["name"], obj.get("computer_id", ""), obj["status"], data, obj["reason"]))
         elif obj["kind"] == "file":
             lines.append("  - file %s (%s)" % (obj["path"], obj["reason"]))
         elif obj["kind"].startswith("node-"):
@@ -107,7 +134,7 @@ def render_rollback(plan, simulated=False):
 def rollback_apply(pve, inv, state, plan, erase_user_data, run_id):
     manifest = state.load()
     node = inv["node"]
-    holds_data = [o for o in plan["objects"] if o.get("user_data") and o["kind"] == "vm" and o["owner"] == "owned"]
+    holds_data = [o for o in plan["objects"] if o.get("user_data") and o["kind"] in ("vm", "computer-vm") and o["owner"] == "owned"]
     if holds_data and not erase_user_data:
         names = ", ".join("%d %s" % (o["vmid"], o["name"]) for o in holds_data)
         raise Blocked("Questo rollback cancellerebbe dati utente (%s)." % names,
@@ -115,7 +142,38 @@ def rollback_apply(pve, inv, state, plan, erase_user_data, run_id):
     failures, removed, vm_gone = [], [], set()
     for obj in plan["objects"]:
         try:
-            if obj["kind"] == "vm":
+            if obj["kind"] == "computer-vm":
+                state_check, problem = _computer_not_ours_anymore(pve, node, obj, manifest)
+                if state_check == "absent":
+                    removed.append(obj)
+                    continue
+                if problem:
+                    failures.append(problem)
+                    continue
+                state.journal(run_id, "computer_destroy", "intent", target=str(obj["vmid"]))
+                if pve.vm_status(node, obj["vmid"]) == "running":
+                    pve.qm("stop", obj["vmid"], timeout=180)
+                    state_check, problem = _computer_not_ours_anymore(pve, node, obj, manifest)
+                    if state_check == "absent":
+                        state.journal(run_id, "computer_destroy", "done", target=str(obj["vmid"]))
+                        removed.append(obj)
+                        continue
+                    if problem:
+                        failures.append(problem)
+                        state.journal(run_id, "computer_destroy", "abandoned", target=str(obj["vmid"]), note="identity changed")
+                        continue
+                pve.qm("destroy", obj["vmid"], "--purge", 1, timeout=600)
+                state.journal(run_id, "computer_destroy", "done", target=str(obj["vmid"]))
+                manifest.setdefault("removed", []).append({"vmid": obj["vmid"], "name": obj["name"], "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+                removed.append(obj)
+            elif obj["kind"] == "node-computers":
+                problems = computers.remove_computers(pve, obj["change"])
+                if problems:
+                    failures.extend(problems)
+                else:
+                    manifest["node_changes"] = [c for c in manifest.get("node_changes", []) if c != obj["change"]]
+                    removed.append(obj)
+            elif obj["kind"] == "vm":
                 if obj["owner"] == "free":
                     vm_gone.add(obj["vmid"])
                     removed.append(obj)
@@ -205,6 +263,25 @@ def _not_ours_anymore(pve, node, obj, manifest):
     return ""
 
 
+def _computer_not_ours_anymore(pve, node, obj, manifest):
+    """Re-verify on-demand VM computer ownership right before stop/destroy. Return (state, reason)."""
+    guests = {int(g["vmid"]): g for g in pve.guests()}
+    raw = guests.get(obj["vmid"])
+    if raw is None:
+        return "absent", ""
+    guest = {
+        "vmid": int(raw["vmid"]), "name": raw.get("name", ""), "type": raw.get("type", ""),
+        "status": raw.get("status", ""), "tags": raw.get("tags", "") or "",
+        "template": int(raw.get("template", 0) or 0), "pool": raw.get("pool", "") or "",
+    }
+    cfg = pve.vm_config(node, obj["vmid"]) or {}
+    details = {"description": cfg.get("description", ""), "smbios1": cfg.get("smbios1", "")}
+    ours, _, why = computers.computer_ownership(guest, details, manifest, obj["vmid_range"], obj["pool"])
+    if not ours or guest["name"] != obj["name"]:
+        return "foreign", "VM computer %d cambiata dopo l'anteprima: lasciata intatta (%s)" % (obj["vmid"], why or "nome diverso")
+    return "owned", ""
+
+
 # -------------------------------------------------------------------- status
 def status(pve, inv, state, facts):
     manifest = state.load()
@@ -226,6 +303,10 @@ def status(pve, inv, state, facts):
         healthy = healthy and ok
         lines.append("  %-4s %s %d '%s' (%s) %s  stato: %s%s" % ("OK" if ok else "KO", RESOURCE_TYPE_VM, vm["vmid"], vm["name"],
                                                                vm["role"], vm["ip"], st, ("  " + why) if why else ""))
+    if inv.get("computers"):
+        ctl_ok, ctl_line = computers.controller_status(pve, inv)
+        healthy = healthy and ctl_ok
+        lines.append(ctl_line)
     app = inv["vms"][0]
     if facts["guests"].get(app["vmid"], {}).get("status") == "running":
         helper = _shell(pve, inv, state)
@@ -290,6 +371,11 @@ def diagnose(pve, inv, state, facts):
         res = pve.r.run(["pvesh", "get", "/nodes/%s/tasks" % node, "--vmid", str(vm["vmid"]), "--limit", "5", "--output-format", "json"])
         if res.ok:
             out.append("    ultimi task: %s" % res.out.strip()[:400])
+    if inv.get("computers"):
+        _, ctl_line = computers.controller_status(pve, inv)
+        out.append("")
+        out.append("== Controller computer su richiesta ==")
+        out.append(ctl_line.strip())
     app = inv["vms"][0]
     out.append("")
     out.append("== Ospite applicazione ==")

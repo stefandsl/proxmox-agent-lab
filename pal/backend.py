@@ -33,6 +33,10 @@ class LiveRunner:
     simulated = False
     interfaces_path = "/etc/network/interfaces"
     sbin_dir = "/usr/local/sbin"
+    systemd_dir = "/etc/systemd/system"
+    controller_etc_dir = "/etc/pal-controller"
+    controller_opt_dir = "/opt/proxmox-agent-lab/controller"
+    pve_cert_path = "/etc/pve/local/pve-ssl.pem"
 
     def run(self, argv, input_text=None, timeout=120):
         env = dict(os.environ, LC_ALL="C", LANG="C")

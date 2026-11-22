@@ -4,8 +4,10 @@ import hashlib
 import ipaddress
 import json
 
+from . import computers
 from . import inventory as inv_mod
 from . import nodeprep
+from .errors import Unsupported
 
 GIB = 1024 ** 3
 MIB = 1024 ** 2
@@ -53,7 +55,7 @@ def collect_facts(pve, inv, is_root):
         guests[int(g["vmid"])] = {
             "vmid": int(g["vmid"]), "name": g.get("name", ""), "type": g.get("type", ""),
             "node": g.get("node", ""), "status": g.get("status", ""), "tags": g.get("tags", "") or "",
-            "template": int(g.get("template", 0) or 0),
+            "template": int(g.get("template", 0) or 0), "pool": g.get("pool", "") or "",
         }
     facts["guests"] = guests
     facts["guest_details"] = {}
@@ -65,6 +67,17 @@ def collect_facts(pve, inv, is_root):
                 "has_disk": "scsi0" in cfg, "has_cloudinit": any("cloudinit" in str(cfg.get(k, "")) for k in ("ide2", "ide0", "scsi1")),
                 "cicustom": cfg.get("cicustom", ""), "net0": cfg.get("net0", ""),
             }
+    if inv.get("computers"):
+        res = pve.r.run(["pveum", "role", "list", "--output-format", "json"])
+        if res.rc == 127:
+            raise Unsupported("Comando pveum non trovato sul nodo: necessario per i computer su richiesta.")
+        lo, hi = inv["computers"]["vmid_range"]
+        for vmid, guest in guests.items():
+            if lo <= vmid <= hi and guest["type"] == "qemu" and vmid not in facts["guest_details"]:
+                cfg = pve.vm_config(node, vmid) or {}
+                facts["guest_details"][vmid] = {
+                    "description": cfg.get("description", ""), "smbios1": cfg.get("smbios1", ""),
+                }
     facts["network_pending"] = pve.r.run(["test", "-e", pve.r.interfaces_path + ".new"]).ok
     try:
         with open(pve.r.interfaces_path, "r", encoding="utf-8") as fh:
@@ -214,6 +227,31 @@ def evaluate(inv, facts, manifest):
         if node_ip is not None and str(node_ip) == inv["network"]["gateway"] and facts.get("ip_forward") == "0":
             out.append(_finding("warn", "W_NO_FORWARDING", "Il nodo è il gateway del lab ma l'inoltro IP è disattivato: i guest non avranno uscita verso Internet.",
                                 "Vedi README.it.md, sezione Prerequisiti di rete (NAT del lab)."))
+
+    if inv.get("computers"):
+        comp = inv["computers"]
+        lo, hi = comp["vmid_range"]
+        pool = computers.names(inv)["pool"]
+        for ctype in comp["types"]:
+            tmpl = facts["guests"].get(ctype["template_vmid"])
+            if tmpl is None or not tmpl.get("template"):
+                out.append(_finding(
+                    "warn", "W_COMPUTER_TEMPLATE_MISSING",
+                    "Il template %d per il tipo di computer '%s' (%s) non esiste o non è un template: questo tipo non sarà disponibile."
+                    % (ctype["template_vmid"], ctype["id"], ctype["label"]),
+                    "Preparare il template %d su Proxmox per abilitare questo tipo di computer." % ctype["template_vmid"],
+                ))
+        for vmid in sorted(facts["guests"]):
+            if lo <= vmid <= hi:
+                guest = facts["guests"][vmid]
+                details = facts.get("guest_details", {}).get(vmid, {})
+                ours, _, why = computers.computer_ownership(guest, details, manifest, (lo, hi), pool)
+                if not ours:
+                    out.append(_finding(
+                        "block", "E_COMPUTERS_RANGE_OCCUPIED",
+                        "L'intervallo VMID dei computer (%d..%d) è occupato da una risorsa estranea: %s." % (lo, hi, why),
+                        "Scegliere un intervallo libero in computers.vmid_range. L'installer non tocca risorse non sue.",
+                    ))
     return out
 
 
@@ -275,6 +313,7 @@ def build_plan(inv, facts, manifest, findings, release):
                 verb = "blocked"
             actions.append({"verb": verb, "vmid": vm["vmid"], "name": vm["name"], "role": vm["role"], "ip": vm["ip"],
                             "cores": vm["cores"], "memory_mb": vm["memory_mb"], "disk_gb": vm["disk_gb"], "current": status})
+    comp_plan = computers.plan_summary(inv, facts) if (inv.get("computers") and facts["hostname"] == inv["node"]) else None
     seed = {
         "release": release,
         "inventory": inv_mod.normalized(inv),
@@ -284,12 +323,17 @@ def build_plan(inv, facts, manifest, findings, release):
         "node_changes": [c["kind"] for c in node_changes(inv, facts)],
         "blocks": sorted(f["code"] for f in findings if f["level"] == "block"),
     }
+    if comp_plan is not None:
+        seed["computers"] = comp_plan["digest_seed"]
     plan_id = hashlib.sha256(json.dumps(seed, sort_keys=True).encode()).hexdigest()[:16]
-    return {"plan_id": plan_id, "blocked": blocked, "actions": actions, "totals": totals, "findings": findings,
+    plan = {"plan_id": plan_id, "blocked": blocked, "actions": actions, "totals": totals, "findings": findings,
             "node_changes": node_changes(inv, facts),
             "node": facts["hostname"], "pve": facts.get("pve_version_raw", ""), "release": release,
             "bridge": inv["network"]["bridge"], "cidr": inv["network"]["cidr"],
             "storage": inv["storage"]["vm_disks"], "node_lab_ip": node_lab_ip(inv, facts)}
+    if comp_plan is not None:
+        plan["computers"] = comp_plan
+    return plan
 
 
 VERB_IT = {"skip": "SALTA", "create": "CREA", "clone": "CLONA", "reuse": "RIUSA", "repair": "RIPARA", "blocked": "BLOCCATA"}
@@ -309,6 +353,12 @@ def render_plan(plan, simulated=False):
         lines.append("Modifiche al nodo (richieste dall'inventario, annullabili con rollback --mode purge):")
         for change in plan["node_changes"]:
             lines.append("  * %s" % change["text"])
+    if plan.get("computers"):
+        lines.append("")
+        lines.append("Computer su richiesta (controller sul nodo, porta %d su %s):"
+                     % (plan["computers"]["info"]["port"], plan["computers"]["info"]["host"]))
+        for line in plan["computers"]["lines"]:
+            lines.append("  * %s" % line)
     lines.append("")
     lines.append("Risorse Proxmox (tipo: macchina virtuale QEMU):")
     for a in plan["actions"]:
