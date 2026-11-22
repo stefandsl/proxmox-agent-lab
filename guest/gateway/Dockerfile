@@ -5,6 +5,10 @@ WORKDIR /app
 COPY requirements.lock ./
 RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements.lock
 COPY palgw/ palgw/
+# noVNC 1.7.0 (MPL-2.0) for the screen of Proxmox VM computers. Pinned by commit and SHA-256 of the archive.
+ARG NOVNC_URL=https://codeload.github.com/novnc/noVNC/tar.gz/63107bd06d9e1f6136ff21aeda8cd62cbf0d433e
+ARG NOVNC_SHA256=06dac239be3973ed79a00e357a68aab996e6ed2fd496ee2cc6e6a34020344ac9
+RUN python -I -c 'import hashlib, io, os, sys, tarfile, urllib.request; \nurl, want = sys.argv[1], sys.argv[2]; data = urllib.request.urlopen(url, timeout=120).read(); \ngot = hashlib.sha256(data).hexdigest(); \nsys.exit("noVNC digest mismatch: " + got) if got != want else None; \ntar = tarfile.open(fileobj=io.BytesIO(data)); root = tar.getnames()[0].split("/")[0]; \nkeep = [m for m in tar.getmembers() if m.isfile() and m.name.split("/")[1:2] in (["core"], ["vendor"]) or m.name == root + "/LICENSE.txt"]; \n[setattr(m, "name", m.name[len(root) + 1:]) for m in keep]; \ntar.extractall("palgw/static/novnc", members=keep, filter="data")' "$NOVNC_URL" "$NOVNC_SHA256" \n && test -f palgw/static/novnc/core/rfb.js && test -f palgw/static/novnc/LICENSE.txt
 # uid 1000 matches the upstream services, so the console can clean snapshots in the shared data volume.
 RUN groupadd -g 1000 pal && useradd -r -u 1000 -g pal pal && mkdir -p /data/pal /data/screenbox && chown pal:pal /data/pal
 USER pal

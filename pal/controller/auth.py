@@ -3,6 +3,9 @@
 Every request except GET /v1/health must come from the configured app VM IP
 and carry a valid HMAC-SHA256 signature within the allowed clock skew window,
 with replay rejection over the replay cache window.
+
+Each request carries a random nonce (X-PAL-Nonce, 32 hex digits) inside the signed text. Without it, two equal
+requests in the same second would have the same signature and the second one would be refused as a replay.
 """
 
 import hashlib
@@ -14,10 +17,11 @@ import time
 
 _HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _INT_RE = re.compile(r"^\d{1,15}$")
+_NONCE_RE = re.compile(r"^[0-9a-f]{32}$")
 _MAX_CACHE_ENTRIES = 100000
 
 
-def sign_request(secret, method, path_with_query, timestamp, body=b""):
+def sign_request(secret, method, path_with_query, timestamp, body=b"", nonce=""):
     """Compute hex HMAC-SHA256 for a controller request per plan 2.1."""
     secret_bytes = secret.encode("utf-8") if isinstance(secret, str) else bytes(secret)
     if isinstance(body, str):
@@ -25,7 +29,7 @@ def sign_request(secret, method, path_with_query, timestamp, body=b""):
     else:
         body_bytes = bytes(body)
     body_hash = hashlib.sha256(body_bytes).hexdigest()
-    payload = "%s\n%s\n%s\n%s" % (method.upper(), path_with_query, str(timestamp), body_hash)
+    payload = "%s\n%s\n%s\n%s\n%s" % (method.upper(), path_with_query, str(timestamp), nonce, body_hash)
     return hmac.new(secret_bytes, payload.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -79,7 +83,11 @@ class RequestAuthenticator:
 
         raw_time = _get_header(headers, "X-PAL-Time")
         raw_sig = _get_header(headers, "X-PAL-Signature")
-        if not isinstance(raw_time, str) or not isinstance(raw_sig, str):
+        raw_nonce = _get_header(headers, "X-PAL-Nonce")
+        if not isinstance(raw_time, str) or not isinstance(raw_sig, str) or not isinstance(raw_nonce, str):
+            return False
+        nonce = raw_nonce.strip()
+        if not _NONCE_RE.match(nonce):
             return False
 
         time_str = raw_time.strip()
@@ -92,15 +100,15 @@ class RequestAuthenticator:
         if abs(now - ts) > self.time_window:
             return False
 
-        expected = sign_request(self._secret, method, path_with_query, time_str, body)
+        expected = sign_request(self._secret, method, path_with_query, time_str, body, nonce)
         sig_lower = sig_str.lower()
         if not hmac.compare_digest(expected, sig_lower):
             return False
 
-        return self._record_non_replay(sig_lower, now)
+        return self._record_non_replay(nonce, now)
 
     def _record_non_replay(self, sig_lower, now):
-        """Record a valid signature in the replay cache; return False if already seen."""
+        """Record the nonce of a valid request in the replay cache; return False if already seen."""
         cutoff = now - self.replay_window
         with self._lock:
             expired = [k for k, seen_at in self._seen.items() if seen_at <= cutoff]

@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import aiohttp
 from aiohttp import WSMsgType, web
 
-from . import policy
+from . import computers, policy
 from .store import Store
 from .upstream import Upstream, UpstreamError
 
@@ -65,6 +65,9 @@ class Config:
         self.host_vm = env.get("PAL_HOST_VM", "pal-app")
         self.listen_port = int(env.get("PAL_LISTEN_PORT", "8080"))
         self.operator = env.get("PAL_OPERATOR_USERNAME", "operator")
+        # Computers on demand (docs/PLAN-COMPUTERS.md). Both empty = feature off.
+        self.controller_url = env.get("PAL_CONTROLLER_URL", "")
+        self.controller_secret = env.get("PAL_CONTROLLER_SECRET", "")
 
 
 def json_error(status, message, **extra):
@@ -297,7 +300,9 @@ class Gateway:
             })
         inv = self.inventory()
         vms = [dict(vm, resource_type_label=RESOURCE_TYPES["proxmox-vm"]) for vm in inv.get("vms", [])]
-        return {"release": self.cfg.release, "backend_ok": backend_ok, "backend_error": backend_error,
+        service = getattr(self, "computers", None)
+        machines = await service.overview() if service is not None else {"enabled": False}
+        return {"release": self.cfg.release, "backend_ok": backend_ok, "backend_error": backend_error, "computers": machines,
                 "node": inv.get("node", ""), "deployment": inv.get("deployment", ""), "vms": vms, "desktops": desktops,
                 "limits": {"max_desktops": self.cfg.max_desktops, "desktop_memory_mb": self.cfg.desktop_memory_mb},
                 "lifecycle": LIFECYCLE, "exports": self.store.exports(), "host_vm": self.cfg.host_vm}
@@ -477,6 +482,8 @@ async def api_create(request):
     desktop_id, label = str(body.get("id", "")).strip().lower(), str(body.get("label", "")).strip()[:60]
     if not policy.DESKTOP_ID_RE.match(desktop_id):
         return json_error(400, "Nome non valido: usare lettere minuscole, cifre e trattini (massimo 31 caratteri).")
+    if g.store.computer(desktop_id) is not None:
+        return json_error(409, "Esiste già un computer con questo nome.")
     if any(d["id"] == desktop_id for d in await g.up.list()):
         return json_error(409, "Esiste già un desktop con questo nome.")
     stages = ["Controllo capacità", "Creazione del container", "Identità dell'agente", "Avvio dello schermo"]
@@ -658,6 +665,12 @@ async def proxy_mcp(request):
     key = request.headers.get("X-API-Key", "")
     if not key and request.headers.get("Authorization", "").startswith("Bearer "):
         key = request.headers["Authorization"][7:]
+    for name in ("X-API-Key", "Authorization", "Mcp-Session-Id"):
+        if len(request.headers.getall(name, [])) > 1:
+            return json_error(400, "Repeated header: %s." % name)
+    computer_id = g.store.computer_for_key(key) if key else None
+    if computer_id is not None:
+        return await computers.handle_mcp(request, computer_id)
     desktop_id = g.store.desktop_for_key(key) if key else None
     if desktop_id is None:
         await asyncio.sleep(0.3)
@@ -773,6 +786,7 @@ def create_app(config=None):
     config = config or Config()
     app = web.Application(middlewares=[headers, guard], client_max_size=MAX_BODY)
     app["gateway"] = Gateway(config)
+    app["gateway"].computers = computers.setup(app, app["gateway"], config.controller_url, config.controller_secret)
     r = app.router
     r.add_get("/lab/healthz", healthz)
     r.add_get("/lab/login", login_page)

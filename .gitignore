@@ -27,3 +27,9 @@ node_modules/
 playwright-report/
 test-results/
 !releases/**/manifest.json
+
+# noVNC is fetched and verified when the console image is built (guest/gateway/Dockerfile)
+guest/gateway/palgw/static/novnc/
+# Test-only self-signed pair for the fake Proxmox API (CN 127.0.0.1). Never used outside tests.
+!tests/data/fake-pve-cert.pem
+!tests/data/fake-pve-key.pem

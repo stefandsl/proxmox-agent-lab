@@ -115,6 +115,9 @@ services:
       PAL_OPERATOR_USERNAME: ${PAL_OPERATOR_USERNAME:-operator}
       PAL_RELEASE: ${PAL_RELEASE:-dev}
       PAL_HOST_VM: ${PAL_HOST_VM:-pal-app}
+      # Computers on demand: the node controller (docs/PLAN-COMPUTERS.md). Empty = feature off.
+      PAL_CONTROLLER_URL: ${PAL_CONTROLLER_URL:-}
+      PAL_CONTROLLER_SECRET: ${PAL_CONTROLLER_SECRET:-}
     ports:
       - "${PAL_CONSOLE_BIND:?missing}:${PAL_CONSOLE_PORT:-8080}:8080"
     networks:

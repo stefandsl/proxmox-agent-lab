@@ -244,14 +244,62 @@ mkdir -p /root/prova-lab && /bin/bash -p /root/pal-bootstrap.sh --ref b1111c49c2
 Serve il launcher già scaricato e verificato (capitolo 3). La prova scrive tutto dentro `/root/prova-lab`, inventario compreso:
 non tocca `/root/pal-inventory.toml` né lo stato dell'installazione vera.
 
-## 11. Profili facoltativi
+## 11. Computer su richiesta (VM Proxmox dalla dashboard)
+
+Con questa funzione il pulsante **Nuovo computer** crea una **vera VM Proxmox** sul nodo, clonata da un template.
+La VM usa CPU, RAM e disco del server. Si vede e si comanda dal browser, e ha la sua chiave agente come i desktop.
+
+> Stato: costruito e provato solo su un nodo simulato. **Mai eseguito su un nodo Proxmox reale.** Vedere
+> `docs/PLAN-COMPUTERS.md`, sezione 5, per ciò che la prima prova sul nodo deve confermare.
+
+### Come funziona
+
+- Sul nodo gira un piccolo servizio, il **controller** (`pal-controller@NOME`), con un utente di sistema senza privilegi.
+- Il controller usa un token Proxmox che può agire **solo** dentro il pool `pal-NOME`: non vede e non tocca le altre VM.
+- La dashboard chiede al controller di creare, accendere, spegnere e cancellare. Ogni richiesta è firmata.
+  La dashboard e gli agenti non hanno mai una credenziale Proxmox.
+- Una quota (numero di computer, CPU, RAM, disco) impedisce che un clic riempia il server.
+
+### Attivarla
+
+1. Preparare un **template** per ogni tipo di computer (vedi sotto). Annotare il VMID di ogni template.
+2. Nell'inventario aggiungere la sezione `[computers]` e una voce `[[computer_type]]` per ogni template
+   (esempio commentato in `inventory.example.toml`).
+3. Eseguire `plan`: nel gruppo **Computer su richiesta** compaiono pool, utente, ruoli, token, permessi, servizio e regola
+   firewall che verranno creati. Poi `install --plan-id ... --yes`.
+
+`rollback --mode purge` cancella i computer di questa installazione e tutto ciò che il gruppo ha creato.
+
+### Preparare i template
+
+Regole comuni: una sola scheda di rete (l'installer la sposta sul bridge del lab), disco su `vm_disks`, VM convertita in
+template (`qm template VMID`). Non serve un server VNC nel sistema: lo schermo arriva dalla console di Proxmox.
+
+| Tipo | Come prepararlo | Attenzione |
+|---|---|---|
+| Linux | installare una distribuzione con desktop (per esempio Debian con Xfce), login automatico, poi convertire in template | nessuna |
+| Windows | installare Windows con i driver VirtIO, attivare la licenza, impostare il login automatico se serve all'agente | serve una licenza valida per ogni copia |
+| Android | installare Android-x86 o Bliss OS in una VM con BIOS SeaBIOS e scheda video `std` | la grafica è lenta senza GPU |
+| macOS | costruito dal proprietario con OSX-PROXMOX, **meglio su un nodo nuovo** | la licenza Apple permette macOS solo su hardware Apple. Lo script di OSX-PROXMOX modifica avvio, driver e pacchetti del nodo e lo riavvia da solo |
+
+iOS non è disponibile: nessun emulatore esegue iOS su questo hardware.
+
+### Usarla
+
+- **Nuovo computer**: scegliere il tipo. Una scheda grigia dice perché non è disponibile (template mancante, quota piena).
+- **Apri**: schermo nel browser con mouse e tastiera. **Ctrl+Alt+Canc** è un pulsante in alto.
+- **Spegni** è uno spegnimento immediato. **Reset** ricrea la VM dal template: i dati della VM vanno persi.
+- **Accesso agente**: stessa configurazione MCP dei desktop. Strumenti dell'agente: `screenshot`, `click`, `move`, `drag`,
+  `scroll`, `type`, `key`, `wait`, `status`, `power`.
+
+## 12. Profili facoltativi
 
 - **Desktop completo (clone di un template Proxmox, Linux o Windows)**: voce `[[full_desktop]]` nell'inventario.
   L'installer clona il template sulla rete del lab e lo avvia. Se il template manca, quella VM viene saltata e il resto
   dell'installazione procede. L'accesso via browser (gateway RDP/VNC) non è ancora incluso: vedere `docs/TEST-REPORT.md`.
 - **Container LXC**: non implementato.
 
-## 12. Sicurezza in breve
+## 13. Sicurezza in breve
 
 - La dashboard è raggiungibile solo dalle sorgenti permesse (in origine solo il nodo, quindi via tunnel SSH).
 - Il token amministrativo del backend non esce mai dalla VM. Il browser e gli agenti non lo vedono.

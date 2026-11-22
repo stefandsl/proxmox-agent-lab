@@ -33,9 +33,10 @@ agent  --MCP-----------> /mcp                                          Proxmox A
   the pool `pal-<deployment>`, the template VMIDs (`VM.Clone`, `VM.Audit`), the VM storage (`Datastore.AllocateSpace`,
   `Datastore.Audit`) and the lab bridge (`SDN.Use` on `/sdn/zones/localnetwork/<bridge>`). It cannot touch any other VM.
 - TLS to `https://127.0.0.1:8006` is pinned to the SHA-256 fingerprint of the node certificate, read at install time.
-- Every request from the console is signed: headers `X-PAL-Time` (unix seconds) and `X-PAL-Signature` =
-  hex HMAC-SHA256(secret, METHOD + "\n" + PATH_WITH_QUERY + "\n" + TIME + "\n" + hex SHA-256(body)).
-  Refused when the time is more than 60 s off, when the signature repeats within 120 s, or when it does not match.
+- Every request from the console is signed: headers `X-PAL-Time` (unix seconds), `X-PAL-Nonce` (32 random hex
+  digits) and `X-PAL-Signature` = hex HMAC-SHA256(secret, METHOD + "\n" + PATH_WITH_QUERY + "\n" + TIME + "\n" +
+  NONCE + "\n" + hex SHA-256(body)). Refused when the time is more than 60 s off, when the nonce repeats within
+  120 s, or when the signature does not match. (Without the nonce two equal requests in one second would collide.)
 - Config file `/etc/pal-controller/<deployment>/config.json` (root:pal-ctl 0640). Schema in section 3.
 
 API (JSON, all under `/v1`):

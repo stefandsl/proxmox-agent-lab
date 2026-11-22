@@ -1,11 +1,11 @@
 "use strict";
 (function () {
   const $ = function (id) { return document.getElementById(id); };
-  const state = { csrf: "", overview: null, keyDesktop: null, confirm: null, timer: null, shotTick: 0 };
+  const state = { csrf: "", overview: null, keyTarget: null, confirm: null, timer: null, shotTick: 0, chosenType: "container" };
 
   const STATE_LABEL = {
     running: "In esecuzione", stopped: "Arrestato", starting: "In avvio", paused: "In pausa",
-    saved: "Senza container", error: "Errore", assente: "Assente",
+    saved: "Senza container", error: "Errore", assente: "Assente", sconosciuto: "Sconosciuto",
   };
   const ROLE_LABEL = {
     app: "VM applicazione (Docker, dashboard, desktop)", service: "VM di servizio",
@@ -104,6 +104,95 @@
     return el("article", { class: "card", "data-desktop": d.id, "data-state": d.state }, [thumb, body]);
   }
 
+  function gb(mb) { return (mb / 1024).toFixed(mb % 1024 ? 1 : 0) + " GB"; }
+
+  function renderComputer(c) {
+    const running = c.state === "running";
+    const stopped = c.state === "stopped";
+    const thumb = el("div", { class: "thumb" });
+    if (running) {
+      thumb.appendChild(el("img", {
+        alt: "Schermo attuale del computer " + c.id,
+        src: "/lab/api/computers/" + c.id + "/screenshot?t=" + state.shotTick,
+        loading: "lazy",
+        onerror: function () { thumb.replaceChildren(el("span", { class: "placeholder", text: "Schermo non ancora disponibile" })); },
+      }));
+    } else {
+      thumb.appendChild(el("span", { class: "placeholder", text: stopped ? "VM spenta. Il disco è conservato." : (STATE_LABEL[c.state] || c.state) }));
+    }
+    const title = el("div", { class: "card-title" }, [
+      el("span", { class: "name", text: c.id, title: c.id }),
+      el("span", { class: "pill " + c.state, text: STATE_LABEL[c.state] || c.state }),
+    ]);
+    const what = c.vmid ? "VM Proxmox " + c.vmid + " (QEMU)" : "VM Proxmox";
+    const kind = el("div", { class: "kind" }, [
+      el("span", {}, [el("strong", { text: c.type_label || c.type }), " · " + what + (c.template_vmid ? ", clone del template " + c.template_vmid : "") + "."]),
+    ]);
+    const sizes = [c.cores ? c.cores + " CPU" : null, c.memory_mb ? gb(c.memory_mb) + " RAM" : null, c.disk_gb ? c.disk_gb + " GB disco" : null].filter(Boolean);
+    const meta = el("div", { class: "actions" }, [
+      c.has_agent_key ? el("span", { class: "tag", text: "Agente dedicato" }) : el("span", { class: "tag warn", text: "Nessuna chiave agente" }),
+      sizes.length ? el("span", { class: "tag", text: sizes.join(" · ") }) : null,
+      c.known ? null : el("span", { class: "tag warn", text: "Non registrato nella dashboard" }),
+    ]);
+    const life = state.overview.computers.lifecycle || {};
+    const actions = el("div", { class: "actions" }, [
+      running ? el("a", { class: "button primary grow", href: "/lab/computer/" + c.id, target: "_blank", rel: "noopener", text: "Apri" }) : null,
+      running ? el("button", { type: "button", text: "Spegni", title: life.stop, onclick: function () { simpleComputer(c.id, "stop", this); } }) : null,
+      stopped ? el("button", { type: "button", class: "primary grow", text: "Accendi", title: life.start, onclick: function () { simpleComputer(c.id, "start", this); } }) : null,
+      c.known ? el("button", { type: "button", text: "Accesso agente", onclick: function () { openKey({ kind: "computer", id: c.id, has_agent_key: c.has_agent_key }); } }) : null,
+      c.known ? el("button", { type: "button", class: "danger", text: "Reset", title: life.reset, onclick: function () { openConfirm("reset", { id: c.id, state: c.state }, "computer"); } }) : null,
+      c.known ? el("button", { type: "button", class: "danger", text: "Elimina", title: life.destroy, onclick: function () { openConfirm("destroy", { id: c.id, state: c.state }, "computer"); } }) : null,
+    ]);
+    const body = el("div", { class: "card-body" }, [title, c.label ? el("p", { class: "muted small", text: c.label }) : null, kind, meta, actions]);
+    return el("article", { class: "card", "data-computer": c.id, "data-state": c.state }, [thumb, body]);
+  }
+
+  function quotaText(q) {
+    if (!q || !q.memory_mb) return "";
+    return "Computer " + q.computers.used + " su " + q.computers.max + " · CPU " + q.cores.used + " su " + q.cores.max
+      + " · RAM " + gb(q.memory_mb.used) + " su " + gb(q.memory_mb.max) + " · disco " + q.disk_gb.used + " su " + q.disk_gb.max + " GB";
+  }
+
+  function fits(t, q) {
+    if (!q || !q.memory_mb) return "";
+    if (q.computers.used + 1 > q.computers.max) return "Limite di computer raggiunto.";
+    if (q.cores.used + t.cores > q.cores.max) return "CPU insufficienti nella quota del lab.";
+    if (q.memory_mb.used + t.memory_mb > q.memory_mb.max) return "RAM insufficiente nella quota del lab.";
+    if (q.disk_gb.used + t.disk_gb > q.disk_gb.max) return "Disco insufficiente nella quota del lab.";
+    return "";
+  }
+
+  function renderTypes() {
+    const o = state.overview;
+    const c = o.computers || { enabled: false };
+    const options = [{ id: "container", label: "Desktop Linux leggero", detail: "Container Docker nella VM " + o.host_vm + " · " + o.limits.desktop_memory_mb + " MB RAM. Pronto in circa un minuto.", reason: "" }];
+    if (c.enabled && c.ok) {
+      c.catalog.forEach(function (t) {
+        options.push({ id: t.id, label: t.label, detail: "VM Proxmox · " + t.cores + " CPU · " + gb(t.memory_mb) + " RAM · " + t.disk_gb + " GB disco",
+                       reason: t.available ? fits(t, c.quota) : (t.reason || "Non disponibile.") });
+      });
+    }
+    if (!options.some(function (opt) { return opt.id === state.chosenType && !opt.reason; })) state.chosenType = "container";
+    const list = $("create-types");
+    list.replaceChildren.apply(list, options.map(function (opt) {
+      const input = el("input", { type: "radio", name: "create-type", value: opt.id, disabled: !!opt.reason, checked: opt.id === state.chosenType,
+                                  onchange: function () { state.chosenType = opt.id; } });
+      return el("label", { class: "type-option" + (opt.reason ? " off" : "") }, [
+        input,
+        el("span", { class: "type-text" }, [
+          el("strong", { text: opt.label }),
+          el("span", { class: "muted small", text: opt.detail }),
+          opt.reason ? el("span", { class: "small warn-text", text: opt.reason }) : null,
+        ]),
+      ]);
+    }));
+    let note = "";
+    if (!c.enabled) note = "Sono disponibili solo i desktop leggeri: i computer su richiesta non sono attivi in questa installazione.";
+    else if (!c.ok) note = "Il controller del nodo non risponde: " + c.error;
+    else note = quotaText(c.quota);
+    $("create-quota").textContent = note;
+  }
+
   function render() {
     const o = state.overview;
     $("context").textContent = o.node ? "Nodo " + o.node + " · installazione " + o.deployment : "";
@@ -112,15 +201,23 @@
     error.hidden = o.backend_ok;
     error.textContent = o.backend_ok ? "" : "Il backend dei desktop non risponde: " + o.backend_error + ". Eseguire 'diagnose' dal nodo.";
     const active = o.desktops.filter(function (d) { return d.state === "running" || d.state === "starting" || d.state === "paused"; }).length;
-    $("desktops-sub").textContent = active + " attivi su " + o.limits.max_desktops + " · " + o.limits.desktop_memory_mb + " MB di RAM per desktop";
+    const machines = o.computers || { enabled: false };
+    $("desktops-sub").textContent = "Desktop leggeri: " + active + " attivi su " + o.limits.max_desktops + " · " + o.limits.desktop_memory_mb + " MB di RAM per desktop"
+      + (machines.enabled ? (machines.ok ? " · " + quotaText(machines.quota) : " · controller del nodo non raggiungibile") : "");
     $("open-create").disabled = !o.backend_ok;
 
     const grid = $("desktops");
-    const signature = JSON.stringify(o.desktops) + state.shotTick;
+    const items = (machines.enabled && machines.items) ? machines.items : [];
+    const signature = JSON.stringify(o.desktops) + JSON.stringify(items) + state.shotTick;
     if (grid.dataset.signature !== signature) {
       grid.dataset.signature = signature;
-      if (o.desktops.length) grid.replaceChildren.apply(grid, o.desktops.map(renderDesktop));
-      else grid.replaceChildren(el("div", { class: "empty", text: "Nessun desktop. Premere \"Crea desktop\" per avviarne uno." }));
+      const cards = o.desktops.map(renderDesktop).concat(items.map(renderComputer));
+      if (cards.length) grid.replaceChildren.apply(grid, cards);
+      else grid.replaceChildren(el("div", { class: "empty", text: "Nessun computer. Premere \"Nuovo computer\" per avviarne uno." }));
+    }
+    if (machines.enabled && !machines.ok) {
+      error.hidden = false;
+      error.textContent = (o.backend_ok ? "" : error.textContent + " ") + "Il controller del nodo non risponde: " + machines.error;
     }
 
     const vms = $("vms");
@@ -151,10 +248,17 @@
 
     const legend = $("legend");
     const names = { stop: "Arresta", start: "Avvia", export: "Esporta", reset: "Reset", destroy: "Elimina" };
-    legend.replaceChildren.apply(legend, Object.keys(names).reduce(function (list, key) {
-      list.push(el("dt", { text: names[key] }), el("dd", { text: o.lifecycle[key] }));
+    const entries = Object.keys(names).reduce(function (list, key) {
+      list.push(el("dt", { text: names[key] + " (desktop leggero)" }), el("dd", { text: o.lifecycle[key] }));
       return list;
-    }, []));
+    }, []);
+    if (machines.enabled && machines.lifecycle) {
+      const vmNames = { stop: "Spegni", start: "Accendi", reset: "Reset", destroy: "Elimina" };
+      Object.keys(vmNames).forEach(function (key) {
+        entries.push(el("dt", { text: vmNames[key] + " (VM Proxmox)" }), el("dd", { text: machines.lifecycle[key] }));
+      });
+    }
+    legend.replaceChildren.apply(legend, entries);
   }
 
   async function refresh() {
@@ -176,6 +280,20 @@
     button.textContent = "Attendere...";
     try {
       await api("POST", "/lab/api/desktops/" + id + "/" + action, {});
+    } catch (err) {
+      window.alert(err.message);
+    }
+    button.disabled = false;
+    button.textContent = original;
+    await refresh();
+  }
+
+  async function simpleComputer(id, action, button) {
+    const original = button.textContent;
+    button.disabled = true;
+    button.textContent = "Attendere...";
+    try {
+      await api("POST", "/lab/api/computers/" + id + "/" + action, {});
     } catch (err) {
       window.alert(err.message);
     }
@@ -210,32 +328,46 @@
     }
   }
 
-  function showKey(desktopId, key) {
+  function nounOf(target) { return target.kind === "computer" ? "Computer " : "Desktop "; }
+
+  function showKey(target, key) {
     $("key-secret").hidden = false;
     $("key-value").textContent = key;
     const url = window.location.origin + "/mcp";
     const servers = {};
-    servers["lab-" + desktopId] = { url: url, headers: { "X-API-Key": key } };
+    servers["lab-" + target.id] = { url: url, headers: { "X-API-Key": key } };
     $("key-config").textContent = JSON.stringify({ mcpServers: servers }, null, 2);
-    $("key-intro").textContent = "Desktop " + desktopId + ". Endpoint per l'agente: " + url;
+    $("key-intro").textContent = nounOf(target) + target.id + ". Endpoint per l'agente: " + url;
+    setKeyScope(target);
+  }
+
+  function setKeyScope(target) {
+    $("key-scope").textContent = target.kind === "computer"
+      ? "La chiave vale solo per questo computer. L'agente vede lo schermo e usa mouse e tastiera di questa VM, e nessun'altra."
+      : "La chiave vale solo per questo desktop. Con questa chiave un agente non può vedere né usare gli altri desktop.";
   }
 
   function openKey(d) {
-    state.keyDesktop = d.id;
+    const target = { kind: d.kind || "desktop", id: d.id };
+    state.keyTarget = target;
+    setKeyScope(target);
     $("key-secret").hidden = true;
     $("key-error").textContent = "";
-    $("key-intro").textContent = "Desktop " + d.id + ". Endpoint per l'agente: " + window.location.origin + "/mcp. "
+    $("key-intro").textContent = nounOf(target) + d.id + ". Endpoint per l'agente: " + window.location.origin + "/mcp. "
       + (d.has_agent_key ? "La chiave attuale non si può rileggere: se è andata persa, generarne una nuova (la precedente smette di funzionare)." : "Nessuna chiave ancora generata.");
     $("dlg-key").showModal();
   }
 
-  function openConfirm(kind, d) {
-    state.confirm = { kind: kind, id: d.id };
+  function openConfirm(kind, d, target) {
+    const computer = target === "computer";
+    state.confirm = { kind: kind, id: d.id, target: computer ? "computer" : "desktop" };
     const reset = kind === "reset";
-    $("confirm-title").textContent = (reset ? "Reset del desktop " : "Elimina il desktop ") + d.id;
-    $("confirm-text").textContent = state.overview.lifecycle[kind];
-    $("confirm-export-row").hidden = !(reset && d.state === "running");
-    $("confirm-export").checked = reset && d.state === "running";
+    const noun = computer ? "computer " : "desktop ";
+    $("confirm-title").textContent = (reset ? "Reset del " + noun : "Elimina il " + noun) + d.id;
+    $("confirm-text").textContent = computer ? state.overview.computers.lifecycle[kind] : state.overview.lifecycle[kind];
+    $("confirm-label").textContent = "Per confermare digitare il nome del " + noun.trim();
+    $("confirm-export-row").hidden = computer || !(reset && d.state === "running");
+    $("confirm-export").checked = !computer && reset && d.state === "running";
     $("confirm-submit").textContent = reset ? "Esegui il reset" : "Elimina";
     $("confirm-submit").disabled = false;
     $("confirm-cancel").textContent = "Annulla";
@@ -258,6 +390,7 @@
     $("create-submit").hidden = false;
     $("create-submit").disabled = false;
     $("create-cancel").textContent = "Annulla";
+    renderTypes();
     $("dlg-create").showModal();
     $("create-id").focus();
   });
@@ -272,7 +405,10 @@
     $("create-submit").disabled = true;
     let job;
     try {
-      job = await api("POST", "/lab/api/desktops", { id: id, label: $("create-label").value.trim() });
+      const label = $("create-label").value.trim();
+      job = state.chosenType === "container"
+        ? await api("POST", "/lab/api/desktops", { id: id, label: label })
+        : await api("POST", "/lab/api/computers", { id: id, type: state.chosenType, label: label });
     } catch (err) {
       $("create-error").textContent = err.message;
       $("create-submit").disabled = false;
@@ -290,9 +426,9 @@
     }
     $("dlg-create").close();
     if (job.result && job.result.agent_key) {
-      state.keyDesktop = id;
+      state.keyTarget = { kind: state.chosenType === "container" ? "desktop" : "computer", id: id };
       $("key-error").textContent = "";
-      showKey(id, job.result.agent_key);
+      showKey(state.keyTarget, job.result.agent_key);
       $("dlg-key").showModal();
     }
   });
@@ -311,8 +447,9 @@
   $("key-rotate").addEventListener("click", async function () {
     if (!window.confirm("Generare una nuova chiave? La chiave attuale smette subito di funzionare.")) return;
     try {
-      const data = await api("POST", "/lab/api/desktops/" + state.keyDesktop + "/rotate-key", {});
-      showKey(state.keyDesktop, data.agent_key);
+      const base = state.keyTarget.kind === "computer" ? "/lab/api/computers/" : "/lab/api/desktops/";
+      const data = await api("POST", base + state.keyTarget.id + "/rotate-key", {});
+      showKey(state.keyTarget, data.agent_key);
       refresh();
     } catch (err) {
       $("key-error").textContent = err.message;
@@ -331,7 +468,8 @@
     $("confirm-submit").disabled = true;
     let job;
     try {
-      job = await api("POST", "/lab/api/desktops/" + c.id + "/" + c.kind, { confirm: c.id, export_first: $("confirm-export").checked && !$("confirm-export-row").hidden });
+      const base = c.target === "computer" ? "/lab/api/computers/" : "/lab/api/desktops/";
+      job = await api("POST", base + c.id + "/" + c.kind, { confirm: c.id, export_first: $("confirm-export").checked && !$("confirm-export-row").hidden });
     } catch (err) {
       $("confirm-error").textContent = err.message;
       $("confirm-submit").disabled = false;

@@ -27,10 +27,10 @@
     <section aria-labelledby="desktops-title">
       <div class="section-head">
         <div>
-          <h2 id="desktops-title">Desktop</h2>
+          <h2 id="desktops-title">Desktop e computer</h2>
           <p class="muted small" id="desktops-sub"></p>
         </div>
-        <button class="primary" id="open-create" type="button">Crea desktop</button>
+        <button class="primary" id="open-create" type="button">Nuovo computer</button>
       </div>
       <div class="grid" id="desktops" aria-live="polite"></div>
     </section>
@@ -76,13 +76,18 @@
   <dialog id="dlg-create" aria-labelledby="create-title">
     <form method="dialog" id="create-form" novalidate>
       <div class="dialog-body">
-        <h2 id="create-title">Crea desktop</h2>
+        <h2 id="create-title">Nuovo computer</h2>
         <div id="create-fields" class="fields">
+          <fieldset class="types">
+            <legend>Tipo</legend>
+            <div id="create-types" class="type-list"></div>
+            <p class="muted small" id="create-quota"></p>
+          </fieldset>
           <label>Nome
-            <span class="hint">Lettere minuscole, cifre e trattini. Esempio: desk-2</span>
+            <span class="hint">Lettere minuscole, cifre e trattini. Esempio: win-1</span>
             <input type="text" id="create-id" maxlength="31" autocomplete="off" autocapitalize="none" spellcheck="false" required>
           </label>
-          <label>Descrizione <span class="hint">Facoltativa. Aiuta a distinguere i desktop.</span>
+          <label>Descrizione <span class="hint">Facoltativa. Aiuta a distinguere i computer.</span>
             <input type="text" id="create-label" maxlength="60" autocomplete="off">
           </label>
           <div class="field-error" id="create-error" role="alert"></div>
@@ -110,7 +115,7 @@
         <strong>Configurazione MCP</strong>
         <pre id="key-config"></pre>
       </div>
-      <p class="muted small">La chiave vale solo per questo desktop. Con questa chiave un agente non può vedere né usare gli altri desktop.</p>
+      <p class="muted small" id="key-scope">La chiave vale solo per questo desktop. Con questa chiave un agente non può vedere né usare gli altri desktop.</p>
       <div class="field-error" id="key-error" role="alert"></div>
     </div>
     <div class="dialog-foot">
@@ -128,7 +133,7 @@
           <input type="checkbox" id="confirm-export" checked>
           <span>Prima esporta <code>~/workspace</code> tra i file esportati</span>
         </label>
-        <label>Per confermare digitare il nome del desktop
+        <label><span id="confirm-label">Per confermare digitare il nome del desktop</span>
           <input type="text" id="confirm-input" autocomplete="off" autocapitalize="none" spellcheck="false">
         </label>
         <div id="confirm-progress" hidden>

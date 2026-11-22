@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Computer - Lab agenti</title>
+  <link rel="stylesheet" href="/lab/static/style.css">
+</head>
+<body>
+  <div class="viewer">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">LA</span>
+        <h1 id="view-title">Computer</h1>
+      </div>
+      <span class="context" id="view-status" role="status">Connessione allo schermo...</span>
+      <span class="spacer"></span>
+      <button type="button" id="view-cad" disabled>Ctrl+Alt+Canc</button>
+      <button type="button" id="view-reconnect" hidden>Riconnetti</button>
+      <a class="button" href="/lab/">Torna alla dashboard</a>
+    </header>
+    <div id="view-screen" class="screen" aria-label="Schermo del computer"></div>
+  </div>
+  <script type="module" src="/lab/static/computer.js"></script>
+</body>
+</html>

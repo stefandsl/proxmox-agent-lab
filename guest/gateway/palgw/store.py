@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS desktop (
   id TEXT PRIMARY KEY, label TEXT NOT NULL DEFAULT '', agent_id TEXT NOT NULL,
   key_hash TEXT, key_created REAL, created REAL NOT NULL, baseline_at REAL
 );
+CREATE TABLE IF NOT EXISTS computer (
+  id TEXT PRIMARY KEY, type TEXT NOT NULL, label TEXT NOT NULL DEFAULT '',
+  key_hash TEXT, key_created REAL, created REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS export (
   name TEXT PRIMARY KEY, desktop_id TEXT NOT NULL, created REAL NOT NULL, bytes INTEGER NOT NULL, note TEXT NOT NULL DEFAULT ''
 );
@@ -139,6 +143,31 @@ class Store:
 
     def desktop_for_key(self, key):
         rows = self._x("SELECT id FROM desktop WHERE key_hash=?", (sha256(key),))
+        return rows[0]["id"] if rows else None
+
+    # ---- computers (Proxmox VMs made by the node controller) ------------------
+    def computers(self):
+        return {r["id"]: dict(r) for r in self._x("SELECT * FROM computer ORDER BY created")}
+
+    def computer(self, computer_id):
+        rows = self._x("SELECT * FROM computer WHERE id=?", (computer_id,))
+        return dict(rows[0]) if rows else None
+
+    def add_computer(self, computer_id, type_id, label=""):
+        if self.computer(computer_id) is None:
+            self._x("INSERT INTO computer(id, type, label, created) VALUES(?,?,?,?)", (computer_id, type_id, label or "", time.time()))
+
+    def new_computer_key(self, computer_id):
+        """Create the agent key of a computer. Only its hash is kept. The old key stops working at once."""
+        key = "pal_" + secrets.token_urlsafe(32)
+        self._x("UPDATE computer SET key_hash=?, key_created=? WHERE id=?", (sha256(key), time.time(), computer_id))
+        return key
+
+    def remove_computer(self, computer_id):
+        self._x("DELETE FROM computer WHERE id=?", (computer_id,))
+
+    def computer_for_key(self, key):
+        rows = self._x("SELECT id FROM computer WHERE key_hash=?", (sha256(key),))
         return rows[0]["id"] if rows else None
 
     # ---- exports and audit --------------------------------------------------

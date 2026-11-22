@@ -7,6 +7,7 @@ import http.client
 import io
 import json
 import os
+import secrets
 import shutil
 import socket
 import sys
@@ -177,7 +178,7 @@ class ControllerHarness:
         self.pve_server.close()
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
-    def request(self, method, path, body=None, *, signed=True, secret=None, timestamp=None, extra_headers=None):
+    def request(self, method, path, body=None, *, signed=True, secret=None, timestamp=None, extra_headers=None, nonce=None):
         raw_body = b""
         headers = {}
         if body is not None:
@@ -185,8 +186,10 @@ class ControllerHarness:
             headers["Content-Type"] = "application/json"
         if signed:
             ts = self.next_timestamp() if timestamp is None else int(timestamp)
-            sig = sign_request(secret or self.secret, method, path, ts, raw_body)
+            nonce = nonce or secrets.token_hex(16)
+            sig = sign_request(secret or self.secret, method, path, ts, raw_body, nonce)
             headers["X-PAL-Time"] = str(ts)
+            headers["X-PAL-Nonce"] = nonce
             headers["X-PAL-Signature"] = sig
         if extra_headers:
             headers.update(extra_headers)
@@ -243,12 +246,25 @@ class ControllerTests(unittest.TestCase):
     def test_signature_ok_bad_old_and_replayed(self):
         now = int(self.h.auth_clock.now)
         # Valid signature
-        status, data, _ = self.h.request("GET", "/v1/computers", timestamp=now)
+        nonce = "0123456789abcdef0123456789abcdef"
+        status, data, _ = self.h.request("GET", "/v1/computers", timestamp=now, nonce=nonce)
         self.assertEqual(status, 200)
         self.assertEqual(data, {"computers": []})
 
-        # Exact replay within 120s must be refused with 401 and no detail
-        status, _, raw = self.h.request("GET", "/v1/computers", timestamp=now)
+        # The same request in the same second with a new nonce is a new request, not a replay
+        status, _, _ = self.h.request("GET", "/v1/computers", timestamp=now)
+        self.assertEqual(status, 200)
+
+        # Missing or malformed nonce
+        sig = sign_request(self.h.secret, "GET", "/v1/computers", now, b"")
+        status, _, raw = self.h.request("GET", "/v1/computers", signed=False,
+                                        extra_headers={"X-PAL-Time": str(now), "X-PAL-Signature": sig})
+        self.assertEqual((status, raw), (401, b""))
+        status, _, raw = self.h.request("GET", "/v1/computers", timestamp=now, nonce="not-hex")
+        self.assertEqual((status, raw), (401, b""))
+
+        # Exact replay (same nonce) within 120s must be refused with 401 and no detail
+        status, _, raw = self.h.request("GET", "/v1/computers", timestamp=now, nonce=nonce)
         self.assertEqual(status, 401)
         self.assertEqual(raw, b"")
 
@@ -258,13 +274,14 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(raw, b"")
 
         # Tampered body (signature computed over different body)
-        bad_sig = sign_request(self.h.secret, "POST", "/v1/computers", now + 2, b'{"id":"a","type":"linux"}')
+        bad_nonce = secrets.token_hex(16)
+        bad_sig = sign_request(self.h.secret, "POST", "/v1/computers", now + 2, b'{"id":"a","type":"linux"}', bad_nonce)
         status, _, raw = self.h.request(
             "POST",
             "/v1/computers",
             body=b'{"id":"b","type":"linux"}',
             signed=False,
-            extra_headers={"X-PAL-Time": str(now + 2), "X-PAL-Signature": bad_sig},
+            extra_headers={"X-PAL-Time": str(now + 2), "X-PAL-Nonce": bad_nonce, "X-PAL-Signature": bad_sig},
         )
         self.assertEqual(status, 401)
         self.assertEqual(raw, b"")
@@ -560,8 +577,10 @@ class ControllerTests(unittest.TestCase):
         if proto:
             lines.append("Sec-WebSocket-Protocol: %s" % proto)
         if signed:
-            sig = sign_request(self.h.secret, "GET", path, ts, b"")
+            nonce = secrets.token_hex(16)
+            sig = sign_request(self.h.secret, "GET", path, ts, b"", nonce)
             lines.append("X-PAL-Time: %d" % ts)
+            lines.append("X-PAL-Nonce: %s" % nonce)
             lines.append("X-PAL-Signature: %s" % sig)
         raw_req = ("\r\n".join(lines) + "\r\n\r\n").encode("ascii")
 

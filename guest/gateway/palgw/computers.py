@@ -1,0 +1,401 @@
+"""Computers on demand: Proxmox VMs made by the node controller (docs/PLAN-COMPUTERS.md).
+
+The console keeps only what the operator and the agents need: the computer id, its type, a label and the hash
+of its agent key. Everything about the VM itself (VMID, size, power state) comes from the controller, which is
+the only part of the lab allowed to create or remove VMs.
+"""
+
+import asyncio
+import json
+import os
+import secrets
+import time
+
+import aiohttp
+from aiohttp import WSMsgType, web
+
+from . import policy
+from .controller import Controller, ControllerError
+from .png import downscale_rgb, encode_rgb
+from .rfb import RfbClient, RfbError
+from .vmagent import VmAgent
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATIC = os.path.join(HERE, "static")
+SHOT_CACHE_SECONDS = 8
+COMPUTER_LIFECYCLE = {
+    "stop": "Spegne subito la VM, come togliere la corrente. Il disco resta. I programmi aperti si chiudono senza salvare.",
+    "start": "Accende la VM con lo stesso disco di prima.",
+    "reset": "Cancella la VM e la ricrea dal template pulito, con lo stesso nome. Tutti i dati della VM vanno persi. La chiave agente resta valida.",
+    "destroy": "Cancella la VM, il suo disco e la sua chiave agente.",
+}
+OS_LABEL = {"linux": "Linux", "windows": "Windows", "android": "Android", "macos": "macOS"}
+
+
+def json_error(status, message):
+    return web.json_response({"error": message}, status=status)
+
+
+class WsTransport:
+    """Byte stream over a WebSocket: what the RFB client needs (recv exactly n bytes, send, close)."""
+
+    def __init__(self, ws, timeout=20):
+        self.ws = ws
+        self.timeout = timeout
+        self._buffer = bytearray()
+
+    async def recv(self, n):
+        while len(self._buffer) < n:
+            msg = await asyncio.wait_for(self.ws.receive(), self.timeout)
+            if msg.type == WSMsgType.BINARY:
+                self._buffer.extend(msg.data)
+            elif msg.type == WSMsgType.TEXT:
+                self._buffer.extend(msg.data.encode("latin-1"))
+            else:
+                raise ConnectionError("screen connection closed")
+        data = bytes(self._buffer[:n])
+        del self._buffer[:n]
+        return data
+
+    async def send(self, data):
+        await self.ws.send_bytes(bytes(data))
+
+    async def close(self):
+        await self.ws.close()
+
+
+class ComputerService:
+    def __init__(self, gateway, url, secret):
+        self.g = gateway
+        self.ctl = Controller(url, secret)
+        self.shots = {}
+
+    @property
+    def enabled(self):
+        return self.ctl.enabled
+
+    async def close(self):
+        await self.ctl.close()
+
+    # ------------------------------------------------------------------ views
+    async def overview(self):
+        """Catalog, quota and computers for the dashboard. A controller failure is shown, never hidden."""
+        if not self.enabled:
+            return {"enabled": False}
+        try:
+            catalog, quota, live = await asyncio.gather(self.ctl.catalog(), self.ctl.quota(), self.ctl.computers())
+        except ControllerError as err:
+            return {"enabled": True, "ok": False, "error": str(err), "catalog": [], "quota": {}, "items": self._rows_only()}
+        types = {t["id"]: t for t in catalog}
+        known = self.g.store.computers()
+        live_by_id = {c["id"]: c for c in live}
+        items = []
+        for computer_id in sorted(set(known) | set(live_by_id)):
+            row, vm = known.get(computer_id, {}), live_by_id.get(computer_id, {})
+            kind = types.get(vm.get("type") or row.get("type"), {})
+            items.append({
+                "id": computer_id, "label": row.get("label", ""), "type": vm.get("type") or row.get("type", ""),
+                "type_label": kind.get("label") or vm.get("type") or row.get("type", ""),
+                "os": kind.get("os", ""), "os_label": OS_LABEL.get(kind.get("os", ""), kind.get("os", "")),
+                "vmid": vm.get("vmid"), "state": vm.get("status") or "assente",
+                "cores": vm.get("cores"), "memory_mb": vm.get("memory_mb"), "disk_gb": vm.get("disk_gb"),
+                "template_vmid": kind.get("template_vmid"), "has_agent_key": bool(row.get("key_hash")),
+                "known": bool(row), "created_at": vm.get("created") or row.get("created"),
+            })
+        return {"enabled": True, "ok": True, "error": "", "catalog": catalog, "quota": quota, "items": items,
+                "lifecycle": COMPUTER_LIFECYCLE}
+
+    def _rows_only(self):
+        return [{"id": cid, "label": r["label"], "type": r["type"], "type_label": r["type"], "state": "sconosciuto",
+                 "has_agent_key": bool(r["key_hash"]), "known": True} for cid, r in self.g.store.computers().items()]
+
+    # ------------------------------------------------------------------- jobs
+    def _job(self, kind, computer_id, stages, runner, actor):
+        """Same job record as the desktop jobs, so the dashboard shows both the same way."""
+        job_id = secrets.token_hex(8)
+        job = {"id": job_id, "kind": kind, "desktop": computer_id, "state": "running", "stage": 0, "stages": list(stages),
+               "error": "", "result": {}, "started": time.time()}
+        self.g.jobs[job_id] = job
+
+        async def run():
+            try:
+                async with self.g.lock_for("computer:" + computer_id):
+                    job["result"] = await runner(job) or {}
+                job["stage"], job["state"] = len(job["stages"]), "done"
+                self.g.store.audit(actor, "computer-" + kind, computer_id, "ok")
+            except ControllerError as err:
+                job["state"], job["error"] = "failed", str(err)
+                self.g.store.audit(actor, "computer-" + kind, computer_id, "failed: %s" % err)
+            except Exception as err:  # noqa: BLE001 - the job reports the failure to the operator
+                job["state"], job["error"] = "failed", "errore interno: %s" % type(err).__name__
+                self.g.store.audit(actor, "computer-" + kind, computer_id, "failed: %r" % err)
+        job["task"] = asyncio.get_event_loop().create_task(run())
+        return job
+
+    async def _follow(self, job, controller_job_id, extra_stages=()):
+        """Mirror the controller's job into the console job until it ends."""
+        while True:
+            remote = await self.ctl.job(controller_job_id)
+            if remote.get("stages"):
+                job["stages"] = list(remote["stages"]) + list(extra_stages)
+            job["stage"] = int(remote.get("stage") or 0)
+            if remote.get("state") == "failed":
+                raise ControllerError(remote.get("error") or "Operazione non riuscita sul nodo.")
+            if remote.get("state") == "done":
+                return remote.get("result") or {}
+            await asyncio.sleep(2)
+
+    def create(self, computer_id, type_id, label, actor):
+        async def runner(job):
+            controller_job = await self.ctl.create(computer_id, type_id)
+            self.g.store.add_computer(computer_id, type_id, label)
+            result = await self._follow(job, controller_job, ["Chiave dell'agente"])
+            job["stage"] = len(job["stages"]) - 1
+            key = self.g.store.new_computer_key(computer_id)
+            return {"agent_key": key, "vmid": result.get("vmid")}
+        stages = ["Controllo capacità", "Clonazione del template", "Controllo della rete", "Accensione", "Chiave dell'agente"]
+        return self._job("create", computer_id, stages, runner, actor)
+
+    def reset(self, computer_id, actor):
+        async def runner(job):
+            answer = await self.ctl.action(computer_id, "reset")
+            await self._follow(job, answer["job"])
+            self.shots.pop(computer_id, None)
+            return {}
+        return self._job("reset", computer_id, ["Cancellazione della VM", "Clonazione del template", "Controllo della rete", "Accensione"], runner, actor)
+
+    def destroy(self, computer_id, actor):
+        async def runner(job):
+            await self._follow(job, await self.ctl.destroy(computer_id))
+            self.g.store.remove_computer(computer_id)
+            self.shots.pop(computer_id, None)
+            return {}
+        return self._job("destroy", computer_id, ["Spegnimento", "Cancellazione della VM e del disco"], runner, actor)
+
+    # ---------------------------------------------------------------- screen
+    async def open_rfb(self, computer_id):
+        """Connected RFB client for one computer (agent control and thumbnails)."""
+        grant = await self.ctl.vnc(computer_id)
+        ws = await self.ctl.vnc_socket(computer_id, grant["session"])
+        transport = WsTransport(ws)
+        client = RfbClient(transport, password=grant.get("password", ""), timeout=20.0)
+        try:
+            await client.connect()
+        except BaseException:
+            await transport.close()
+            raise
+        return client
+
+    async def screenshot_png(self, computer_id, scale=1):
+        cached = self.shots.get(computer_id)
+        if cached and time.time() - cached[0] < SHOT_CACHE_SECONDS and scale == cached[2]:
+            return cached[1]
+        client = await self.open_rfb(computer_id)
+        try:
+            width, height, rgb = await client.screenshot()
+        finally:
+            await client.close()
+        width, height, rgb = downscale_rgb(width, height, rgb, scale)
+        png = encode_rgb(width, height, rgb)
+        self.shots[computer_id] = (time.time(), png, scale)
+        return png
+
+    # ----------------------------------------------------------------- agents
+    def agent_for(self, computer_id):
+        async def power(action):
+            if action not in ("start", "stop"):
+                raise ValueError("action must be start or stop")
+            await self.ctl.action(computer_id, action)
+            self.shots.pop(computer_id, None)
+            return {"ok": True}
+
+        async def status():
+            for item in await self.ctl.computers():
+                if item.get("id") == computer_id:
+                    return {"state": item.get("status"), "type": item.get("type"), "cores": item.get("cores"),
+                            "memory_mb": item.get("memory_mb")}
+            return {"state": "absent"}
+        return VmAgent(lambda: self.open_rfb(computer_id), power=power, status=status)
+
+
+# ================================================================== handlers
+def svc(request):
+    return request.app["computers"]
+
+
+def computer_id_of(request):
+    computer_id = request.match_info["id"]
+    if not policy.DESKTOP_ID_RE.match(computer_id):
+        raise web.HTTPBadRequest(text=json.dumps({"error": "Identificativo del computer non valido."}), content_type="application/json")
+    return computer_id
+
+
+def known_or_404(request):
+    computer_id = computer_id_of(request)
+    if svc(request).g.store.computer(computer_id) is None:
+        raise web.HTTPNotFound(text=json.dumps({"error": "Computer non trovato."}), content_type="application/json")
+    return computer_id
+
+
+def job_view(job):
+    return {k: v for k, v in job.items() if k != "task"}
+
+
+async def api_create(request):
+    s = svc(request)
+    if not s.enabled:
+        return json_error(404, "I computer su richiesta non sono attivi in questa installazione.")
+    try:
+        body = await request.json()
+    except ValueError:
+        return json_error(400, "Richiesta non valida.")
+    computer_id = str(body.get("id", "")).strip().lower()
+    type_id, label = str(body.get("type", "")).strip(), str(body.get("label", "")).strip()[:60]
+    if not policy.DESKTOP_ID_RE.match(computer_id):
+        return json_error(400, "Nome non valido: usare lettere minuscole, cifre e trattini (massimo 31 caratteri).")
+    if s.g.store.computer(computer_id) or s.g.store.desktop(computer_id):
+        return json_error(409, "Esiste già un desktop o un computer con questo nome.")
+    try:
+        types = {t["id"]: t for t in await s.ctl.catalog()}
+    except ControllerError as err:
+        return json_error(502, str(err))
+    kind = types.get(type_id)
+    if kind is None:
+        return json_error(400, "Tipo di computer sconosciuto.")
+    if not kind.get("available"):
+        return json_error(409, kind.get("reason") or "Questo tipo di computer non è disponibile.")
+    job = s.create(computer_id, type_id, label, request["session"]["username"])
+    return web.json_response(job_view(job), status=202)
+
+
+async def api_action(request):
+    s = svc(request)
+    computer_id, action = known_or_404(request), request.match_info["action"]
+    actor = request["session"]["username"]
+    try:
+        body = await request.json() if request.can_read_body else {}
+    except ValueError:
+        body = {}
+    if action in ("start", "stop"):
+        try:
+            async with s.g.lock_for("computer:" + computer_id):
+                await s.ctl.action(computer_id, action)
+        except ControllerError as err:
+            return json_error(502, str(err))
+        s.shots.pop(computer_id, None)
+        s.g.store.audit(actor, "computer-" + action, computer_id)
+        return web.json_response({"ok": True, "meaning": COMPUTER_LIFECYCLE[action]})
+    if action == "rotate-key":
+        key = s.g.store.new_computer_key(computer_id)
+        s.g.store.audit(actor, "computer-rotate-key", computer_id)
+        return web.json_response({"ok": True, "agent_key": key})
+    if action in ("reset", "destroy"):
+        if body.get("confirm") != computer_id:
+            return json_error(400, "Per confermare digitare il nome del computer.")
+        job = (s.reset if action == "reset" else s.destroy)(computer_id, actor)
+        return web.json_response(job_view(job), status=202)
+    return json_error(404, "Azione sconosciuta.")
+
+
+async def api_screenshot(request):
+    s = svc(request)
+    computer_id = known_or_404(request)
+    try:
+        png = await s.screenshot_png(computer_id, scale=2)
+    except (ControllerError, ConnectionError, OSError, asyncio.TimeoutError, RfbError):
+        return web.Response(status=503, text="schermo non disponibile")
+    return web.Response(body=png, content_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+async def api_vnc(request):
+    """Open a screen session for the operator's browser. The password is single use and only for this session."""
+    s = svc(request)
+    computer_id = known_or_404(request)
+    try:
+        grant = await s.ctl.vnc(computer_id)
+    except ControllerError as err:
+        return json_error(502, str(err))
+    s.g.store.audit(request["session"]["username"], "computer-view", computer_id)
+    return web.json_response({"socket": "/lab/ws/computer/%s/%s" % (computer_id, grant["session"]),
+                              "password": grant.get("password", "")})
+
+
+async def ws_screen(request):
+    """Relay between the operator's browser (noVNC) and the controller. Operator session and same origin are
+    checked by the guard middleware before this handler runs."""
+    s = svc(request)
+    computer_id = known_or_404(request)
+    session_id = request.match_info["session"]
+    if request.get("session") is None:
+        return json_error(401, "Accesso richiesto.")
+    try:
+        upstream = await s.ctl.vnc_socket(computer_id, session_id)
+    except ControllerError as err:
+        return json_error(502, str(err))
+    browser = web.WebSocketResponse(protocols=("binary",), max_msg_size=0)
+    await browser.prepare(request)
+
+    async def pump(src, dst):
+        async for msg in src:
+            if msg.type == WSMsgType.BINARY:
+                await dst.send_bytes(msg.data)
+            elif msg.type == WSMsgType.TEXT:
+                await dst.send_str(msg.data)
+            else:
+                break
+    tasks = [asyncio.ensure_future(pump(browser, upstream)), asyncio.ensure_future(pump(upstream, browser))]
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await upstream.close()
+        await browser.close()
+    return browser
+
+
+async def page(request):
+    known_or_404(request)
+    return web.FileResponse(os.path.join(STATIC, "computer.html"), headers={"Cache-Control": "no-store"})
+
+
+async def handle_mcp(request, computer_id):
+    """Agent endpoint for a key that belongs to a computer. The key decides the computer: no tool takes an id."""
+    s = svc(request)
+    if request.method == "GET":
+        return web.Response(status=405, text="This endpoint answers POST with JSON only.")
+    if request.method == "DELETE":
+        return web.Response(status=204)
+    if request.method != "POST":
+        return json_error(405, "Method not allowed.")
+    try:
+        payload = json.loads(await request.read(), object_pairs_hook=policy.no_duplicate_keys)
+    except ValueError:
+        return json_error(400, "Body must be JSON-RPC without duplicate keys.")
+    agent = s.agent_for(computer_id)
+    try:
+        status, answer = await agent.handle(payload)
+    except (ControllerError, ConnectionError, aiohttp.ClientError, asyncio.TimeoutError) as err:
+        return json_error(502, "Computer backend unreachable: %s" % err)
+    finally:
+        await agent.close()
+    if answer is None:
+        return web.Response(status=status)
+    return web.json_response(answer, status=status)
+
+
+def setup(app, gateway, url, secret):
+    service = ComputerService(gateway, url, secret)
+    app["computers"] = service
+    r = app.router
+    r.add_get("/lab/computer/{id}", page)
+    r.add_post("/lab/api/computers", api_create)
+    r.add_get("/lab/api/computers/{id}/screenshot", api_screenshot)
+    r.add_post("/lab/api/computers/{id}/vnc", api_vnc)
+    r.add_post("/lab/api/computers/{id}/{action}", api_action)
+    r.add_get("/lab/ws/computer/{id}/{session}", ws_screen)
+
+    async def on_cleanup(_app):
+        await service.close()
+    app.on_cleanup.append(on_cleanup)
+    return service
