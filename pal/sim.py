@@ -479,16 +479,17 @@ class SimRunner:
                 return Result(0, json.dumps(acls))
             if action in ("modify", "delete") and len(pos) >= 3:
                 path = pos[2]
-                roleid = opts.get("role", "")
+                # Only the documented option names (man pveum: --roles, --users, --tokens).
+                roleid = opts.get("roles", "")
                 if not roleid:
-                    return Result(255, "", "acl: missing -role")
+                    return Result(255, "", "400 not enough arguments: roles")
                 entries = []
-                if "user" in opts:
-                    entries.append(("user", opts["user"]))
-                if "token" in opts:
-                    entries.append(("token", opts["token"]))
+                if "users" in opts:
+                    entries.append(("user", opts["users"]))
+                if "tokens" in opts:
+                    entries.append(("token", opts["tokens"]))
                 if not entries:
-                    return Result(255, "", "acl: missing -user or -token")
+                    return Result(255, "", "acl: missing --users or --tokens")
                 if action == "modify":
                     if roleid != "Administrator" and roleid not in roles:
                         return Result(255, "", "role '%s' does not exist" % roleid)

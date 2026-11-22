@@ -31,7 +31,8 @@ agent  --MCP-----------> /mcp                                          Proxmox A
 - Listens on `<lab gateway IP>:8790` only. A firewall rule lets only the app VM address reach that port.
 - Holds a Proxmox API token `pal-ctl-<deployment>@pve!lab` with privilege separation. The token's ACLs cover only:
   the pool `pal-<deployment>`, the template VMIDs (`VM.Clone`, `VM.Audit`), the VM storage (`Datastore.AllocateSpace`,
-  `Datastore.Audit`) and the lab bridge (`SDN.Use` on `/sdn/zones/localnetwork/<bridge>`). It cannot touch any other VM.
+  `Datastore.Audit`), the lab bridge (`SDN.Use` on `/sdn/zones/localnetwork/<bridge>`) and the node itself read only
+  (`Sys.Audit` on `/nodes/<node>`, for the free memory of the quota check). It cannot touch any other VM.
 - TLS to `https://127.0.0.1:8006` is pinned to the SHA-256 fingerprint of the node certificate, read at install time.
 - Every request from the console is signed: headers `X-PAL-Time` (unix seconds), `X-PAL-Nonce` (32 random hex
   digits) and `X-PAL-Signature` = hex HMAC-SHA256(secret, METHOD + "\n" + PATH_WITH_QUERY + "\n" + TIME + "\n" +

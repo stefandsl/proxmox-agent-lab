@@ -51,10 +51,17 @@ A run without questions, with an inventory file, is in the guide (chapter 10). T
 |---|---|---|
 | Application VM | Debian 13 with Docker, the desktop backend, the lab console and the agent endpoint | on the Proxmox node |
 | Desktop | a Linux desktop with a browser, in a Docker container. It is not a Proxmox VM | inside the application VM |
-| Lab console | login, "Create desktop", one agent key per desktop, start, stop, reset, export, delete | inside the application VM, the only published port |
+| Lab console | login, "New computer", one agent key per desktop or computer, start, stop, reset, export, delete | inside the application VM, the only published port |
+| Computer on demand (optional) | a real Proxmox VM cloned from a template you prepare: Linux, Windows, Android or macOS | on the Proxmox node, in the lab's own pool |
 
 The desktop runtime is [Screenbox](https://github.com/dklymentiev/screenbox) 0.16.1 at a pinned commit, with one small patch.
 The lab console is this project's own code. It stands in front of Screenbox and is the only way in.
+
+**Computers on demand.** With `[computers]` in the inventory, the **New computer** button also offers Proxmox VMs.
+A small controller on the node creates them with a Proxmox token that can act only inside the lab's pool. You see the
+VM's screen in the browser (noVNC), and its agent key gives an AI agent screenshot, mouse and keyboard of that VM only.
+Templates and their licenses are yours; iOS is not possible on this hardware. Design: [docs/PLAN-COMPUTERS.md](docs/PLAN-COMPUTERS.md).
+Status: fixture-tested only (simulated node, fake Proxmox API); never run on a real node.
 
 ## Commands of the launcher
 
@@ -107,6 +114,7 @@ Treat the code as reviewed, not as proven.
 |---|---|
 | `bootstrap.sh` | the launcher. It only checks, downloads, verifies and starts |
 | `pal/` | the installer engine. Python standard library only: plan, install, status, diagnose, rollback, guided mode, simulator |
+| `pal/controller/` | the node controller for computers on demand (installed and started by the installer when enabled) |
 | `guest/` | what runs in the application VM: setup, firewall, Compose file, systemd units, the lab console (`guest/gateway`) |
 | `lock/` | pinned upstream revisions and digests |
 | `release/` | builds the deterministic payload and writes the operator commands into the guides |
@@ -134,6 +142,7 @@ The second step writes the commit and the digests into this file, the Italian gu
 - [docs/LIVE-CHECKLIST.it.md](docs/LIVE-CHECKLIST.it.md): checklist for the first run on the real node (Italian)
 - [docs/TEST-REPORT.md](docs/TEST-REPORT.md): what is proven, at which level, and what is pending
 - [docs/DECISIONS.md](docs/DECISIONS.md): design decisions and the isolation gaps found in the upstream runtime
+- [docs/PLAN-COMPUTERS.md](docs/PLAN-COMPUTERS.md): computers on demand, contract between installer, controller and console
 - [NOTICE.md](NOTICE.md): third-party components and licenses
 
 ## License

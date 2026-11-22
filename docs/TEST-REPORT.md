@@ -17,6 +17,13 @@ Statuses used, and nothing else:
 | Installer engine on the simulated node | PASS (fixture) | 65 tests. 1 more is **PENDING**: it needs Linux (symbolic link) |
 | Guided mode and node changes on the simulated node | PASS (fixture) | 23 tests |
 | Lab console against the fake backend | PASS (fixture) | 39 tests |
+| Computers on demand: installer on the simulated node | PASS (fixture) | 27 tests. 1 more is **PENDING**: it needs POSIX file modes |
+| Computers on demand: node controller against a fake Proxmox API over pinned TLS | PASS (fixture) | 20 tests. 1 more is **PENDING**: it needs POSIX file modes |
+| Computers on demand: agent control (RFB client, VNC auth, PNG, MCP tools) against a fake RFB server | PASS (fixture) | 19 tests |
+| Computers on demand: console against a fake controller, end to end to the fake screen | PASS (fixture) | 18 tests |
+| Computers on demand: installer config loads in the real controller; real console with real controller | PASS (fixture) | 4 tests |
+| Computers on demand: dashboard, picker, card, screen page in a browser (dark, light, 375 px) | PASS (fixture) | by hand, dev stack with fakes |
+| Computers on demand: outside review (Gemini, round 1) | 2 findings: 1 real blocker fixed, 1 not a defect | `docs/GAUNTLET-COMPUTERS-1.md` |
 | Private download path against the real private repository | PASS (real services: GitHub API) | 23 checks. 2 more are **PENDING**: they need Linux and root |
 | Shell lint (ShellCheck 0.11.0, style level) | PASS (real tool) | 10 scripts and 1 generated script, 0 findings |
 | Compose file (`docker compose config`) | PASS (real tool, no daemon) | 1 file |
@@ -26,6 +33,7 @@ Statuses used, and nothing else:
 | Outside review, round 4 (one extra round, approved by the owner) | release 0.1.2 did **not** win: 2 more fixes confirmed, 3 findings judged still open (8 blockers). 7 changed in 0.1.3, 1 kept as a limit. **Not re-judged** | `docs/GAUNTLET-ROUND-4.md` |
 | Real stack: Screenbox + console in Docker | **PENDING** | job `real-services`, never run |
 | Anything on a real Proxmox node | **PENDING** | live run |
+| Computers on demand on a real node (token, clone, `vncproxy`, screen, agent) | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.8 |
 
 Release: version 0.1.4, commit `b1111c49c29c900e209f438772b347aca85c6d16`.
 Launcher SHA-256 `74e4aa57653eea0a83fd85a0fdc7c4da783ef863bf54f33c859a553f1c0aad5f`.
@@ -222,12 +230,32 @@ Not proven: real `ifup` with ifupdown2, the NAT and isolation rules on a real no
     console has not seen (for example after a console restart) gets 404 and must initialize again.
 11. The Debian cloud image has `python3` before any package is installed (the egress check uses it).
 
-## 10. Optional profiles
+## 10. Computers on demand - PASS (fixture), live PENDING
+
+Contract: `docs/PLAN-COMPUTERS.md`. Built by three Gemini workers in parallel, each on its own files; every test was
+run by the orchestrator. Three test layers:
+
+- **Each part alone.** Installer on the simulator (inventory, plan group and digest, install once, rerun creates
+  nothing, token secret in no output, PVE 9 privilege names dropped, foreign VM in the range blocks the plan, purge
+  removes only our computers and items). Controller against the fake Proxmox API over pinned TLS (signature, nonce,
+  replay, client address, quota, ownership, network check after clone, single-use screen session, relay).
+  Agent control against a fake RFB server (DES vectors, VNC auth, screenshot pixels, events, timeouts, every tool).
+- **Console end to end.** Agent key -> console -> fake controller -> WebSocket -> fake RFB server: screenshot,
+  click and typed keys arrive; an extra `computer_id` is refused; one computer's key opens only that computer;
+  a rotated key stops working; anonymous and cross-site requests get nothing.
+- **Real parts together.** The config the installer writes loads in the real controller. The real console creates,
+  stops and destroys a VM through the real controller and the fake Proxmox API, and the screen relay carries bytes
+  through both hops.
+
+Not shown: anything against a real Proxmox API. The fake copies the API as documented; plan section 5 lists the
+assumptions the live run must settle.
+
+## 11. Optional profiles
 
 - Full desktop (clone of a Proxmox template): clone path PASS (fixture). Browser access gateway: **not implemented**.
 - LXC: **not implemented**.
 
-## 11. Known limits
+## 12. Known limits
 
 - Console traffic between node and VM is plain HTTP on the lab bridge (decision D6).
 - DHCP for guests is not supported. TLS on the console is not implemented.
@@ -235,5 +263,7 @@ Not proven: real `ifup` with ifupdown2, the NAT and isolation rules on a real no
 - The launcher protects itself only when it is started as published, with `/bin/bash -p`. As root it refuses folders
   that others can write, `/tmp` included, and a path with a symbolic link (for example `/opt` as a link).
 - Open items of the last review: `docs/GAUNTLET-ROUND-4.md`, section "What stays open".
+- Computers on demand: macOS templates depend on the owner's own build and license decision; iOS is not offered.
+  Agent screenshots use raw RFB encoding: a full 1920x1080 frame is about 8 MB on the lab bridge.
 - The simulator once wrote test data to `G:\var\lib\proxmox-agent-lab` on the development PC (path bug, fixed).
   The folder holds only simulated data and can be deleted.

@@ -46,6 +46,8 @@ COMPUTER_PRIVS = (
     "Pool.Audit",
 )
 TEMPLATE_PRIVS = ("VM.Clone", "VM.Audit")
+# GET /nodes/{node}/status (free memory for the quota check) needs Sys.Audit on /nodes/{node}. Read only.
+NODE_PRIVS = ("Sys.Audit",)
 
 
 def names(inv):
@@ -56,6 +58,7 @@ def names(inv):
     pve_user = "pal-ctl-%s@pve" % dep
     role = "PALComputer-%s" % dep
     template_role = "PALTemplate-%s" % dep
+    node_role = "PALNode-%s" % dep
     token_id = "%s!%s" % (pve_user, TOKEN_NAME)
     unit = "pal-controller@%s.service" % dep
     bridge = inv["network"]["bridge"]
@@ -67,6 +70,7 @@ def names(inv):
         ("/pool/%s" % pool, role),
         ("/storage/%s" % storage, role),
         ("/sdn/zones/localnetwork/%s" % bridge, role),
+        ("/nodes/%s" % inv["node"], node_role),
     ] + [("/vms/%d" % tid, template_role) for tid in templates]
     return {
         "deployment": dep,
@@ -74,6 +78,7 @@ def names(inv):
         "user": pve_user,
         "role": role,
         "template_role": template_role,
+        "node_role": node_role,
         "token": TOKEN_NAME,
         "token_id": token_id,
         "sys_user": SYS_USER,
@@ -104,7 +109,7 @@ def plan_summary(inv, facts):
     lines = [
         "Pool Proxmox: %s (intervallo VMID %d..%d)" % (info["pool"], info["vmid_range"][0], info["vmid_range"][1]),
         "Utente Proxmox: %s   Token: %s (privsep)" % (info["user"], info["token"]),
-        "Ruoli Proxmox: %s, %s" % (info["role"], info["template_role"]),
+        "Ruoli Proxmox: %s, %s, %s" % (info["role"], info["template_role"], info["node_role"]),
     ]
     for path, role in info["acls"]:
         lines.append("ACL (utente e token): %s -> %s" % (path, role))
@@ -483,7 +488,7 @@ def _get_or_init_record(manifest, info, runner, release_dir):
         "deployment": info["deployment"],
         "pool": info["pool"],
         "user": info["user"],
-        "roles": [info["role"], info["template_role"]],
+        "roles": [info["role"], info["template_role"], info["node_role"]],
         "token": info["token"],
         "token_id": info["token_id"],
         "acls": [{"path": path, "role": role, "user": info["user"], "token": info["token_id"]} for path, role in info["acls"]],
@@ -603,7 +608,8 @@ def install(pve, inv, state, manifest, release, payload, journal, note, sleep, d
     roles_raw = _json_cmd(pve, ["pveum", "role", "list", "--output-format", "json"], "pveum role list")
     existing_roles = {r["roleid"]: set(_split_privs(r.get("privs", ""))) for r in roles_raw}
     known_privs = set().union(*existing_roles.values()) if existing_roles else set()
-    for role_name, wanted_privs in ((info["role"], COMPUTER_PRIVS), (info["template_role"], TEMPLATE_PRIVS)):
+    for role_name, wanted_privs in ((info["role"], COMPUTER_PRIVS), (info["template_role"], TEMPLATE_PRIVS),
+                                    (info["node_role"], NODE_PRIVS)):
         kept = [p for p in wanted_privs if not known_privs or p in known_privs]
         dropped = [p for p in wanted_privs if known_privs and p not in known_privs]
         if not kept:
@@ -722,8 +728,8 @@ def install(pve, inv, state, manifest, release, payload, journal, note, sleep, d
     if missing_acls:
         journal("computers_acls", "intent", target=info["deployment"])
         for kind, path, ugid, role_name in missing_acls:
-            flag = "-user" if kind == "user" else "-token"
-            res = runner.run(["pveum", "acl", "modify", path, flag, ugid, "-role", role_name])
+            flag = "--users" if kind == "user" else "--tokens"
+            res = runner.run(["pveum", "acl", "modify", path, flag, ugid, "--roles", role_name])
             if not res.ok:
                 journal("computers_acls", "failed", target=path)
                 raise ProvisionFailed("Impostazione ACL %s (%s) fallita: %s"
@@ -975,11 +981,11 @@ def remove_computers(pve, change):
     for acl in change.get("acls", []):
         path, role = acl["path"], acl["role"]
         if (path, "token", acl["token"], role) in existing_acls:
-            res = runner.run(["pveum", "acl", "delete", path, "-token", acl["token"], "-role", role])
+            res = runner.run(["pveum", "acl", "delete", path, "--tokens", acl["token"], "--roles", role])
             if not res.ok:
                 failures.append("rimozione ACL token %s fallita: %s" % (path, (res.err or res.out).strip()[:200]))
         if (path, "user", acl["user"], role) in existing_acls:
-            res = runner.run(["pveum", "acl", "delete", path, "-user", acl["user"], "-role", role])
+            res = runner.run(["pveum", "acl", "delete", path, "--users", acl["user"], "--roles", role])
             if not res.ok:
                 failures.append("rimozione ACL utente %s fallita: %s" % (path, (res.err or res.out).strip()[:200]))
 

@@ -126,3 +126,22 @@ See `docs/GAUNTLET-ROUND-4.md`.
 - Browser access to full-desktop VMs (Guacamole): not implemented. The clone path is implemented and fixture-tested.
 - DHCP for guests: not supported in this version. Static addresses from the inventory.
 - TLS on the console: see D6.
+
+## D14. Computers on demand (owner request, 2026-11-22)
+
+Plan and contract: `docs/PLAN-COMPUTERS.md`.
+
+- **A separate controller on the node, not the console.** Creating VMs needs a Proxmox credential. The console runs in
+  the same VM as the agent desktops, so it must not hold one. A small controller on the node holds a token that Proxmox
+  itself limits to one pool, the templates, the VM storage and the lab bridge. The console signs each request with a
+  shared secret, a timestamp and a random nonce; the controller also checks the client address.
+- **Proxmox draws the screen.** The VM's screen comes from Proxmox's own VNC console (`vncproxy` and `vncwebsocket`),
+  relayed byte for byte by the controller and the console. No VNC server or agent is needed inside the guest, so every
+  template type works the same way. The operator sees it with noVNC; agents use the same stream through a small RFB client.
+- **The key decides the computer.** Agent tools take no computer id. Any extra argument is refused.
+- **Templates are the operator's.** The installer never downloads an operating system for a computer type. Licenses
+  (Windows, macOS) stay the owner's decision. iOS is not offered: nothing runs iOS on this hardware.
+- **Built by three Gemini workers in parallel** (owner rule of 2026-11-22: Gemini only, Codex saved for later). Each worker
+  owned separate files. The workers could edit files but not run commands; the orchestrator ran every test. Integration
+  found two defects that the separate parts could not show alone: a signature collision for equal requests in the same
+  second (fixed with the nonce), and an agent screen connection that was never closed (typed keys were lost).

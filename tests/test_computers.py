@@ -342,6 +342,7 @@ class InstallComputers(unittest.TestCase):
         self.assertIn("PALTemplate-lab", state["roles"])
         self.assertEqual(set(state["roles"]["PALComputer-lab"]["privs"]), set(computers.COMPUTER_PRIVS))
         self.assertEqual(set(state["roles"]["PALTemplate-lab"]["privs"]), set(computers.TEMPLATE_PRIVS))
+        self.assertEqual(set(state["roles"]["PALNode-lab"]["privs"]), {"Sys.Audit"}, "node status for the quota, read only")
         self.assertIn("pal-ctl-lab@pve", state["users"])
         self.assertEqual(state["users"]["pal-ctl-lab@pve"]["tokens"]["lab"]["privsep"], 1)
         self.assertIn("pal-ctl", state["sys_users"])
@@ -352,6 +353,7 @@ class InstallComputers(unittest.TestCase):
             ("/pool/pal-lab", "PALComputer-lab"),
             ("/storage/local-lvm", "PALComputer-lab"),
             ("/sdn/zones/localnetwork/vmbr1", "PALComputer-lab"),
+            ("/nodes/pve-lab-01", "PALNode-lab"),
             ("/vms/9001", "PALTemplate-lab"),
             ("/vms/9002", "PALTemplate-lab"),
         ):

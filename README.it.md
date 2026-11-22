@@ -9,7 +9,8 @@ Un comando, incollato nella shell del nodo Proxmox, crea:
 
 - una **VM applicazione** (Debian 13) con Docker, il backend dei desktop, la dashboard e l'endpoint per gli agenti;
 - un **primo desktop di prova** (`desk-1`), già pronto;
-- una **dashboard** con login, dalla quale si creano altri desktop con il pulsante **Crea desktop**.
+- una **dashboard** con login, dalla quale si creano altri desktop con il pulsante **Nuovo computer**
+  (e, se attivati, anche VM Proxmox complete: capitolo 11).
 
 Due tipi di risorsa, da non confondere:
 
@@ -135,7 +136,7 @@ Da quel momento la password iniziale non vale più.
 
 | Voglio... | Come |
 |---|---|
-| creare un desktop | **Crea desktop**, scegliere un nome. Si vedono i passi di avanzamento. Alla fine appare la chiave agente: **copiarla subito**, non si può rileggere. |
+| creare un desktop | **Nuovo computer**, tipo *Desktop Linux leggero*, scegliere un nome. Si vedono i passi di avanzamento. Alla fine appare la chiave agente: **copiarla subito**, non si può rileggere. |
 | guardare o comandare un desktop | **Apri**. È la stessa sessione che vede l'agente. Mouse e tastiera sono attivi. |
 | collegare un agente | **Accesso agente**. Endpoint `http://localhost:18080/mcp`, intestazione `X-API-Key: <chiave>`. C'è la configurazione MCP pronta da copiare. |
 | fermare un desktop | **Arresta**. I file su disco restano. La memoria RAM **non** viene conservata: i programmi aperti si chiudono. |

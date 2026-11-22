@@ -38,7 +38,7 @@ Da usare quando Stefan indica il nodo dedicato e apre la prova. Ogni passo dice 
 ## D. Accettazione (definizione di "installato")
 
 - [ ] Tunnel aperto, login con la password iniziale, cambio password riuscito.
-- [ ] Dalla dashboard: **Crea desktop** `desk-2`, i passi avanzano, la chiave agente appare una volta.
+- [ ] Dalla dashboard: **Nuovo computer**, tipo *Desktop Linux leggero*, nome `desk-2`: i passi avanzano, la chiave agente appare una volta.
 - [ ] **Apri** `desk-2`: si vede lo schermo e si può usare il mouse.
 - [ ] `acceptance` dal nodo: `PAL_ACCEPT_RESULT pass=9 fail=0` e `Esito: tutte le prove superate.`
 - [ ] `desk-2`: scrivere un file in `~/workspace`, **Arresta**, **Avvia**: il file c'è ancora.
@@ -66,6 +66,15 @@ Queste parti sono scritte e provate solo su simulatore o backend finto. Vanno os
 5. Regole firewall tra desktop e verso il piano di controllo (`isolation.network`).
 6. Flusso dello schermo attraverso la console (`viewer.same_session`).
 7. Ripartenza automatica dopo il riavvio della VM.
+8. Computer su richiesta (solo se `[computers]` è attivo), nell'ordine, fermandosi al primo errore:
+   - `systemctl status pal-controller@lab` attivo; `curl -s http://10.77.0.1:8790/v1/health` risponde `ok` dal nodo.
+   - Dalla VM applicazione la stessa richiesta senza firma riceve 401 per ogni percorso tranne `/v1/health`.
+   - Nella dashboard il tipo con template presente è disponibile; uno senza template è grigio con il motivo.
+   - **Nuovo computer** di un tipo Linux: la VM nasce nel pool `pal-lab`, con la scheda sul bridge del lab, e si accende.
+   - **Apri**: lo schermo arriva (questo conferma che il token può usare `vncproxy` e `vncwebsocket`, piano sezione 5).
+   - Con la chiave agente: `screenshot`, `click`, `type` funzionano; un `computer_id` aggiunto viene rifiutato.
+   - **Elimina**: la VM sparisce. Una VM creata a mano nello stesso intervallo di VMID non viene toccata.
+   - Annotare i nomi dei privilegi che l'installer ha scartato (PVE 9 ne ha rinominati alcuni).
 
 Se una di queste fallisce: `diagnose`, correzione nel repository, nuovo rilascio con commit e digest nuovi, nuova installazione.
 
