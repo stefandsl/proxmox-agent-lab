@@ -12,7 +12,7 @@ import re
 import time
 import uuid
 
-from . import nodeprep, preflight, term
+from . import computers, nodeprep, preflight, term
 from .errors import Blocked, IntegrityFailed, NotReady, ProvisionFailed
 from .integrity import file_digest, tree_sha256
 from .state import write_owned, write_private
@@ -33,7 +33,7 @@ CMD_HEALTH = "sudo /opt/pal/current/guest/health.sh"
 CMD_CREDENTIALS = "sudo /opt/pal/current/guest/credentials.sh"
 CMD_ACCEPTANCE = "sudo /opt/pal/current/guest/acceptance.sh"
 
-DEADLINES = {"ssh": 420, "cloud_init": 900, "setup": 5400, "backend": 300, "agent": 180, "frontend": 180, "desktop": 420, "console_from_node": 120}
+DEADLINES = {"ssh": 420, "cloud_init": 900, "setup": 5400, "backend": 300, "agent": 180, "frontend": 180, "desktop": 420, "console_from_node": 120, "controller": 30}
 
 
 def _log(msg):
@@ -53,6 +53,7 @@ class Installer:
         self.run_id = uuid.uuid4().hex[:12]
         self.manifest = None
         self.results = []
+        self._controller_secret = ""
 
     # ------------------------------------------------------------------ util
     def _journal(self, step, phase, **data):
@@ -90,6 +91,8 @@ class Installer:
             upstream = self._acquire_upstream()
             for vm in self.inv["vms"]:
                 self._ensure_vm(vm, image, facts, run)
+            if self.inv.get("computers"):
+                self._setup_computers()
             app = self.inv["vms"][0]
             self._configure_guest(app, upstream)
             for vm in self.inv["vms"][1:]:
@@ -144,6 +147,14 @@ class Installer:
         if self.inv["storage"]["enable_snippets"] and store is not None and "snippets" not in str(store.get("content", "")).split(","):
             nodeprep.enable_snippets(self.pve, self.inv, self.state, self.manifest, journal, store)
             self._note("nodo", "snippet sullo storage %s" % self.inv["storage"]["snippets"], "creata", "contenuto precedente registrato")
+
+    def _setup_computers(self):
+        """Install and start the node controller for on-demand VM computers."""
+        journal = lambda step, phase, **kw: self._journal(step, phase, **kw)  # noqa: E731
+        self._controller_secret = computers.install(
+            self.pve, self.inv, self.state, self.manifest, self.release,
+            self.payload, journal, self._note, self.sleep, self.deadlines,
+        )
 
     # ----------------------------------------------------------------- keys
     def _keys(self):
@@ -486,6 +497,9 @@ class Installer:
             "PAL_SCREENBOX_COMMIT": self.lock["screenbox"]["commit"],
             "PAL_SCREENBOX_TREE_SHA256": self.lock["screenbox"]["tree_sha256"],
         }
+        if self.inv.get("computers") and self._controller_secret:
+            env["PAL_CONTROLLER_URL"] = "http://%s:%d" % (self.inv["network"]["gateway"], computers.CONTROLLER_PORT)
+            env["PAL_CONTROLLER_SECRET"] = self._controller_secret
         return "".join("%s=%s\n" % (k, v) for k, v in sorted(env.items()))
 
     def lab_inventory(self):
@@ -575,7 +589,7 @@ rm -rf "$rel.new"
 install -d -m 0755 "$rel.new/upstream"
 tar -xzf /tmp/pal-upload/payload.tar.gz -C "$rel.new"
 tar -xzf /tmp/pal-upload/screenbox.tar.gz -C "$rel.new/upstream" --strip-components=1
-install -m 0644 /tmp/pal-upload/install.env /etc/pal/install.env
+install -m 0600 /tmp/pal-upload/install.env /etc/pal/install.env
 install -m 0644 /tmp/pal-upload/inventory.json /etc/pal/inventory.json
 if [ -L /opt/pal/current ] && [ "$(readlink /opt/pal/current)" != "$rel" ]; then
   ln -sfn "$(readlink /opt/pal/current)" /opt/pal/previous

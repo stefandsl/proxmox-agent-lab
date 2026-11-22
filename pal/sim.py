@@ -5,6 +5,7 @@ lines the live runner sends, keeps its state in a JSON file and records every
 command, so tests can prove what the installer did and did not do.
 """
 
+import base64
 import hashlib
 import json
 import os
@@ -14,7 +15,27 @@ import uuid
 
 from .backend import Result
 
-MUTATING = ("qm", "ifup", "ifdown")
+MUTATING = ("qm", "ifup", "ifdown", "useradd")
+
+PVE8_PRIVS = [
+    "Datastore.Allocate", "Datastore.AllocateSpace", "Datastore.AllocateTemplate", "Datastore.Audit",
+    "Group.Allocate", "Mapping.Audit", "Mapping.Modify", "Mapping.Use", "Permissions.Modify",
+    "Pool.Allocate", "Pool.Audit", "Realm.Allocate", "Realm.AllocateUser",
+    "SDN.Allocate", "SDN.Audit", "SDN.Use",
+    "Sys.AccessNetwork", "Sys.Audit", "Sys.Console", "Sys.Incoming", "Sys.Modify", "Sys.PowerMgmt", "Sys.Syslog",
+    "User.Modify",
+    "VM.Allocate", "VM.Audit", "VM.Backup", "VM.Clone", "VM.Config.CDROM", "VM.Config.CPU",
+    "VM.Config.Cloudinit", "VM.Config.Disk", "VM.Config.HWType", "VM.Config.Memory",
+    "VM.Config.Network", "VM.Config.Options", "VM.Console", "VM.Migrate", "VM.Monitor",
+    "VM.PowerMgmt", "VM.Snapshot", "VM.Snapshot.Rollback",
+]
+PVE9_PRIVS = [p for p in PVE8_PRIVS if p not in ("VM.Monitor", "VM.Config.HWType")] + ["VM.GuestAgent.Audit"]
+SIM_CERT_DER = b"SIMULATED-PVE-NODE-CERT-DER-BYTES-0123456789ABCDEF"
+SIM_CERT_PEM = (
+    "-----BEGIN CERTIFICATE-----\n"
+    + base64.b64encode(SIM_CERT_DER).decode("ascii")
+    + "\n-----END CERTIFICATE-----\n"
+)
 DEFAULT_INTERFACES = """auto lo
 iface lo inet loopback
 
@@ -58,6 +79,9 @@ def default_state(node="pve-lab-01"):
         ],
         "default_route_dev": "vmbr0", "pingable": ["10.77.0.1"],
         "vms": {}, "guests": {}, "faults": [], "downloads": {},
+        "pools": {}, "roles": {}, "users": {"root@pam": {"userid": "root@pam", "enable": 1, "tokens": {}}},
+        "acls": [], "sys_users": ["root"], "services": {},
+        "pveum_missing": False, "pve_privileges": None, "controller_health": None,
     }
 
 
@@ -70,12 +94,20 @@ class SimRunner:
         self.ops_path = os.path.join(directory, "ops.jsonl")
         self.interfaces_path = os.path.join(directory, "network-interfaces")
         self.sbin_dir = os.path.join(directory, "sbin")
+        self.systemd_dir = os.path.join(directory, "etc", "systemd", "system")
+        self.controller_etc_dir = os.path.join(directory, "etc", "pal-controller")
+        self.controller_opt_dir = os.path.join(directory, "opt", "proxmox-agent-lab", "controller")
+        self.pve_cert_path = os.path.join(directory, "etc", "pve", "local", "pve-ssl.pem")
         os.makedirs(directory, exist_ok=True)
         if not os.path.isfile(self.state_path):
             self._save(default_state())
         if not os.path.isfile(self.interfaces_path):
             with open(self.interfaces_path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(DEFAULT_INTERFACES)
+        if not os.path.isfile(self.pve_cert_path):
+            os.makedirs(os.path.dirname(self.pve_cert_path), exist_ok=True)
+            with open(self.pve_cert_path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(SIM_CERT_PEM)
 
     # ------------------------------------------------------------- storage
     def _load(self):
@@ -96,7 +128,13 @@ class SimRunner:
 
     def _record(self, argv, rc):
         with open(self.ops_path, "a", encoding="utf-8") as fh:
-            mutating = argv[0] in MUTATING or argv[:2] == ["pvesm", "set"]
+            mutating = (
+                argv[0] in MUTATING
+                or argv[:2] == ["pvesm", "set"]
+                or (argv[0] == "pveum" and "list" not in argv[1:4])
+                or (argv[0] == "pvesh" and len(argv) > 1 and argv[1] in ("create", "set", "delete"))
+                or (argv[0] == "systemctl" and len(argv) > 1 and argv[1] in ("enable", "disable", "start", "stop", "restart", "daemon-reload"))
+            )
             fh.write(json.dumps({"argv": argv, "rc": rc, "mutating": mutating}) + "\n")
 
     # --------------------------------------------------------------- faults
@@ -133,9 +171,28 @@ class SimRunner:
     def http(self, method, url, headers=None, body=None, timeout=10):
         state = self._load()
         match = re.match(r"http://([\d.]+):(\d+)(/.*)", url)
-        guest = state["guests"].get(match.group(1)) if match else None
         with open(self.ops_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"argv": ["http", method, url], "rc": 0, "mutating": False}) + "\n")
+        fault = self._fault(state, ["http", method, url])
+        if fault:
+            return fault.get("status", 503), fault.get("err", "simulated http failure")
+        if match and match.group(3) == "/v1/health":
+            override = state.get("controller_health")
+            if isinstance(override, dict):
+                return int(override.get("status", 503)), str(override.get("body", ""))
+            host, port = match.group(1), int(match.group(2))
+            for unit, info in state.get("services", {}).items():
+                if unit.startswith("pal-controller@") and unit.endswith(".service") and info.get("active"):
+                    dep = unit[len("pal-controller@"):-len(".service")]
+                    cfg_path = os.path.join(self.controller_etc_dir, dep, "config.json")
+                    if os.path.isfile(cfg_path):
+                        with open(cfg_path, "r", encoding="utf-8") as fh:
+                            cfg = json.load(fh)
+                        listen = cfg.get("listen", {})
+                        if listen.get("host") == host and int(listen.get("port", 0)) == port:
+                            return 200, json.dumps({"ok": True, "node": state["node"], "version": cfg.get("version", "dev")})
+            return 0, "connection refused"
+        guest = state["guests"].get(match.group(1)) if match else None
         if not guest or not guest.get("services_up"):
             return 0, "connection refused"
         if match.group(3) == "/lab/healthz":
@@ -189,15 +246,77 @@ class SimRunner:
     def _resources(self, state):
         out = []
         for vmid, vm in sorted(state["vms"].items(), key=lambda kv: int(kv[0])):
-            out.append({"vmid": int(vmid), "name": vm["config"].get("name", ""), "type": vm.get("type", "qemu"), "node": state["node"],
-                        "status": vm["status"], "tags": vm["config"].get("tags", ""), "template": vm.get("template", 0),
-                        "id": "%s/%s" % (vm.get("type", "qemu"), vmid)})
+            entry = {"vmid": int(vmid), "name": vm["config"].get("name", ""), "type": vm.get("type", "qemu"), "node": state["node"],
+                     "status": vm["status"], "tags": vm["config"].get("tags", ""), "template": vm.get("template", 0),
+                     "id": "%s/%s" % (vm.get("type", "qemu"), vmid)}
+            if vm.get("pool"):
+                entry["pool"] = vm["pool"]
+            out.append(entry)
         return out
 
+    def _known_privs(self, state):
+        if state.get("pve_privileges") is not None:
+            return list(state["pve_privileges"])
+        match = re.search(r"pve-manager/(\d+)\.", state.get("version", ""))
+        if match and int(match.group(1)) >= 9:
+            return list(PVE9_PRIVS)
+        return list(PVE8_PRIVS)
+
+    def _roles_list(self, state):
+        out = [{"roleid": "Administrator", "privs": ",".join(sorted(self._known_privs(state))), "special": 1}]
+        for roleid, info in sorted(state.setdefault("roles", {}).items()):
+            out.append({"roleid": roleid, "privs": ",".join(sorted(info.get("privs", []))), "special": 0})
+        return out
+
+    def _pool_members(self, state, poolid):
+        return [r for r in self._resources(state) if r.get("pool") == poolid]
+
     def _cmd_pvesh(self, state, args, fault):
-        if len(args) < 2 or args[0] != "get":
-            return Result(1, "", "pvesh: only get is simulated")
-        path, node = args[1], state["node"]
+        if len(args) < 2:
+            return Result(1, "", "pvesh: missing verb or path")
+        verb, path, node = args[0], args[1], state["node"]
+        pools = state.setdefault("pools", {})
+        if verb == "create" and path == "/pools":
+            opts = self._opts(args[2:])
+            poolid = opts.get("poolid", "")
+            if not poolid:
+                return Result(255, "", "poolid missing")
+            if poolid in pools:
+                return Result(255, "", "pool '%s' already exists" % poolid)
+            pools[poolid] = {"poolid": poolid, "comment": opts.get("comment", "")}
+            self._save(state)
+            return Result(0)
+        if verb == "delete":
+            pm = re.match(r"^/pools/([^/]+)$", path)
+            if pm:
+                poolid = pm.group(1)
+                if poolid not in pools:
+                    return Result(255, "", "pool '%s' does not exist" % poolid)
+                if self._pool_members(state, poolid):
+                    return Result(255, "", "pool '%s' is not empty" % poolid)
+                del pools[poolid]
+                self._save(state)
+                return Result(0)
+            return Result(1, "", "pvesh delete: path '%s' non simulato" % path)
+        if verb != "get":
+            return Result(1, "", "pvesh: only get/create/delete are simulated")
+        if path == "/pools":
+            return Result(0, json.dumps([{"poolid": k, "comment": v.get("comment", "")} for k, v in sorted(pools.items())]))
+        pm = re.match(r"^/pools/([^/]+)$", path)
+        if pm:
+            poolid = pm.group(1)
+            if poolid not in pools:
+                return Result(2, "", "pool '%s' does not exist" % poolid)
+            return Result(0, json.dumps({"poolid": poolid, "comment": pools[poolid].get("comment", ""),
+                                         "members": self._pool_members(state, poolid)}))
+        if path == "/access/roles":
+            return Result(0, json.dumps(self._roles_list(state)))
+        if path == "/access/users":
+            users = state.setdefault("users", {"root@pam": {"userid": "root@pam", "enable": 1, "tokens": {}}})
+            return Result(0, json.dumps([{"userid": k, "enable": v.get("enable", 1), "comment": v.get("comment", "")}
+                                         for k, v in sorted(users.items())]))
+        if path == "/access/acl":
+            return Result(0, json.dumps(state.setdefault("acls", [])))
         if path == "/cluster/status":
             items = [{"type": "node", "name": node, "local": 1, "online": 1}]
             if state["cluster"]:
@@ -257,6 +376,238 @@ class SimRunner:
             self._save(state)
             return Result(0)
         return Result(1, "", "pvesm: not simulated")
+
+    # ------------------------------------------------- pveum / sys / systemd
+    @staticmethod
+    def _pveum_parse(args):
+        pos, opts, i = [], {}, 0
+        while i < len(args):
+            if args[i].startswith("-") and len(args[i]) > 1 and i + 1 < len(args):
+                opts[args[i].lstrip("-")] = args[i + 1]
+                i += 2
+            else:
+                pos.append(args[i])
+                i += 1
+        return pos, opts
+
+    def _cmd_pveum(self, state, args, fault):
+        if state.get("pveum_missing"):
+            return Result(127, "", "pveum: comando non trovato")
+        pos, opts = self._pveum_parse(args)
+        if len(pos) < 2:
+            return Result(2, "", "pveum: comando incompleto")
+        group, action = pos[0], pos[1]
+        users = state.setdefault("users", {"root@pam": {"userid": "root@pam", "enable": 1, "tokens": {}}})
+        roles = state.setdefault("roles", {})
+        acls = state.setdefault("acls", [])
+        pools = state.setdefault("pools", {})
+
+        if group == "role":
+            if action == "list":
+                return Result(0, json.dumps(self._roles_list(state)))
+            if len(pos) < 3:
+                return Result(2, "", "pveum role: roleid missing")
+            roleid = pos[2]
+            if action in ("add", "modify"):
+                if action == "add" and roleid in roles:
+                    return Result(255, "", "role '%s' already exists" % roleid)
+                if action == "modify" and roleid not in roles:
+                    return Result(255, "", "role '%s' does not exist" % roleid)
+                known = set(self._known_privs(state))
+                privs = [p.strip() for p in re.split(r"[,;\s]+", opts.get("privs", "")) if p.strip()]
+                for p in privs:
+                    if p not in known:
+                        return Result(255, "", "unknown privilege '%s'" % p)
+                roles[roleid] = {"roleid": roleid, "privs": sorted(set(privs))}
+                self._save(state)
+                return Result(0)
+            if action == "delete":
+                if roleid not in roles:
+                    return Result(255, "", "role '%s' does not exist" % roleid)
+                del roles[roleid]
+                self._save(state)
+                return Result(0)
+
+        if group == "user":
+            if action == "token":
+                if len(pos) < 4:
+                    return Result(2, "", "pveum user token: arguments missing")
+                tact, userid = pos[2], pos[3]
+                if userid not in users:
+                    return Result(255, "", "user '%s' does not exist" % userid)
+                tokens = users[userid].setdefault("tokens", {})
+                if tact == "list":
+                    return Result(0, json.dumps([{"tokenid": k, "privsep": v.get("privsep", 1)} for k, v in sorted(tokens.items())]))
+                if len(pos) < 5:
+                    return Result(2, "", "pveum user token: tokenid missing")
+                tokenid = pos[4]
+                if tact == "add":
+                    if tokenid in tokens:
+                        return Result(255, "", "token '%s!%s' already exists" % (userid, tokenid))
+                    privsep = int(opts.get("privsep", "1"))
+                    secret = str(uuid.uuid4())
+                    tokens[tokenid] = {"tokenid": tokenid, "privsep": privsep}
+                    self._save(state)
+                    return Result(0, json.dumps({"full-tokenid": "%s!%s" % (userid, tokenid),
+                                                 "info": {"privsep": privsep}, "value": secret}))
+                if tact in ("remove", "delete"):
+                    if tokenid not in tokens:
+                        return Result(255, "", "token '%s!%s' does not exist" % (userid, tokenid))
+                    del tokens[tokenid]
+                    self._save(state)
+                    return Result(0)
+            elif action == "list":
+                return Result(0, json.dumps([{"userid": k, "enable": v.get("enable", 1), "comment": v.get("comment", "")}
+                                             for k, v in sorted(users.items())]))
+            elif action == "add" and len(pos) >= 3:
+                userid = pos[2]
+                if userid in users:
+                    return Result(255, "", "user '%s' already exists" % userid)
+                users[userid] = {"userid": userid, "enable": 1, "comment": opts.get("comment", ""), "tokens": {}}
+                self._save(state)
+                return Result(0)
+            elif action == "delete" and len(pos) >= 3:
+                userid = pos[2]
+                if userid not in users:
+                    return Result(255, "", "user '%s' does not exist" % userid)
+                del users[userid]
+                self._save(state)
+                return Result(0)
+
+        if group == "acl":
+            if action == "list":
+                return Result(0, json.dumps(acls))
+            if action in ("modify", "delete") and len(pos) >= 3:
+                path = pos[2]
+                roleid = opts.get("role", "")
+                if not roleid:
+                    return Result(255, "", "acl: missing -role")
+                entries = []
+                if "user" in opts:
+                    entries.append(("user", opts["user"]))
+                if "token" in opts:
+                    entries.append(("token", opts["token"]))
+                if not entries:
+                    return Result(255, "", "acl: missing -user or -token")
+                if action == "modify":
+                    if roleid != "Administrator" and roleid not in roles:
+                        return Result(255, "", "role '%s' does not exist" % roleid)
+                    for kind, ugid in entries:
+                        if kind == "user" and ugid not in users:
+                            return Result(255, "", "user '%s' does not exist" % ugid)
+                        if kind == "token":
+                            if "!" not in ugid:
+                                return Result(255, "", "invalid token '%s'" % ugid)
+                            uid, tid = ugid.split("!", 1)
+                            if uid not in users or tid not in users[uid].get("tokens", {}):
+                                return Result(255, "", "token '%s' does not exist" % ugid)
+                        rec = {"path": path, "type": kind, "ugid": ugid, "roleid": roleid, "propagate": 1}
+                        if rec not in acls:
+                            acls.append(rec)
+                else:
+                    for kind, ugid in entries:
+                        acls[:] = [a for a in acls if not (a.get("path") == path and a.get("type") == kind
+                                                           and a.get("ugid") == ugid and a.get("roleid") == roleid)]
+                self._save(state)
+                return Result(0)
+
+        if group == "pool":
+            if action == "list":
+                return Result(0, json.dumps([{"poolid": k, "comment": v.get("comment", "")} for k, v in sorted(pools.items())]))
+            if action == "add" and len(pos) >= 3:
+                poolid = pos[2]
+                if poolid in pools:
+                    return Result(255, "", "pool '%s' already exists" % poolid)
+                pools[poolid] = {"poolid": poolid, "comment": opts.get("comment", "")}
+                self._save(state)
+                return Result(0)
+            if action == "delete" and len(pos) >= 3:
+                poolid = pos[2]
+                if poolid not in pools:
+                    return Result(255, "", "pool '%s' does not exist" % poolid)
+                if self._pool_members(state, poolid):
+                    return Result(255, "", "pool '%s' is not empty" % poolid)
+                del pools[poolid]
+                self._save(state)
+                return Result(0)
+
+        return Result(1, "", "pveum %s: non simulato" % " ".join(args[:3]))
+
+    def _cmd_id(self, state, args, fault):
+        name = args[-1] if args else ""
+        if name in state.setdefault("sys_users", ["root"]):
+            return Result(0, "999\n")
+        return Result(1, "", "id: '%s': no such user\n" % name)
+
+    def _cmd_useradd(self, state, args, fault):
+        name = args[-1] if args else ""
+        if not name:
+            return Result(2, "", "useradd: missing username")
+        sys_users = state.setdefault("sys_users", ["root"])
+        if name in sys_users:
+            return Result(9, "", "useradd: user '%s' already exists" % name)
+        sys_users.append(name)
+        self._save(state)
+        return Result(0)
+
+    def _unit_file_for(self, unit):
+        direct = os.path.join(self.systemd_dir, unit)
+        if os.path.isfile(direct):
+            return direct, ""
+        if "@" in unit and unit.endswith(".service"):
+            prefix, rest = unit.split("@", 1)
+            instance = rest[:-len(".service")]
+            tpl = os.path.join(self.systemd_dir, "%s@.service" % prefix)
+            if os.path.isfile(tpl):
+                return tpl, instance
+        return None, ""
+
+    def _cmd_systemctl(self, state, args, fault):
+        if not args:
+            return Result(1, "", "systemctl: missing command")
+        verb = args[0]
+        services = state.setdefault("services", {})
+        if verb == "daemon-reload":
+            return Result(0)
+        now = "--now" in args[1:]
+        units = [a for a in args[1:] if not a.startswith("-")]
+        if not units:
+            return Result(1, "", "systemctl: missing unit")
+        unit = units[0]
+        if verb == "is-active":
+            active = bool(services.get(unit, {}).get("active"))
+            return Result(0, "active\n") if active else Result(3, "inactive\n")
+        if verb in ("enable", "start", "restart"):
+            ufile, instance = self._unit_file_for(unit)
+            if ufile is None:
+                return Result(1, "", "Unit %s not found." % unit)
+            if now or verb in ("start", "restart"):
+                text = _read(ufile)
+                pre = re.search(r"^ExecStartPre=\+?(.+?)\s+up$", text, re.M)
+                if pre:
+                    helper = pre.group(1).replace("%i", instance)
+                    if not os.path.isfile(helper):
+                        return Result(1, "", "ExecStartPre helper missing: %s" % helper)
+            entry = services.setdefault(unit, {"enabled": False, "active": False})
+            if verb == "enable":
+                entry["enabled"] = True
+                if now:
+                    entry["active"] = True
+            else:
+                entry["active"] = True
+            self._save(state)
+            return Result(0)
+        if verb in ("disable", "stop"):
+            entry = services.setdefault(unit, {"enabled": False, "active": False})
+            if verb == "disable":
+                entry["enabled"] = False
+                if now:
+                    entry["active"] = False
+            else:
+                entry["active"] = False
+            self._save(state)
+            return Result(0)
+        return Result(1, "", "systemctl %s: non simulato" % verb)
 
     # ------------------------------------------------------------ local io
     def _cmd_ssh_keygen(self, state, args, fault):

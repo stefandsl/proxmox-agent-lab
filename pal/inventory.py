@@ -16,6 +16,7 @@ SSH_KEY_RE = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk
 HEX_RE = re.compile(r"^[0-9a-f]+$")
 
 ROLES = ("app", "service", "diagnostic", "full-desktop")
+COMPUTER_OS = ("linux", "windows", "android", "macos")
 
 
 class _Reader:
@@ -239,8 +240,121 @@ def parse(text):
             _check(p, len(sha) == 128 and bool(HEX_RE.match(sha)), "image.sha512: servono 128 cifre esadecimali")
             inv["image"] = {"url": url, "sha512": sha}
 
+    inv["computers"] = _computers(rd, data, vms, inv["image"])
+
     rd.fail_if_any()
     return inv
+
+
+def _computers(rd, data, vms, image):
+    """Parse optional [computers] and [[computer_type]] sections. Return None when off."""
+    p = rd.problems
+    raw_comp = data.get("computers")
+    if raw_comp is None:
+        return None
+    if not isinstance(raw_comp, dict):
+        p.append("computers: sezione non valida")
+        return None
+    enabled = rd.get("computers.enabled", bool, False, required=False)
+    if not enabled:
+        return None
+
+    rng = rd.get("computers.vmid_range", list, [])
+    lo = hi = 0
+    range_ok = (isinstance(rng, list) and len(rng) == 2
+                and all(isinstance(x, int) and not isinstance(x, bool) for x in rng))
+    if not range_ok:
+        p.append("computers.vmid_range: servono due numeri interi [inizio, fine]")
+    else:
+        lo, hi = rng[0], rng[1]
+        if not (100 <= lo <= hi <= 999999999):
+            p.append("computers.vmid_range: intervallo non valido, servono valori tra 100 e 999999999 con inizio <= fine")
+            range_ok = False
+
+    max_computers = rd.get("computers.max_computers", int, 4, required=False)
+    max_cores = rd.get("computers.max_cores", int, 16, required=False)
+    max_memory_mb = rd.get("computers.max_memory_mb", int, 32768, required=False)
+    max_disk_gb = rd.get("computers.max_disk_gb", int, 400, required=False)
+    reserve_memory_mb = rd.get("computers.reserve_memory_mb", int, 4096, required=False)
+    for name, val in (("max_computers", max_computers), ("max_cores", max_cores),
+                      ("max_memory_mb", max_memory_mb), ("max_disk_gb", max_disk_gb)):
+        _check(p, isinstance(val, int) and not isinstance(val, bool) and val > 0,
+               "computers.%s: deve essere un intero positivo" % name)
+    _check(p, isinstance(reserve_memory_mb, int) and not isinstance(reserve_memory_mb, bool) and reserve_memory_mb >= 0,
+           "computers.reserve_memory_mb: deve essere un intero >= 0")
+
+    raw_types = rd.get("computer_type", list, [], required=False)
+    types = []
+    seen_ids = set()
+    for i, item in enumerate(raw_types):
+        prefix = "computer_type[%d]" % i
+        if not isinstance(item, dict):
+            p.append("%s: voce non valida" % prefix)
+            continue
+        cid = item.get("id")
+        if not isinstance(cid, str) or not DESKTOP_RE.match(cid):
+            p.append("%s.id: usare lettere minuscole, cifre e trattini (max 31)" % prefix)
+            cid = ""
+        elif cid in seen_ids:
+            p.append("%s.id: '%s' duplicato" % (prefix, cid))
+        else:
+            seen_ids.add(cid)
+        label = item.get("label")
+        if not isinstance(label, str) or not label.strip():
+            p.append("%s.label: valore mancante" % prefix)
+            label = ""
+        os_name = item.get("os")
+        if not isinstance(os_name, str) or os_name not in COMPUTER_OS:
+            p.append("%s.os: usare uno tra %s" % (prefix, ", ".join(COMPUTER_OS)))
+            os_name = ""
+        tmpl = item.get("template_vmid")
+        if isinstance(tmpl, bool) or not isinstance(tmpl, int) or not (100 <= tmpl <= 999999999):
+            p.append("%s.template_vmid: deve essere un VMID tra 100 e 999999999" % prefix)
+            tmpl = 0
+        sizes = {}
+        for key in ("cores", "memory_mb", "disk_gb"):
+            val = item.get(key)
+            if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+                p.append("%s.%s: deve essere un intero positivo" % (prefix, key))
+                val = 0
+            sizes[key] = val
+        types.append({
+            "id": cid, "label": label.strip(), "os": os_name, "template_vmid": tmpl,
+            "cores": sizes["cores"], "memory_mb": sizes["memory_mb"], "disk_gb": sizes["disk_gb"],
+        })
+
+    _check(p, len(types) >= 1, "computer_type: definire almeno un tipo quando computers.enabled = true")
+
+    if range_ok:
+        for vm in vms:
+            if lo <= vm["vmid"] <= hi:
+                p.append("computers.vmid_range: l'intervallo %d..%d include il VMID %d già usato nell'inventario" % (lo, hi, vm["vmid"]))
+            if vm.get("template_vmid") and lo <= vm["template_vmid"] <= hi:
+                p.append("computers.vmid_range: l'intervallo %d..%d include il template %d dell'inventario" % (lo, hi, vm["template_vmid"]))
+        if image.get("template_vmid") and lo <= image["template_vmid"] <= hi:
+            p.append("computers.vmid_range: l'intervallo %d..%d include image.template_vmid %d" % (lo, hi, image["template_vmid"]))
+        for t in types:
+            if t["template_vmid"] and lo <= t["template_vmid"] <= hi:
+                p.append("computers.vmid_range: l'intervallo %d..%d include il template %d del tipo '%s'" % (lo, hi, t["template_vmid"], t["id"]))
+
+    for t in types:
+        if t["cores"] and isinstance(max_cores, int) and max_cores < t["cores"]:
+            p.append("computers.max_cores: %d è minore del tipo '%s' (%d)" % (max_cores, t["id"], t["cores"]))
+        if t["memory_mb"] and isinstance(max_memory_mb, int) and max_memory_mb < t["memory_mb"]:
+            p.append("computers.max_memory_mb: %d MB è minore del tipo '%s' (%d MB)" % (max_memory_mb, t["id"], t["memory_mb"]))
+        if t["disk_gb"] and isinstance(max_disk_gb, int) and max_disk_gb < t["disk_gb"]:
+            p.append("computers.max_disk_gb: %d GB è minore del tipo '%s' (%d GB)" % (max_disk_gb, t["id"], t["disk_gb"]))
+
+    return {
+        "enabled": True,
+        "vmid_range": [lo, hi],
+        "max_computers": max_computers,
+        "max_cores": max_cores,
+        "max_memory_mb": max_memory_mb,
+        "max_disk_gb": max_disk_gb,
+        "reserve_memory_mb": reserve_memory_mb,
+        "types": types,
+    }
 
 
 def load(path):
@@ -254,6 +368,8 @@ def load(path):
 
 def normalized(inv):
     """Stable, JSON-friendly form used for the plan identifier."""
-    out = {k: v for k, v in inv.items() if k != "network"}
+    out = {k: v for k, v in inv.items() if k not in ("network", "computers")}
     out["network"] = {k: v for k, v in inv["network"].items() if k != "net"}
+    if inv.get("computers"):
+        out["computers"] = inv["computers"]
     return out
