@@ -35,10 +35,11 @@ Statuses used, and nothing else:
 | Anything on a real Proxmox node | **PENDING** | live run |
 | Computers on demand on a real node (token, clone, `vncproxy`, screen, agent) | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.8 |
 
-Release: version 0.1.4, commit `b1111c49c29c900e209f438772b347aca85c6d16`.
-Launcher SHA-256 `74e4aa57653eea0a83fd85a0fdc7c4da783ef863bf54f33c859a553f1c0aad5f`.
-Payload SHA-256 `b8fc5a95a0182caafd2488a8c62601e04883b3a47c2f232270652786b73c7b17` (50 files). Source: `releases/0.1.4/RELEASE.json`.
-0.1.4 differs from 0.1.3 (commit `936f6ab3`) only in `NOTICE.md`: it now names the Screenbox patch. Code is the same.
+Release: version 0.1.5, commit `9f58a57dfa1b1b77ebe07e6f58809fc85dcc8867`.
+Launcher SHA-256 `8d1a1114f8929b4fd1409d39deadf4ddf770bb39f3a03462ef068bca1a3a78c5`.
+Payload SHA-256 `00e36af23cc372405d732ae0ade259b15e1ce74cede0d19f39f149a32f235927` (65 files). Source: `releases/0.1.5/RELEASE.json`.
+0.1.5 adds computers on demand (off unless `[computers]` is in the inventory). Without that section an install behaves
+like 0.1.4 (commit `b1111c49`), apart from the console's new picker, which then offers only the light desktop.
 Releases 0.1.0 (commit `f414462b`), 0.1.1 (commit `a7ec676e`) and 0.1.2 (commit `fce162f5`) are superseded: the outside
 review found blockers in each. Do not install them.
 
@@ -63,7 +64,7 @@ TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 
 ## 1. Private installation path - PASS (real services: GitHub API)
 
-Evidence: `docs/evidence/distribution-0.1.4.txt`. The GitHub side is real: private repository, real token, real HTTP
+Evidence: `docs/evidence/distribution-0.1.5.txt`. The GitHub side is real: private repository, real token, real HTTP
 answers. The node is simulated. "Nothing executed" means two things were checked: no banner of the release program in
 the output, and the release folder was never created.
 
