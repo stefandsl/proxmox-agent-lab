@@ -2,6 +2,8 @@
 """Run the lab console against the fake upstream for local UI work.
 
 Usage: dev_stack.py [port]    console on http://127.0.0.1:<port>/ (default 18080)
+Ports port+1 (fake upstream), port+2 (fake node controller), port+3 (fake VM screen) are used too.
+For the VM screen page, noVNC must be in guest/gateway/palgw/static/novnc (the image build puts it there).
 
 Development seed only. These values exist nowhere else:
   user "operator", initial password "dev-initial-password-1"
@@ -19,6 +21,8 @@ for extra in (os.path.join(REPO, "tmp", "pydeps"), os.path.join(REPO, "guest", "
 
 from aiohttp import web  # noqa: E402
 
+import fake_controller  # noqa: E402
+import fake_rfb  # noqa: E402
 import fake_screenbox  # noqa: E402
 from palgw.app import Config, create_app  # noqa: E402
 from palgw.store import Store  # noqa: E402
@@ -26,6 +30,7 @@ from palgw.store import Store  # noqa: E402
 DEV_USER = "operator"
 DEV_INITIAL_PASSWORD = "dev-initial-password-1"
 TOKEN = "dev-fake-admin-token"
+CONTROLLER_SECRET = "dev-fake-controller-secret"
 
 
 async def main(port):
@@ -42,8 +47,15 @@ async def main(port):
     upstream = "http://127.0.0.1:%d" % (port + 1)
     gateway = create_app(Config({"PAL_DATA": os.path.join(data, "pal"), "PAL_UPSTREAM_API": upstream, "PAL_UPSTREAM_DASH": upstream,
                                  "SCREENBOX_API_TOKEN": TOKEN, "PAL_INVENTORY": os.path.join(data, "inventory.json"),
-                                 "PAL_UPSTREAM_DATA": os.path.join(data, "screenbox"), "PAL_RELEASE": "dev (backend finto)"}))
-    for app, listen in ((fake_app, port + 1), (gateway, port)):
+                                 "PAL_UPSTREAM_DATA": os.path.join(data, "screenbox"), "PAL_RELEASE": "dev (backend finto)",
+                                 "PAL_CONTROLLER_URL": "http://127.0.0.1:%d" % (port + 2), "PAL_CONTROLLER_SECRET": CONTROLLER_SECRET}))
+    screen = fake_rfb.FakeRfbServer(password="fakepass", width=640, height=400)
+    screen.host = "127.0.0.1"
+    await screen.start()
+    ctl_app = fake_controller.create_app(CONTROLLER_SECRET)
+    ctl_app["fake"].rfb_port = screen.port
+    ctl_app["fake"].limits = {"computers": 3, "cores": 12, "memory_mb": 24576, "disk_gb": 300}
+    for app, listen in ((fake_app, port + 1), (ctl_app, port + 2), (gateway, port)):
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         await web.TCPSite(runner, "127.0.0.1", listen).start()

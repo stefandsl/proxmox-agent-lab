@@ -204,6 +204,13 @@ ol.steps li.failed::before { background: var(--danger); border-color: var(--dang
   th, td { padding: 10px 12px; }
   details.legend dl { grid-template-columns: 1fr; gap: 2px 0; }
   details.legend dd { margin-bottom: 8px; }
+  /* Viewer pages: the bar wraps; the status line stays visible because it says whether the screen is live. */
+  .viewer { grid-template-columns: minmax(0, 1fr); }
+  .viewer .topbar { flex-wrap: wrap; row-gap: 8px; }
+  .viewer .topbar .brand { flex: 1 1 100%; min-width: 0; }
+  .viewer .topbar .spacer { display: none; }
+  .viewer .topbar .context { display: block; flex: 1 1 100%; white-space: normal; }
+  .viewer .topbar .button, .viewer .topbar button { flex: 1 1 auto; }
 }
 
 /* ---- type picker of "Nuovo computer" ---- */

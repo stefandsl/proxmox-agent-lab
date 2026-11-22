@@ -221,12 +221,15 @@
     }
 
     const vms = $("vms");
-    vms.replaceChildren.apply(vms, o.vms.length ? o.vms.map(function (vm) {
+    const vmRows = o.vms.concat(items.filter(function (c) { return c.vmid; }).map(function (c) {
+      return { vmid: c.vmid, name: c.name || c.id, resource_type_label: "VM Proxmox (QEMU)", role: "computer", type_label: c.type_label, ip: "" };
+    }));
+    vms.replaceChildren.apply(vms, vmRows.length ? vmRows.map(function (vm) {
       return el("tr", {}, [
         el("td", { class: "mono", text: String(vm.vmid) }),
         el("td", { class: "mono", text: vm.name }),
         el("td", {}, [el("span", { class: "tag vm", text: vm.resource_type_label })]),
-        el("td", { text: ROLE_LABEL[vm.role] || vm.role }),
+        el("td", { text: vm.role === "computer" ? "Computer su richiesta (" + vm.type_label + ")" : (ROLE_LABEL[vm.role] || vm.role) }),
         el("td", { class: "mono", text: vm.ip || "" }),
       ]);
     }) : [el("tr", {}, [el("td", { colspan: "5", class: "muted", text: "Inventario Proxmox non disponibile." })])]);
