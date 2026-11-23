@@ -24,6 +24,7 @@ Statuses used, and nothing else:
 | Computers on demand: installer config loads in the real controller; real console with real controller | PASS (fixture) | 4 tests |
 | Computers on demand: dashboard, picker, card, screen page in a browser (dark, light, 375 px) | PASS (fixture) | by hand, dev stack with fakes |
 | Computers on demand: outside review (Gemini, round 1) | 2 findings: 1 real blocker fixed, 1 not a defect | `docs/GAUNTLET-COMPUTERS-1.md` |
+| Computers on demand: outside review (Gemini, round 2, other model) | fix of round 1 confirmed, 0 new blockers | `docs/GAUNTLET-COMPUTERS-2.md` |
 | Private download path against the real private repository | PASS (real services: GitHub API) | 23 checks. 2 more are **PENDING**: they need Linux and root |
 | Shell lint (ShellCheck 0.11.0, style level) | PASS (real tool) | 10 scripts and 1 generated script, 0 findings |
 | Compose file (`docker compose config`) | PASS (real tool, no daemon) | 1 file |
@@ -266,5 +267,8 @@ assumptions the live run must settle.
 - Open items of the last review: `docs/GAUNTLET-ROUND-4.md`, section "What stays open".
 - Computers on demand: macOS templates depend on the owner's own build and license decision; iOS is not offered.
   Agent screenshots use raw RFB encoding: a full 1920x1080 frame is about 8 MB on the lab bridge.
+- Computers on demand: the controller's token sees only its own pool, so it picks a VMID without seeing VMs that
+  someone else adds later in the same range. Proxmox then refuses the clone and the create fails with an error.
+  Nothing is destroyed: every delete re-checks ownership. Keep the computer VMID range free of other VMs.
 - The simulator once wrote test data to `G:\var\lib\proxmox-agent-lab` on the development PC (path bug, fixed).
   The folder holds only simulated data and can be deleted.
