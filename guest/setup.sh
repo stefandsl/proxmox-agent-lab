@@ -92,9 +92,13 @@ TLS_DIR="$PAL_ETC/guest-tls"
 install -d -m 0750 -o root -g 1000 "$TLS_DIR"
 install -d -m 0755 "$PAL_VAR"
 if [ -n "${PAL_GUEST_URL:-}" ] && { [ ! -s "$TLS_DIR/cert.pem" ] || [ ! -s "$TLS_DIR/key.pem" ]; }; then
-  # A pair that existed before and is now lost: every computer still pins the old certificate. Say so loudly;
-  # the installer tells the operator to reset the existing computers (review round 2, finding 6).
-  [ -s "$PAL_VAR/guest-tls.sha256" ] && echo "PAL_GUEST_TLS=rotated"
+  # A pair that existed before and is now lost: every computer still pins the old certificate. The notice stays
+  # (a file) until a whole install succeeds, so a later failure cannot swallow it. An earlier run had the guest
+  # channel when it left a digest, or (0.1.6, before the digest file) a guest address in stack.env
+  # (review round 2, finding 6; round 3, #11).
+  if [ -s "$PAL_VAR/guest-tls.sha256" ] || grep -q '^PAL_GUEST_URL=.' "$PAL_ETC/stack.env" 2>/dev/null; then
+    : >"$PAL_VAR/guest-tls.rotated"
+  fi
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj "/CN=pal-guest" \
     -addext "subjectAltName=IP:${PAL_CONSOLE_BIND}" -keyout "$TLS_DIR/key.pem.new" -out "$TLS_DIR/cert.pem.new" 2>/dev/null \
     || fail "could not make the guest channel certificate"
@@ -110,6 +114,7 @@ if [ -s "$TLS_DIR/cert.pem" ]; then
   GUEST_TLS_SHA="$(sha256sum "$TLS_DIR/cert.pem" | cut -c1-64)"
   printf '%s\n' "$GUEST_TLS_SHA" >"$PAL_VAR/guest-tls.sha256"
 fi
+[ -e "$PAL_VAR/guest-tls.rotated" ] && echo "PAL_GUEST_TLS=rotated"
 umask 022
 
 PATCH_ID="$(sha256sum "$HERE/patches/patches.json" | cut -c1-8)"
@@ -120,6 +125,7 @@ umask 077 # stack.env holds the backend token: private from the first byte
   printf 'PAL_SCREENBOX_TAG=%s-p%s\n' "${PAL_SCREENBOX_COMMIT:0:12}" "$PATCH_ID"
   printf 'PAL_RELEASE_TAG=%s\n' "$(printf '%s' "$PAL_RELEASE" | tr -c 'A-Za-z0-9_.-' '-')"
   printf 'PAL_HOST_VM=%s\n' "$(hostname)"
+  printf 'PAL_GUEST_TLS_SHA256=%s\n' "$GUEST_TLS_SHA"
 } >"$PAL_ETC/stack.env.new"
 chmod 600 "$PAL_ETC/stack.env.new"
 mv "$PAL_ETC/stack.env.new" "$PAL_ETC/stack.env"

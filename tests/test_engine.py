@@ -727,9 +727,22 @@ class Rollback(Base):
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(manifest, fh)
         code, text = self.lab.rollback("last")
+        self.assertEqual(code, 5, "a refused switch is not a successful rollback (review round 3, #7)")
         self.assertIn("Ritorno al rilascio rel-1 non disponibile", text)
         self.assertNotIn("da rel-2 a rel-1", text)
         self.assertEqual(self.lab.state()["guests"]["10.77.0.10"]["release"], "rel-2")
+
+
+class ControllerTlsReleases(unittest.TestCase):
+    def test_releases_from_0_1_6_speak_tls_without_a_record(self):
+        # Review round 3, #6: 0.1.6 had pinned TLS but no record of it.
+        from pal.ops import speaks_controller_tls
+        self.assertTrue(speaks_controller_tls("0.1.6+ef2d577b5700"))
+        self.assertTrue(speaks_controller_tls("0.1.7+295a4cdbf2f2"))
+        self.assertTrue(speaks_controller_tls("0.2.0+bundle"))
+        self.assertFalse(speaks_controller_tls("0.1.5+9f58a57dfa1b"))
+        self.assertFalse(speaks_controller_tls("rel-1"))
+        self.assertTrue(speaks_controller_tls("rel-1", ["rel-1"]))
 
 
 class Profiles(unittest.TestCase):

@@ -414,6 +414,7 @@
 
   // ---------------------------------------------------------------- wiring
   $("open-create").addEventListener("click", function () {
+    opening.create += 1;  // a new opening also on open: no reliance on the close event alone
     $("create-fields").hidden = false;
     $("create-progress").hidden = true;
     $("create-error").textContent = "";
@@ -427,7 +428,12 @@
     $("dlg-create").showModal();
     $("create-id").focus();
   });
+  // Each dialog close starts a new opening; answers for an older opening are dropped.
+  const opening = { key: 0, fleet: 0, create: 0 };
   $("create-cancel").addEventListener("click", function () { $("dlg-create").close(); refresh(); });
+  // A create that finishes after its dialog was closed (or after a new one was opened) touches no dialog: its key
+  // can be made again with "Accesso agente" (review round 3, #20).
+  $("dlg-create").addEventListener("close", function () { opening.create += 1; });
   $("create-form").addEventListener("submit", async function (event) {
     event.preventDefault();
     const id = $("create-id").value.trim().toLowerCase();
@@ -436,30 +442,35 @@
       return;
     }
     $("create-submit").disabled = true;
+    const mine = opening.create;
+    const kind = state.chosenType === "container" ? "desktop" : "computer";
     let job;
     try {
       const label = $("create-label").value.trim();
-      job = state.chosenType === "container"
+      job = kind === "desktop"
         ? await api("POST", "/lab/api/desktops", { id: id, label: label })
         : await api("POST", "/lab/api/computers", { id: id, type: state.chosenType, label: label });
     } catch (err) {
+      if (mine !== opening.create) return;
       $("create-error").textContent = err.message;
       $("create-submit").disabled = false;
       return;
     }
+    if (mine !== opening.create) { refresh(); return; }
     $("create-fields").hidden = true;
     $("create-progress").hidden = false;
     $("create-submit").hidden = true;
     $("create-cancel").textContent = "Chiudi";
     job = await follow(job, $("create-steps"));
     await refresh();
+    if (mine !== opening.create) return;
     if (job.state === "failed") {
       $("create-job-error").textContent = job.error;
       return;
     }
     $("dlg-create").close();
     if (job.result && job.result.agent_key) {
-      state.keyTarget = { kind: state.chosenType === "container" ? "desktop" : "computer", id: id };
+      state.keyTarget = { kind: kind, id: id };
       $("key-error").textContent = "";
       showKey(state.keyTarget, job.result.agent_key);
       $("dlg-key").showModal();
@@ -470,7 +481,6 @@
   // Clear on every close: the button, Escape, or anything else that closes the dialog. Each close also starts a new
   // "opening": an answer that arrives after the close belongs to an old opening and is dropped, so a key is never
   // written into a dialog that was closed while it waited (review round 2, round 1 #10).
-  const opening = { key: 0, fleet: 0 };
   $("dlg-key").addEventListener("close", function () { opening.key += 1; $("key-value").textContent = ""; $("key-config").textContent = ""; $("key-secret").hidden = true; });
   $("dlg-fleet").addEventListener("close", function () { opening.fleet += 1; $("fleet-value").textContent = ""; $("fleet-config").textContent = ""; $("fleet-cli").textContent = ""; $("fleet-secret").hidden = true; });
   $("key-copy").addEventListener("click", async function () {
@@ -538,6 +548,7 @@
     $("password-current").focus();
   }
   $("open-key-create").addEventListener("click", function () {
+    opening.fleet += 1;
     $("fleet-fields").hidden = false;
     $("fleet-secret").hidden = true;
     $("fleet-error").textContent = "";

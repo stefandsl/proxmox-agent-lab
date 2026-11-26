@@ -860,8 +860,11 @@ class SimRunner:
             if env.get("PAL_FIRST_DESKTOP") and env["PAL_FIRST_DESKTOP"] not in guest["desktops"]:
                 guest["desktops"].append(env["PAL_FIRST_DESKTOP"])
             if guest.pop("guest_tls_lost", False):
-                out += "PAL_GUEST_TLS=rotated\nPAL_GUEST_TLS=generated\n"
+                guest["guest_tls_rotated"] = True
+                out += "PAL_GUEST_TLS=generated\n"
                 unchanged = False
+            if guest.get("guest_tls_rotated"):
+                out += "PAL_GUEST_TLS=rotated\n"
             out += "PAL_SETUP_RESULT=%s\n" % ("created" if first else ("unchanged" if unchanged else "updated"))
         elif cmd.startswith("sudo /opt/pal/current/guest/health.sh"):
             check = cmd.rsplit(" ", 1)[1]
@@ -885,6 +888,8 @@ class SimRunner:
                 guest["release"], guest["previous_release"] = guest["previous_release"], guest["release"]
                 guest["setup_release"] = guest["release"]
                 out = "PAL_RELEASE switched\n"
+        elif cmd == "sudo rm -f /var/lib/pal/guest-tls.rotated":
+            guest.pop("guest_tls_rotated", None)
         elif cmd.startswith("sudo /opt/pal/current/guest/diagnose.sh"):
             out = "simulated guest diagnosis: services_up=%s desktops=%s\n" % (guest.get("services_up"), guest.get("desktops"))
         else:

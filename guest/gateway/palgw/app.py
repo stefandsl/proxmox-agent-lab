@@ -190,13 +190,19 @@ class Gateway:
         if os.path.isdir(path):
             shutil.rmtree(path, ignore_errors=True)
 
+    def prune_jobs(self, now=None):
+        """Every job (desktop or computer) is kept JOB_KEEP_SECONDS after it ENDS; a running job is never dropped
+        (review round 3, #15). A new agent key in a finished job lives exactly that long."""
+        now = time.time() if now is None else now
+        for old in [k for k, v in self.jobs.items() if v["state"] != "running" and now - v.get("finished", v["started"]) > computers.JOB_KEEP_SECONDS]:
+            self.jobs.pop(old, None)
+
     def start_job(self, kind, desktop_id, stages, coro_factory, actor):
         job_id = secrets.token_hex(8)
         job = {"id": job_id, "kind": kind, "desktop": desktop_id, "state": "running", "stage": 0, "stages": stages,
                "error": "", "result": {}, "started": time.time()}
         self.jobs[job_id] = job
-        for old in [k for k, v in self.jobs.items() if time.time() - v["started"] > 1800]:
-            self.jobs.pop(old, None)
+        self.prune_jobs()
 
         async def runner():
             def stage(index):
@@ -205,13 +211,13 @@ class Gateway:
                 async with self.lock_for(desktop_id):
                     job["result"] = await coro_factory(stage) or {}
                 job["stage"] = len(stages)
-                job["state"] = "done"
+                job["state"], job["finished"] = "done", time.time()
                 self.store.audit(actor, kind, desktop_id, "ok")
             except UpstreamError as err:
-                job["state"], job["error"] = "failed", str(err)
+                job["state"], job["error"], job["finished"] = "failed", str(err), time.time()
                 self.store.audit(actor, kind, desktop_id, "failed: %s" % err)
             except Exception as err:  # noqa: BLE001 - the job reports the failure to the operator
-                job["state"], job["error"] = "failed", "errore interno: %s" % type(err).__name__
+                job["state"], job["error"], job["finished"] = "failed", "errore interno: %s" % type(err).__name__, time.time()
                 self.store.audit(actor, kind, desktop_id, "failed: %r" % err)
         job["task"] = asyncio.get_event_loop().create_task(runner())
         return job
@@ -840,9 +846,9 @@ async def serve(config):
     """The console on its port, and the guest channel on a second port when it is configured."""
     from .guest import create_guest_app
     app = create_app(config)
-    # handler_cancellation: when a caller hangs up, its handler is cancelled, and a guest job it queued is never
-    # delivered (review round 2, round 1 #11).
-    sites = [(web.AppRunner(app, access_log=None, handler_cancellation=True), config.listen_port, None)]
+    # No handler_cancellation: a caller that hangs up must not stop a password change or a key rotation halfway
+    # (review round 3, #13 and #14). Agent calls stop on hang-up through computers.until_disconnect.
+    sites = [(web.AppRunner(app, access_log=None), config.listen_port, None)]
     if config.guest_url and app["computers"].enabled and app["computers"].guest_pin:
         sites.append((web.AppRunner(create_guest_app(app["computers"].hub), access_log=None), config.guest_port,
                       computers.guest_tls_context(config.guest_tls_cert, config.guest_tls_key)))

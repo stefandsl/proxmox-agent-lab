@@ -120,6 +120,14 @@ def create_app(secret):
         if body.get("guest") is not None:
             fake.guests[body["id"]] = body["guest"]
         error, fake.fail_next_create = fake.fail_next_create, ""
+        if getattr(fake, "lose_create_answer", False):
+            # The node accepts and clones, but the answer never reaches the console (connection reset).
+            fake.lose_create_answer = False
+            fake.computers[body["id"]] = {"id": body["id"], "type": kind["id"], "vmid": vmid, "name": "pal-lab-" + body["id"],
+                                          "status": "running", "cores": kind["cores"], "memory_mb": kind["memory_mb"],
+                                          "disk_gb": kind["disk_gb"], "created": time.time()}
+            request.transport.close()
+            return web.Response(status=500)
         if getattr(fake, "hidden_vm_appears", False):
             # A VM of this name existed but the controller missed it at the first listing; its check (stage 0) now
             # sees it and fails. The VM is not this create's.

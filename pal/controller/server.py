@@ -765,6 +765,9 @@ class Controller:
         self.pve.wait_task(self.node, upid)
 
     def _clone_configure_start(self, computer_id, type_def, preferred_vmid, stage_cb, stage_offset, guest=None, ip=None):
+        if guest is not None:
+            # Before the clone stage: a stage at or past the clone means a clone was really attempted (review round 3, #2).
+            check_smbios_room(self.pve.get_vm_config(self.node, type_def["template_vmid"]).get("smbios1"), guest)
         stage_cb(stage_offset)
         resources = self.pve.cluster_resources("vm")
         vmid = self._pick_vmid(resources, preferred_vmid=preferred_vmid)
@@ -772,8 +775,6 @@ class Controller:
         created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         description = self._build_description(computer_id, type_def["id"], created, ip)
         tags = "%s;%s" % (self.deployment_tag, COMPUTER_TAG)
-        if guest is not None:
-            check_smbios_room(self.pve.get_vm_config(self.node, type_def["template_vmid"]).get("smbios1"), guest)
 
         upid = self.pve.clone_vm(
             self.node,
@@ -988,6 +989,9 @@ class Controller:
             if not available:
                 raise ControllerError(reason)
 
+            if guest is not None:
+                # The replacement must fit before the old VM is destroyed (review round 3, #12).
+                check_smbios_room(self.pve.get_vm_config(self.node, type_def["template_vmid"]).get("smbios1"), guest)
             stage(1)
             self._safe_destroy(old_vmid, computer_id)
 
@@ -1102,7 +1106,15 @@ class ControllerHTTPServer(http.server.ThreadingHTTPServer):
         with self._handler_lock:
             self._handler_threads = [t for t in self._handler_threads if t.is_alive()]
             self._handler_threads.append(thread)
-        thread.start()
+        try:
+            thread.start()
+        except BaseException:
+            # No thread runs, so nothing else gives the slot back (review round 3, #18).
+            with self._handler_lock:
+                self._handler_threads = [t for t in self._handler_threads if t is not thread]
+            self._slots.release()
+            self.shutdown_request(request)
+            raise
 
     def server_close(self):
         with self._handler_lock:

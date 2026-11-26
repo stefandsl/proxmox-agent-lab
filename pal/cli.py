@@ -272,7 +272,8 @@ def cmd_rollback(args):
         if args.mode == "purge" and args.confirm != inv["deployment"]:
             raise BadInput("La rimozione completa richiede --confirm %s." % inv["deployment"])
         if not plan["objects"]:
-            return EXIT_OK
+            # A refused release switch is not a successful rollback (review round 3, #7).
+            return EXIT_BLOCKED if plan.get("refused") else EXIT_OK
         removed, kept = ops.rollback_apply(pve, inv, state, plan, args.erase_user_data, uuid.uuid4().hex[:12])
     _say("")
     _say("Rollback eseguito: %d oggetti rimossi o ripristinati." % len(removed))

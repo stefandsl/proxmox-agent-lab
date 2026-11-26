@@ -119,6 +119,9 @@ Sono due tratti SSH: dal proprio computer al nodo, poi dal nodo alla VM applicaz
 chiave host della VM già verificata. Il traffico della dashboard (password, chiavi API) non passa mai in chiaro sulla
 rete del lab, dove ci sono anche i computer su richiesta. Non usare il vecchio tunnel diretto verso `10.77.0.10:8080`.
 
+Un tunnel alla volta per nodo: il tratto interno occupa la porta 18080 del nodo. Se un secondo operatore lo apre, il
+comando si ferma subito con un errore di porta occupata; chiudere prima l'altro tunnel.
+
 La password iniziale si legge **sul nodo**:
 
 ```bash

@@ -250,6 +250,38 @@ class NodeChanges(unittest.TestCase):
         self.assertFalse([o for o in self.lab.sim.ops() if o["argv"][:1] == ["ifdown"]], "the bridge never went down")
         self.assertEqual(self.interfaces(), after_first)
 
+    def test_a_failed_rule_apply_is_retried_on_the_next_run(self):
+        # Review round 3, #3: the helper was written, "up" failed; the next run must apply it again.
+        self.assertEqual(self.lab.install()[0], 0)
+        helper, _ = self._age_helper()
+        self.lab.edit(lambda s: s["faults"].append({"match": "pal-lab-net-lab up", "times": 1, "rc": 1, "err": "iptables: busy"}))
+        code, text = self.lab.install()
+        self.assertNotEqual(code, 0, text)
+        runs = len([o for o in self.lab.sim.ops() if o["argv"][0] == helper])
+        code, text = self.lab.install()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(len([o for o in self.lab.sim.ops() if o["argv"][0] == helper]), runs + 1)
+        bridge = next(c for c in self.lab.manifest()["node_changes"] if c["kind"] == "bridge")
+        self.assertNotIn("helper_apply_pending", bridge)
+
+    def test_purge_after_an_interrupted_refresh_removes_the_bridge(self):
+        # Review round 3, #4: the record names the new text, the file still holds the earlier one.
+        import hashlib
+        import json
+        self.assertEqual(self.lab.install()[0], 0)
+        helper, old_text = self._age_helper(record=False)
+        path = os.path.join(self.lab.dir, "state", "lab", "manifest.json")
+        manifest = self.lab.manifest()
+        for change in manifest["node_changes"]:
+            if change["kind"] == "bridge":
+                change["helper_earlier_sha256"] = [hashlib.sha256(old_text.encode("utf-8")).hexdigest()]
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(manifest, fh)
+        code, text = self.lab.rollback("purge", "--erase-user-data", "--confirm", "lab")
+        self.assertEqual(code, 0, text)
+        self.assertFalse(os.path.exists(helper))
+        self.assertEqual(self.interfaces(), self.original)
+
     def test_a_helper_changed_by_an_administrator_is_neither_rewritten_nor_run(self):
         self.assertEqual(self.lab.install()[0], 0)
         helper, text = self._age_helper(record=False)
@@ -402,7 +434,10 @@ class NodeChanges(unittest.TestCase):
 
     def test_helper_lets_lab_vms_reach_only_the_guest_channel_when_computers_are_on(self):
         inv = inventory.load(self.lab.inventory)
-        self.assertNotIn("8091", nodeprep.helper_script(inv), "no computers: no exception")
+        off = nodeprep.helper_script(inv)
+        self.assertNotIn("rule filter FORWARD -i \"$BR\" -o \"$BR\" -d 10.77.0.10 -p tcp --dport 8091", off, "no computers: no exception")
+        self.assertIn("-D FORWARD -i \"$BR\" -o \"$BR\" -d 10.77.0.10 -p tcp --dport 8091 -j ACCEPT", off,
+                      "an exception left by an earlier run is removed (review round 3, #5)")
         inv["computers"] = {"enabled": True}
         script = nodeprep.helper_script(inv)
         rule = 'rule filter FORWARD -i "$BR" -o "$BR" -d %s -p tcp --dport 8091 -j ACCEPT' % inv["vms"][0]["ip"]

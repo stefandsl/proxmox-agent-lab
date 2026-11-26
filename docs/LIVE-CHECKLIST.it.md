@@ -91,6 +91,9 @@ Queste parti sono scritte e provate solo su simulatore o backend finto. Vanno os
    - Aggiornamento di un nodo installato con 0.1.5 e bridge gestito: compare `[RIPARATA] nodo regole del bridge`,
      `iptables -S FORWARD` mostra la regola `ACCEPT` verso la VM applicazione porta 8091, il bridge non è mai sceso.
    - `rollback --mode last` in anteprima dopo l'aggiornamento: il ritorno a 0.1.5 è dichiarato non disponibile.
+   - Dopo la cancellazione di `/etc/pal/guest-tls/key.pem` e un nuovo `install`: compare la nota sul certificato del
+     canale ospite, il container `gateway` è stato ricreato (`docker ps`, colonna CREATED) e l'agente di un computer
+     creato prima torna attivo solo dopo **Reimposta**.
 
 Se una di queste fallisce: `diagnose`, correzione nel repository, nuovo rilascio con commit e digest nuovi, nuova installazione.
 

@@ -195,9 +195,7 @@ class ComputerService:
     def prune_jobs(self, now=None):
         """Finished jobs are kept JOB_KEEP_SECONDS after they END, and dropped on any read after that, so an unread
         agent key never outlives that time on an idle console (review round 2, round 1 #13)."""
-        now = time.time() if now is None else now
-        for old in [k for k, v in self.g.jobs.items() if v["state"] != "running" and now - v.get("finished", v["started"]) > JOB_KEEP_SECONDS]:
-            self.g.jobs.pop(old, None)
+        self.g.prune_jobs(now)
 
     async def _follow(self, job, controller_job_id, extra_stages=()):
         """Mirror the controller's job into the console job until it ends."""
@@ -207,6 +205,7 @@ class ComputerService:
                 job["stages"] = list(remote["stages"]) + list(extra_stages)
             job["stage"] = int(remote.get("stage") or 0)
             if remote.get("state") == "failed":
+                job["remote_failed"] = True
                 raise ControllerError(remote.get("error") or "Operazione non riuscita sul nodo.")
             if remote.get("state") == "done":
                 return remote.get("result") or {}
@@ -218,10 +217,14 @@ class ComputerService:
             try:
                 controller_job = await self.ctl.create(computer_id, type_id, guest=self._new_guest(computer_id))
                 result = await self._follow(job, controller_job, ["Chiave dell'agente"])
-            except BaseException:
+            except BaseException as err:
                 # Stage 0 is the controller's check: nothing was cloned yet, so a VM with this name, if any, is not
-                # this create's (review round 2, round 1 #1).
-                await self._release_failed_create(computer_id, cloned=job["stage"] >= 1)
+                # this create's (review round 2, round 1 #1). That holds only for a definite answer: the controller's
+                # own failed job, or a refusal (4xx). A lost answer or poll is uncertain: the VM may be this create's,
+                # so the record stays if a VM of that name exists (review round 3, #2).
+                status = getattr(err, "status", None) or 0
+                definite = isinstance(err, ControllerError) and (job.get("remote_failed") or 400 <= status < 500)
+                await self._release_failed_create(computer_id, cloned=(not definite) or job["stage"] >= 1)
                 raise
             job["stage"] = len(job["stages"]) - 1
             key = self.g.store.new_computer_key(computer_id)
@@ -290,11 +293,16 @@ class ComputerService:
         return png
 
     # ----------------------------------------------------------------- agents
-    def agent_for(self, computer_id):
+    def agent_for(self, computer_id, valid=None):
+        """valid: callable that says whether the caller may still act on this computer. It is checked before every
+        message of a batch and again inside the computer's lock for power (review round 3, #1)."""
         async def power(action):
             if action not in ("start", "stop"):
                 raise ValueError("action must be start or stop")
-            await self.ctl.action(computer_id, action)
+            async with self.g.lock_for("computer:" + computer_id):
+                if valid is not None and not valid():
+                    raise ControllerError("The key no longer belongs to this computer.", 401)
+                await self.ctl.action(computer_id, action)
             self.shots.pop(computer_id, None)
             return {"ok": True}
 
@@ -304,7 +312,8 @@ class ComputerService:
                     return {"state": item.get("status"), "type": item.get("type"), "cores": item.get("cores"),
                             "memory_mb": item.get("memory_mb")}
             return {"state": "absent"}
-        return VmAgent(lambda: self.open_rfb(computer_id), power=power, status=status, guest=self.hub.bind(computer_id))
+        return VmAgent(lambda: self.open_rfb(computer_id), power=power, status=status, guest=self.hub.bind(computer_id),
+                       still_valid=valid)
 
 
 # ================================================================== handlers
@@ -478,6 +487,29 @@ async def page(request):
     return web.FileResponse(os.path.join(STATIC, "computer.html"), headers={"Cache-Control": "no-store"})
 
 
+async def until_disconnect(request, coro):
+    """Run an agent call; cancel it when the caller hangs up, so a guest job it queued is never delivered.
+    Only agent calls are cancelled this way: the console's other handlers always finish what they started (review
+    round 3, #13 and #14, which a server-wide handler_cancellation caused)."""
+    task = asyncio.ensure_future(coro)
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=1.0)
+            if done:
+                return task.result()
+            transport = request.transport
+            if transport is None or transport.is_closing():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                raise ConnectionResetError("the caller hung up")
+    finally:
+        if not task.done():
+            task.cancel()
+
+
 def key_of(request):
     """The agent key of a request, read the same way as the console's /mcp route does."""
     key = request.headers.get("X-API-Key", "")
@@ -501,12 +533,17 @@ async def handle_mcp(request, computer_id):
         return json_error(400, "Body must be JSON-RPC without duplicate keys.")
     if isinstance(payload, list) and len(payload) > vmagent.MAX_BATCH:
         return json_error(400, "At most %d messages per batch." % vmagent.MAX_BATCH)
-    # The computer may have been deleted and its name reused while the body was read (review round 2, round 1 #2).
-    if s.g.store.computer_for_key(key_of(request)) != computer_id:
+    # The computer may have been deleted and its name reused while the body was read (review round 2, round 1 #2),
+    # or between two messages of a batch (review round 3, #1): the key is checked before each one.
+    key = key_of(request)
+
+    def valid():
+        return s.g.store.computer_for_key(key) == computer_id
+    if not valid():
         return json_error(401, "Unknown or missing agent key.")
-    agent = s.agent_for(computer_id)
+    agent = s.agent_for(computer_id, valid=valid)
     try:
-        status, answer = await agent.handle(payload)
+        status, answer = await until_disconnect(request, agent.handle(payload))
     except (ControllerError, ConnectionError, aiohttp.ClientError, asyncio.TimeoutError) as err:
         return json_error(502, "Computer backend unreachable: %s" % err)
     finally:

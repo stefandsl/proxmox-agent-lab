@@ -57,7 +57,9 @@ trap 'rm -f "$RULES"' EXIT
   # ---- 6. guest channel: the lab network only (the computer VMs), never a desktop container
   echo "-A PAL-GUEST -s $PAL_LAB_CIDR -j RETURN"
   echo "-A PAL-GUEST -j DROP"
-  echo "-A PAL-FWD -p tcp -m conntrack --ctstate NEW --ctorigdst $PAL_CONSOLE_BIND --ctorigdstport ${PAL_GUEST_PORT:-8091} -j PAL-GUEST"
+  if [ "${PAL_GUEST_BIND:-127.0.0.1}" != "127.0.0.1" ]; then
+    echo "-A PAL-FWD -p tcp -m conntrack --ctstate NEW --ctorigdst $PAL_GUEST_BIND --ctorigdstport ${PAL_GUEST_PORT:-8091} -j PAL-GUEST"
+  fi
 
   # ---- 5. control plane to desktops, and the replies
   for ip in "$MCP_IP" "$DASH_IP"; do

@@ -246,7 +246,10 @@ class LinuxAgent(Base):
                           {"command": "set-value", "args": ["@s1:e1 and more"], "stdin": "x"},
                           {"command": "type", "args": ["@s1:e1", "--session", "secret text"], "stdin": "x"},
                           {"command": "type", "args": ["@s1:e1", "--timeout-ms=soon"], "stdin": "x"},
-                          {"command": "type", "args": ["@s1:e1", "--headed=secret"], "stdin": "x"}):
+                          {"command": "type", "args": ["@s1:e1", "--headed=secret"], "stdin": "x"},
+                          {"command": "type", "args": ["@s1:e1\n"], "stdin": "x"},
+                          {"command": "type", "args": ["@s1:e1", "--timeout-ms=5\n"], "stdin": "x"},
+                          {"command": "type", "args": ["@s1:e1", "--session", "s1\n"], "stdin": "x"}):
             answer = self.tool(key, "desktop", arguments)
             self.assertEqual(answer.get("error", {}).get("code"), -32602, (arguments, answer))
 
@@ -353,6 +356,15 @@ class FailedCreate(Base):
         self.assertEqual(self.browser.wait_job(job)["state"], "failed")
         self.assertIn("win-1", self.ctl.computers, "the VM is still on the node")
         self.assertIsNone(self.stack.gateway.store.computer("win-1"), "the console does not claim it")
+
+    def test_a_lost_answer_keeps_the_record_of_a_vm_that_exists(self):
+        # Review round 3, #2: the node made the VM but its answer was lost; the console must not drop its record.
+        self.ctl.lose_create_answer = True
+        status, job = self.browser.json("POST", "/lab/api/computers", {"id": "win-1", "type": "windows"})
+        self.assertEqual(status, 202, job)
+        self.assertEqual(self.browser.wait_job(job)["state"], "failed")
+        self.assertIn("win-1", self.ctl.computers)
+        self.assertIsNotNone(self.stack.gateway.store.computer("win-1"), "the record stays: the VM may be this create's")
 
     def test_a_name_the_node_already_has_is_refused(self):
         self.create("win-1")

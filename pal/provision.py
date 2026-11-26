@@ -54,6 +54,7 @@ class Installer:
         self.manifest = None
         self.results = []
         self._controller_secret = ""
+        self._guest_tls_rotated = False
 
     # ------------------------------------------------------------------ util
     def _journal(self, step, phase, **data):
@@ -99,6 +100,7 @@ class Installer:
                 if vm["role"] in ("service", "diagnostic"):
                     self._wait_guest(vm)
             self._readiness(app)
+            self._clear_rotation_notice(app)
             run["result"] = "ok"
             self.manifest["release"] = self.release
         except BaseException as err:
@@ -560,10 +562,16 @@ class Installer:
         outcome = "riusata" if "PAL_SETUP_RESULT=unchanged" in res.out else ("riparata" if "PAL_SETUP_RESULT=updated" in res.out else "creata")
         self._note("stack", "applicazione nella VM %s" % vm["name"], outcome,
                    "credenziali conservate" if "PAL_SECRETS=kept" in res.out else "credenziali generate nella VM")
-        if "PAL_GUEST_TLS=rotated" in res.out:
+        self._guest_tls_rotated = "PAL_GUEST_TLS=rotated" in res.out
+        if self._guest_tls_rotated:
             # The guest channel has a new certificate: computers made before still pin the old one.
             self._note("certificato", "canale ospite", "riparata",
                        "certificato nuovo: i computer creati prima vanno reimpostati (Reimposta) per ricevere la nuova impronta")
+
+    def _clear_rotation_notice(self, vm):
+        """The guest certificate notice was shown in this run's results: the whole install worked, drop it."""
+        if self._guest_tls_rotated:
+            self.ssh(vm, "sudo rm -f /var/lib/pal/guest-tls.rotated", timeout=60)
 
     # ------------------------------------------------------------ readiness
     def _health(self, vm, check):

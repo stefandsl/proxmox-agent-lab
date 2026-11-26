@@ -278,6 +278,31 @@ class TestRfbClient(unittest.IsolatedAsyncioTestCase):
             await client.screenshot()
 
 
+class TestBatchRevalidation(unittest.IsolatedAsyncioTestCase):
+    async def test_a_key_that_loses_its_computer_mid_batch_does_nothing_more(self):
+        # Review round 3, #1: after an awaited message the name may belong to a new computer.
+        power_calls, checks = [], []
+
+        async def power_cb(action):
+            power_calls.append(action)
+            return {"ok": True}
+
+        def still_valid():
+            checks.append(1)
+            return len(checks) == 1  # valid for the first message only
+
+        async def no_screen():
+            raise OSError("no screen in this test")
+        agent = vmagent.VmAgent(no_screen, power=power_cb, still_valid=still_valid)
+        self.addAsyncCleanup(agent.close)
+        call = lambda n, action: {"jsonrpc": "2.0", "id": n, "method": "tools/call",
+                                  "params": {"name": "power", "arguments": {"action": action}}}
+        status, replies = await agent.handle([call(1, "stop"), call(2, "start")])
+        self.assertEqual(status, 200)
+        self.assertEqual(power_calls, ["stop"], "the second message never reached the replacement")
+        self.assertIn("no longer belongs", json.dumps(replies[1]))
+
+
 class TestVmAgentMcp(unittest.IsolatedAsyncioTestCase):
     async def _make_agent(self, password="vmpw", client_password="vmpw", width=20, height=16, timeout=5.0):
         server = await fake_rfb.FakeRfbServer(password=password, width=width, height=height).start()

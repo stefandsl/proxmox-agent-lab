@@ -204,11 +204,18 @@ def _ensure_controller_tls(runner, state, manifest, record, info, journal, note,
     The key never leaves the node: root and the pal-ctl group may read it, nobody else."""
     cert_path, key_path = record["tls_cert_path"], record["tls_key_path"]
     if record.get("tls_sha256") and os.path.isfile(cert_path) and os.path.isfile(key_path):
-        # Both members must still be the pair this installation wrote: a key from an interrupted replacement
-        # would not match the certificate (review round 2, finding 5).
-        if (cert_sha256(cert_path) == record["tls_sha256"] and record.get("tls_key_sha256")
-                and owned_state(key_path, [record["tls_key_sha256"]]) == "same"
+        # The pair is one generation: its digest is recorded only after both files are written. A stop between the
+        # two writes leaves files whose pair digest matches nothing, so the pair is made again (review round 2,
+        # finding 5; round 3, #8).
+        if cert_sha256(cert_path) == record["tls_sha256"] and record.get("tls_pair_sha256") == _pair_sha256(cert_path, key_path):
+            note("certificato", "controller", "riusata")
+            return False
+        # Records of 0.1.6 and 0.1.7 have no pair digest: adopt the pair when both files are the recorded ones.
+        if (not record.get("tls_pair_sha256") and cert_sha256(cert_path) == record["tls_sha256"]
+                and record.get("tls_key_sha256") and owned_state(key_path, [record["tls_key_sha256"]]) == "same"
                 and owned_state(cert_path, [record.get("tls_cert_sha256")]) == "same"):
+            record["tls_pair_sha256"] = _pair_sha256(cert_path, key_path)
+            _save_record(manifest, state, record)
             note("certificato", "controller", "riusata")
             return False
     journal("computers_tls", "intent", target=cert_path)
@@ -233,10 +240,21 @@ def _ensure_controller_tls(runner, state, manifest, record, info, journal, note,
     _write_tracked(key_path, key_text, record, "tls_key_sha256", "tls_key_earlier_sha256", manifest, state, 0o640, runner, gid=pal_gid)
     _write_tracked(cert_path, cert_text, record, "tls_cert_sha256", "tls_cert_earlier_sha256", manifest, state, 0o644, runner)
     record["tls_sha256"] = cert_sha256(cert_path)
+    record["tls_pair_sha256"] = _pair_sha256(cert_path, key_path)
+    # Saved with the pair: a run that stops before the restart still restarts on the next run (review round 3, #9).
+    record["restart_pending"] = True
     _save_record(manifest, state, record)
     journal("computers_tls", "done", target=cert_path)
     note("certificato", "controller", "creata")
     return True
+
+
+def _pair_sha256(cert_path, key_path):
+    digest = hashlib.sha256()
+    for path in (cert_path, key_path):
+        with open(path, "rb") as fh:
+            digest.update(hashlib.sha256(fh.read()).digest())
+    return digest.hexdigest()
 
 
 def cert_sha256(cert_path):
@@ -830,7 +848,8 @@ def install(pve, inv, state, manifest, release, payload, journal, note, sleep, d
         note("segreto", "controller", "creata")
 
     # 7b. The controller's own TLS certificate (made once with openssl on the node; the console pins it)
-    if _ensure_controller_tls(runner, state, manifest, record, info, journal, note, pal_gid):
+    _ensure_controller_tls(runner, state, manifest, record, info, journal, note, pal_gid)
+    if record.get("restart_pending"):
         restart_needed = True  # a running controller keeps the old pair in memory (review round 2, finding 5)
     # Releases whose console speaks to the controller over pinned TLS. A release rollback to any other release
     # would pair an HTTP-only console with this HTTPS controller (review round 2, finding 4): ops refuses it.
@@ -935,6 +954,8 @@ def install(pve, inv, state, manifest, release, payload, journal, note, sleep, d
             )
         sleep(delay)
         waited += delay
+    if record.pop("restart_pending", None):
+        _save_record(manifest, state, record)  # the running controller answered with the pinned certificate
     note("controller", "salute %s:%d" % (info["host"], info["port"]), "pronto")
     return shared_secret
 

@@ -2,6 +2,8 @@
 
 import hashlib
 import os
+import re
+import shlex
 import shutil
 import time
 
@@ -22,6 +24,18 @@ def _shell(pve, inv, state, release="", lock=None):
 
 
 # ------------------------------------------------------------------ rollback
+FIRST_CONTROLLER_TLS = (0, 1, 6)
+
+
+def speaks_controller_tls(release, recorded=()):
+    """True when the console of that release reaches the controller over pinned TLS: recorded by an install, or a
+    release id ("<version>+<ref>") of 0.1.6 or later, which installed before the record existed (review round 3, #6)."""
+    if release in recorded:
+        return True
+    match = re.match(r"^(\d+)\.(\d+)\.(\d+)(?:\+|$)", str(release or ""))
+    return bool(match) and tuple(int(x) for x in match.groups()) >= FIRST_CONTROLLER_TLS
+
+
 def rollback_plan(inv, state, facts, mode):
     """List exactly what a rollback would touch. Nothing is changed here."""
     manifest = state.load()
@@ -30,6 +44,7 @@ def rollback_plan(inv, state, facts, mode):
     runs = [r for r in manifest.get("runs", []) if r.get("result") != "running"]
     last = runs[-1] if runs else None
     objects, notes = [], []
+    refused = False
 
     def vm_object(entry, reason):
         vm = {"vmid": entry["vmid"]}
@@ -76,11 +91,12 @@ def rollback_plan(inv, state, facts, mode):
             prev = last.get("previous_release")
             tls = manifest.get("controller_tls_releases", [])
             if not created and prev and prev != last.get("release") and last.get("result") == "ok":
-                if tls and prev not in tls:
+                if tls and not speaks_controller_tls(prev, tls):
                     # The node controller now speaks pinned HTTPS; the console of that release cannot reach it, so
                     # computers on demand would go offline while the rollback reports success (review round 2, finding 4).
                     notes.append("Ritorno al rilascio %s non disponibile: la sua console non parla con il controller dei computer "
                                  "su richiesta in HTTPS. Per tornare a %s, rieseguire il comando 'install' di quel rilascio." % (prev, prev))
+                    refused = True
                 else:
                     objects.append({"kind": "release", "from": last.get("release"), "to": prev, "user_data": False,
                                     "reason": "ritorno al rilascio precedente", "owner": "owned"})
@@ -102,7 +118,7 @@ def rollback_plan(inv, state, facts, mode):
             objects.append({"kind": "file", "path": item["path"], "vmid": item["vmid"], "user_data": False, "owner": "owned",
                             "sha256": item.get("sha256", ""), "earlier_sha256": list(item.get("earlier_sha256", [])),
                             "reason": "snippet cloud-init della VM %d" % item["vmid"]})
-    return {"mode": mode, "objects": objects, "notes": notes, "last_run": (last or {}).get("run_id")}
+    return {"mode": mode, "objects": objects, "notes": notes, "last_run": (last or {}).get("run_id"), "refused": refused}
 
 
 def rollback_id(plan):
@@ -411,11 +427,12 @@ def tunnel_command(inv, state, node_address):
     key and the pinned host key. The console's plain HTTP never crosses the lab network, where the computer VMs
     could pose as the app VM (outside review round 2, finding 2)."""
     app = inv["vms"][0]
+    # Paths are quoted twice, for the operator's shell and for the node's (a --state-root with spaces works).
     inner = ("ssh -N -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 "
              "-o UserKnownHostsFile=%s -i %s -L 127.0.0.1:%d:%s:%d pal@%s"
-             % (state.known_hosts, os.path.join(state.keys_dir, "installer_ed25519"), TUNNEL_PORT, app["ip"],
-                inv["access"]["console_port"], app["ip"]))
-    return "ssh -o ExitOnForwardFailure=yes -L %d:127.0.0.1:%d root@%s '%s'" % (TUNNEL_PORT, TUNNEL_PORT, node_address, inner)
+             % (shlex.quote(state.known_hosts), shlex.quote(os.path.join(state.keys_dir, "installer_ed25519")), TUNNEL_PORT,
+                app["ip"], inv["access"]["console_port"], app["ip"]))
+    return "ssh -o ExitOnForwardFailure=yes -L %d:127.0.0.1:%d root@%s %s" % (TUNNEL_PORT, TUNNEL_PORT, node_address, shlex.quote(inner))
 
 
 def handover(inv, state, results, node_address, entry):
@@ -430,6 +447,7 @@ def handover(inv, state, results, node_address, entry):
         "     " + tunnel_command(inv, state, node_address),
         "   poi nel browser:  http://localhost:%d/" % local,
         "   Anche il tratto nodo -> VM passa in SSH (chiave host verificata), non in chiaro sulla rete del lab.",
+        "   Un tunnel alla volta per nodo: il secondo si ferma subito (porta %d del nodo già occupata)." % local,
         "",
         "2) Primo accesso. Utente: %s. La password iniziale si legge solo dal nodo, con:" % inv["access"]["operator_username"],
         "     %s credentials" % entry,

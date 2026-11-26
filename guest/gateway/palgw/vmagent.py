@@ -312,13 +312,14 @@ def _format_callback_output(value, fallback="ok"):
 class VmAgent:
     """MCP JSON-RPC dispatcher controlling a single VM computer over RFB."""
 
-    def __init__(self, open_client, status=None, power=None, server_version="1.0.0", guest=None):
+    def __init__(self, open_client, status=None, power=None, server_version="1.0.0", guest=None, still_valid=None):
         """guest: optional object with `online()` -> bool and async `run(kind, payload, timeout)` -> dict
         {"exit", "stdout", "stderr"}; it reaches the guest agent of this computer only."""
         self._open_client = open_client
         self._status = status
         self._power = power
         self._guest = guest
+        self._still_valid = still_valid
         self._server_version = server_version
         self._client = None
         self._lock = asyncio.Lock()
@@ -361,6 +362,11 @@ class VmAgent:
                 return 400, _rpc_error(None, ERR_INVALID_REQUEST, "at most %d messages per batch" % MAX_BATCH)
             responses = []
             for item in payload:
+                if self._still_valid is not None and not self._still_valid():
+                    # The key lost this computer during the batch: the rest is refused (review round 3, #1).
+                    if isinstance(item, dict) and "id" in item:
+                        responses.append(_rpc_error(item["id"], ERR_INVALID_REQUEST, "the key no longer belongs to this computer"))
+                    continue
                 reply = await self._handle_one(item)
                 if reply is not None:
                     responses.append(reply)
@@ -667,12 +673,12 @@ def _check_text_command(command, extra, stdin):
                 else:
                     index += 1
                     value = extra[index] if index < len(extra) else ""
-                if not STDIN_FLAG_VALUE[name].match(value):
+                if not STDIN_FLAG_VALUE[name].fullmatch(value):
                     raise _BadParams("bad value for %s" % name)
             elif "=" in item:
                 raise _BadParams("%s takes no value" % name)
         else:
-            if not REF_RE.match(item):
+            if not REF_RE.fullmatch(item):
                 raise _BadParams("%s takes an element ref such as @s1:e3 as its only argument; the text goes in stdin" % command)
             positionals += 1
         index += 1

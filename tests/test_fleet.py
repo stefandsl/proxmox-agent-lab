@@ -188,6 +188,22 @@ class Limits(Base):
         self.assertIn("revocata", record["error"])
         self.assertNotIn("win-1", self.ctl.computers, "nothing reached the node")
 
+    def test_a_new_desktop_job_never_drops_a_running_or_fresh_computer_job(self):
+        # Review round 3, #15: one cleanup rule (by end time) for every job.
+        import time
+        g = self.stack.gateway
+        g.jobs["old-running"] = {"id": "old-running", "kind": "create", "state": "running", "started": time.time() - 4000}
+        g.jobs["fresh-done"] = {"id": "fresh-done", "kind": "create", "state": "done", "started": time.time() - 4000,
+                                "finished": time.time() - 10}
+        g.jobs["old-done"] = {"id": "old-done", "kind": "create", "state": "done", "started": time.time() - 4000,
+                              "finished": time.time() - 4000}
+        g.prune_jobs()
+        self.assertIn("old-running", g.jobs)
+        self.assertIn("fresh-done", g.jobs)
+        self.assertNotIn("old-done", g.jobs)
+        for k in ("old-running", "fresh-done"):
+            g.jobs.pop(k)
+
     def test_desktop_keys_have_the_same_batch_limit(self):
         store = self.stack.gateway.store
         store.upsert_desktop("desk-9", "", "agent-9")

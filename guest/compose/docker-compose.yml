@@ -124,6 +124,8 @@ services:
       PAL_GUEST_TLS_CERT: /etc/pal/guest-tls/cert.pem
       PAL_GUEST_TLS_KEY: /etc/pal/guest-tls/key.pem
       PAL_CONTROLLER_TLS_SHA256: ${PAL_CONTROLLER_TLS_SHA256:-}
+      # Not read by the console: a new guest certificate changes it, so Compose recreates the console with the new pair.
+      PAL_GUEST_TLS_SHA256: ${PAL_GUEST_TLS_SHA256:-none}
     ports:
       - "${PAL_CONSOLE_BIND:?missing}:${PAL_CONSOLE_PORT:-8080}:8080"
       # Only the lab network may reach it: guest/firewall.sh, chain PAL-GUEST.

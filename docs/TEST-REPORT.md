@@ -35,16 +35,17 @@ Statuses used, and nothing else:
 | Real stack: Screenbox + console in Docker | **PENDING** | job `real-services`, never run |
 | Anything on a real Proxmox node | **PENDING** | live run |
 | Computers on demand on a real node (token, clone, `vncproxy`, screen, agent) | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.8 |
-| Fleet keys, fleet API, fleet MCP, CLI against the fake controller and fake screen | PASS (fixture) | 15 tests (`tests/test_fleet.py`) |
-| Guest channel over pinned TLS with the Linux guest agent and a fake agent-desktop | PASS (fixture) | 14 tests (`tests/test_guest_channel.py`) |
+| Fleet keys, fleet API, fleet MCP, CLI against the fake controller and fake screen | PASS (fixture) | 16 tests (`tests/test_fleet.py`) |
+| Guest channel over pinned TLS with the Linux guest agent and a fake agent-desktop | PASS (fixture) | 15 tests (`tests/test_guest_channel.py`) |
 | Windows guest agent (PowerShell 5.1) over pinned TLS running the **real agent-desktop 1.3.1** on a Windows PC | PASS (real tool) | 1 test; skipped on other hosts |
 | Outside review of fleet API, guest channel, app tools (Codex GPT-6.2 Astra, round 1) | 15 findings: 14 fixed with tests, 1 accepted | `docs/GAUNTLET-AGENT-API-1.md` |
-| Outside review, round 2 (same reviewer, owner OK of 26/11) | round 1: 4 closed, 1 accepted, 10 partly closed, now fixed; 10 new findings (2 blockers) fixed. **Not re-judged** | `docs/GAUNTLET-AGENT-API-2.md` |
+| Outside review, round 2 (same reviewer, owner OK of 26/11) | round 1: 4 closed, 1 accepted, 10 partly closed, then fixed; 10 new findings (2 blockers) fixed | `docs/GAUNTLET-AGENT-API-2.md` |
+| Outside review, round 3, last under the cap (owner OK of 26/11) | round 2: 10 closed, 10 partly closed, then fixed; 20 new findings (1 blocker) fixed or accepted (2 partly). **Not re-judged** | `docs/GAUNTLET-AGENT-API-3.md` |
 | Gateway image step for noVNC (round 2 blocker 1) | PASS (fixture) + real archive | 3 tests (`tests/test_gateway_image.py`); the script also unpacked the real noVNC 1.7.0 archive |
 | No redirect on the console's client sessions, WebSocket handshake included | PASS (fixture) | 2 tests (`tests/test_nofollow.py`), mutation-checked |
-| Dialogs drop a key answer that arrives after the dialog closed | PASS (browser, dev console) | manual check with a delayed answer |
+| Dialogs drop a key answer that arrives after the dialog closed or a newer one opened (fleet key, create) | PASS (browser, dev console) | manual checks with delayed answers (rounds 2 and 3) |
 | Two-hop tunnel, bridge refresh on an upgraded node, image build | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.10 |
-| Controller: guest identity in SMBIOS, IP range with cloud-init | PASS (fixture) | 12 tests (`tests/test_controller_guest.py`) |
+| Controller: guest identity in SMBIOS, IP range with cloud-init | PASS (fixture) | 13 tests (`tests/test_controller_guest.py`) |
 | Agent-desktop in real Windows and Ubuntu VMs, SMBIOS in clones, guest port through the firewall | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.9 |
 
 Release: version 0.1.7, commit `295a4cdbf2f2b9d988b3b87ba20447292f814ada`.

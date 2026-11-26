@@ -90,10 +90,12 @@ async def types_and_quota(s):
     return {"types": catalog, "quota": quota}
 
 
-async def run_tool(s, computer_id, name, arguments):
-    agent = s.agent_for(computer_id)
+async def run_tool(s, computer_id, name, arguments, record, request=None):
+    """One tool of an owned computer. The owner and the key are checked again inside power (under the lock)."""
+    agent = s.agent_for(computer_id, valid=lambda: _owned(s, record, computer_id) and still_active(s, record))
     try:
-        return await agent.call_tool(name, arguments if arguments is not None else {})
+        call = agent.call_tool(name, arguments if arguments is not None else {})
+        return await (computers.until_disconnect(request, call) if request is not None else call)
     finally:
         await agent.close()
 
@@ -242,7 +244,7 @@ async def api_tool_call(request):
     if own_computer(request, record) != computer_id or not still_active(svc(request), record):
         return json_error(404, "Computer not found.")
     try:
-        result = await run_tool(svc(request), computer_id, request.match_info["name"], arguments)
+        result = await run_tool(svc(request), computer_id, request.match_info["name"], arguments, record, request)
     except ValueError as err:
         return json_error(400, str(err))
     except (ControllerError, ConnectionError, OSError, asyncio.TimeoutError) as err:
@@ -340,7 +342,11 @@ async def _fleet_tool(s, record, name, args):
         need("computer", "action")
         if args["action"] not in ("start", "stop"):
             raise ValueError("action must be start or stop")
-        await s.ctl.action(computer_id, args["action"])
+        async with s.g.lock_for("computer:" + computer_id):
+            if not _owned(s, record, computer_id) or not still_active(s, record):
+                return _text("computer not found", True)
+            await s.ctl.action(computer_id, args["action"])
+        s.shots.pop(computer_id, None)
         s.g.store.audit(actor(record), "computer-" + args["action"], computer_id)
         return _text({"ok": True})
     if name in ("computer_reset", "computer_delete"):
@@ -357,7 +363,7 @@ async def _fleet_tool(s, record, name, args):
         return _text({"tools": s.agent_for(computer_id).tool_list()})
     if name == "computer_use":
         need("computer", "tool")
-        return await run_tool(s, computer_id, args["tool"], args.get("arguments"))
+        return await run_tool(s, computer_id, args["tool"], args.get("arguments"), record)
     raise ValueError("unknown tool: %s" % name)
 
 

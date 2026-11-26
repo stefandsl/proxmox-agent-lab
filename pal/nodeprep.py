@@ -120,10 +120,14 @@ done
 def _guest_rule(inv):
     """With computers on demand, the VMs on the lab bridge reach the console's guest channel on the app VM.
     Inserted last, so it sits above the REJECT rules (they matter only where bridged traffic passes iptables)."""
+    line = 'filter FORWARD -i "$BR" -o "$BR" -d %s -p tcp --dport %d -j ACCEPT' % (inv["vms"][0]["ip"], GUEST_PORT)
     if not inv.get("computers"):
-        return ""
+        # "up" only inserts rules: a guest rule from a run with computers on would stay. Remove it explicitly
+        # (review round 3, #5).
+        return ('# Computers on demand are off: no guest channel rule.\n'
+                'iptables -w 5 -t %s -D %s 2>/dev/null || true\n' % tuple(line.split(" ", 1)))
     return ('# Computers on demand: the guest agents reach the guest channel of the app VM, and nothing else of it.\n'
-            'rule filter FORWARD -i "$BR" -o "$BR" -d %s -p tcp --dport %d -j ACCEPT\n' % (inv["vms"][0]["ip"], GUEST_PORT))
+            'rule %s\n' % line)
 
 
 def bridge_findings(inv, facts):
@@ -231,7 +235,8 @@ def refresh_bridge_helper(pve, inv, state, manifest, journal):
         return "unchanged"  # not a bridge this installation made
     script = helper_script(inv)
     wanted = hashlib.sha256(script.encode("utf-8")).hexdigest()
-    if change.get("helper_sha256") == wanted and owned_state(change["helper"], [wanted]) == "same":
+    if (change.get("helper_sha256") == wanted and not change.get("helper_apply_pending")
+            and owned_state(change["helper"], [wanted]) == "same"):
         return "unchanged"
     ours = [change.get("helper_sha256")] + list(change.get("helper_earlier_sha256", []))
     journal("node_bridge_helper", "intent", target=change["helper"])
@@ -240,10 +245,12 @@ def refresh_bridge_helper(pve, inv, state, manifest, journal):
     # The record names the new text before the file changes: after a crash the file is one the record knows.
     change["helper_earlier_sha256"] = earlier
     change["helper_sha256"] = wanted
+    change["helper_apply_pending"] = True  # cleared only after "up" succeeds (review round 3, #3)
     state.save(manifest)
     made = write_owned(change["helper"], script, accepted=earlier, mode=0o755)
     if made == "foreign":
         change["helper_sha256"] = before[0]
+        change.pop("helper_apply_pending", None)
         if before[1] is None:
             change.pop("helper_earlier_sha256", None)
         else:
@@ -257,6 +264,8 @@ def refresh_bridge_helper(pve, inv, state, manifest, journal):
         journal("node_bridge_helper", "failed", target=change["helper"])
         raise ProvisionFailed("Applicazione delle regole del bridge %s fallita: %s" % (change["bridge"], (res.err or res.out).strip()[:200]),
                               hint="Il bridge resta attivo con le regole di prima. Rieseguire install dopo la correzione.")
+    change.pop("helper_apply_pending", None)
+    state.save(manifest)
     journal("node_bridge_helper", "done", target=change["helper"])
     return "updated"
 
@@ -280,7 +289,7 @@ def remove_bridge(pve, change):
                     "il bridge %s non è stato toccato, rimuoverlo a mano se non serve" % (path, change["bridge"]))
         # ifdown runs the helper as root (post-down). Check the helper BEFORE that: a helper that is not the
         # text this installation wrote is never executed by the installer. Bridge and file stay as they are.
-        ours = [change.get("helper_sha256")]
+        ours = [change.get("helper_sha256")] + list(change.get("helper_earlier_sha256", []))  # review round 3, #4
         if owned_state(change["helper"], ours) == "changed":
             return ("lo script %s è stato modificato dopo l'installazione: lasciato al suo posto e non eseguito. "
                     "Il bridge %s e il suo blocco in %s non sono stati toccati: controllare lo script, poi rimuoverli a mano"

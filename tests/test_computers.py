@@ -554,6 +554,42 @@ class DayTwoComputers(unittest.TestCase):
         code, text = self.lab.install()
         self.assertEqual(code, 0, text)
 
+    def _record(self):
+        return next(c for c in self.lab.manifest()["node_changes"] if c.get("kind") == "computers")
+
+    def _save_record(self, record):
+        path = os.path.join(self.lab.dir, "state", "lab", "manifest.json")
+        manifest = self.lab.manifest()
+        manifest["node_changes"] = [c for c in manifest["node_changes"] if c.get("kind") != "computers"] + [record]
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(manifest, fh)
+
+    def test_a_restart_pending_from_a_stopped_run_still_happens(self):
+        # Review round 3, #9: the pair was written, the run stopped before "systemctl restart".
+        record = self._record()
+        record["restart_pending"] = True
+        self._save_record(record)
+        before = len([o for o in self.lab.sim.ops() if o["argv"][:2] == ["systemctl", "restart"]])
+        code, text = self.lab.install()
+        self.assertEqual(code, 0, text)
+        after = len([o for o in self.lab.sim.ops() if o["argv"][:2] == ["systemctl", "restart"]])
+        self.assertEqual(after, before + 1)
+        self.assertNotIn("restart_pending", self._record(), "cleared once the pinned health check passed")
+
+    def test_a_pair_from_an_interrupted_repair_is_made_again(self):
+        # Review round 3, #8: a new key with the old certificate, each file matching its own record.
+        record = self._record()
+        with open(record["tls_key_path"], "a", encoding="ascii") as fh:
+            fh.write("# key of an interrupted repair\n")
+        with open(record["tls_key_path"], "rb") as fh:
+            record["tls_key_sha256"] = hashlib.sha256(fh.read()).hexdigest()
+        self._save_record(record)
+        openssl_before = len([o for o in self.lab.sim.ops() if o["argv"][:1] == ["openssl"]])
+        code, text = self.lab.install()
+        self.assertEqual(code, 0, text)
+        self.assertGreater(len([o for o in self.lab.sim.ops() if o["argv"][:1] == ["openssl"]]), openssl_before)
+        self.assertIn("certificato controller", text)
+
     def test_status_and_diagnose_report_controller_health(self):
         code, text = self.lab.run("status")
         self.assertEqual(code, 0, text)

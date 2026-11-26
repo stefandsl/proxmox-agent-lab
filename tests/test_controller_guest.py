@@ -91,6 +91,20 @@ class GuestIdentity(Base):
         self.assertIn("512", job["error"])
         self.assertEqual(self.h.state.cloned_vmids, [])
 
+    def test_reset_keeps_the_old_vm_when_the_template_no_longer_fits(self):
+        # Review round 3, #12: the check comes before the old VM is destroyed.
+        status, job = self.create("g-1", dict(GUEST))
+        self.assertEqual(job["state"], "done", job)
+        old_vmid = job["result"]["vmid"]
+        long_text = "M" * 150
+        self.h.state.vms[9002]["config"]["smbios1"] = "manufacturer=%s,product=%s" % (long_text, long_text)
+        status, data, _ = self.h.request("POST", "/v1/computers/g-1/reset", {"guest": dict(GUEST)})
+        self.assertEqual(status, 202, data)
+        job = self.h.wait_job(data["job"])
+        self.assertEqual(job["state"], "failed", job)
+        self.assertIn("512", job["error"])
+        self.assertIn(old_vmid, self.h.state.vms, "the old VM is still there")
+
     def test_the_largest_value_that_fits_is_accepted(self):
         room = check_smbios_room(self.h.state.vms[9002]["config"]["smbios1"], dict(GUEST))
         self.assertLessEqual(room, SMBIOS_MAX)
