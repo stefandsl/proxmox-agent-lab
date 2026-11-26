@@ -188,6 +188,53 @@ def computer_ownership(guest, details, manifest, vmid_range, pool):
     return True, computer_id, ""
 
 
+def controller_pin(runner, inv):
+    """SHA-256 of the controller's certificate on this node, or "" when it is missing."""
+    path = os.path.join(runner.controller_etc_dir, names(inv)["deployment"], "tls.crt")
+    if not os.path.isfile(path):
+        return ""
+    try:
+        return cert_sha256(path)
+    except ProvisionFailed:
+        return ""
+
+
+def _ensure_controller_tls(runner, state, manifest, record, info, journal, note, pal_gid):
+    """Make the controller's certificate and key once (openssl on the node) and record the certificate's pin.
+    The key never leaves the node: root and the pal-ctl group may read it, nobody else."""
+    cert_path, key_path = record["tls_cert_path"], record["tls_key_path"]
+    if record.get("tls_sha256") and os.path.isfile(cert_path) and os.path.isfile(key_path):
+        current = cert_sha256(cert_path)
+        if current == record["tls_sha256"]:
+            note("certificato", "controller", "riusata")
+            return
+    journal("computers_tls", "intent", target=cert_path)
+    work = os.path.join(state.dir, "tls-new")
+    os.makedirs(work, mode=0o700, exist_ok=True)
+    tmp_key, tmp_cert = os.path.join(work, "tls.key"), os.path.join(work, "tls.crt")
+    try:
+        res = runner.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+                          "-days", "3650", "-subj", "/CN=pal-controller-%s" % info["deployment"],
+                          "-addext", "subjectAltName=IP:%s" % info["host"], "-keyout", tmp_key, "-out", tmp_cert], timeout=60)
+        if not res.ok or not os.path.isfile(tmp_key) or not os.path.isfile(tmp_cert):
+            journal("computers_tls", "failed", target=cert_path)
+            raise ProvisionFailed("Creazione del certificato del controller fallita: %s" % (res.err or res.out).strip()[:200])
+        with open(tmp_key, encoding="ascii") as fh:
+            key_text = fh.read()
+        with open(tmp_cert, encoding="ascii") as fh:
+            cert_text = fh.read()
+    finally:
+        for path in (tmp_key, tmp_cert):
+            if os.path.exists(path):
+                os.unlink(path)
+    _write_tracked(key_path, key_text, record, "tls_key_sha256", "tls_key_earlier_sha256", manifest, state, 0o640, runner, gid=pal_gid)
+    _write_tracked(cert_path, cert_text, record, "tls_cert_sha256", "tls_cert_earlier_sha256", manifest, state, 0o644, runner)
+    record["tls_sha256"] = cert_sha256(cert_path)
+    _save_record(manifest, state, record)
+    journal("computers_tls", "done", target=cert_path)
+    note("certificato", "controller", "creata")
+
+
 def cert_sha256(cert_path):
     """Return the lowercase SHA-256 hex digest of the first DER certificate in a PEM file."""
     try:
@@ -513,6 +560,8 @@ def _get_or_init_record(manifest, info, runner, release_dir):
         "config_path": os.path.join(dep_etc, "config.json"),
         "secret_path": os.path.join(dep_etc, "secret"),
         "token_path": os.path.join(dep_etc, "token"),
+        "tls_cert_path": os.path.join(dep_etc, "tls.crt"),
+        "tls_key_path": os.path.join(dep_etc, "tls.key"),
         "release_dir": release_dir,
         "listen_host": info["host"],
         "listen_port": info["port"],
@@ -776,6 +825,9 @@ def install(pve, inv, state, manifest, release, payload, journal, note, sleep, d
         journal("computers_secret", "done", target=secret_path)
         note("segreto", "controller", "creata")
 
+    # 7b. The controller's own TLS certificate (made once with openssl on the node; the console pins it)
+    _ensure_controller_tls(runner, state, manifest, record, info, journal, note, pal_gid)
+
     # 8. Controller code in /opt/proxmox-agent-lab/controller/<release>/pal/controller
     files = _read_controller_tree(payload)
     code_sha = _tree_digest(files)
@@ -795,7 +847,9 @@ def install(pve, inv, state, manifest, release, payload, journal, note, sleep, d
 
     # 9. Controller config.json (0640 root:pal-ctl) with pinned TLS fingerprint
     tls_sha = cert_sha256(runner.pve_cert_path)
-    cfg_text = json.dumps(controller_config(inv, manifest, release, runner, tls_sha), indent=2, sort_keys=True) + "\n"
+    config_doc = controller_config(inv, manifest, release, runner, tls_sha)
+    config_doc["tls"] = {"cert": record["tls_cert_path"], "key": record["tls_key_path"]}
+    cfg_text = json.dumps(config_doc, indent=2, sort_keys=True) + "\n"
     cfg_outcome = _write_tracked(record["config_path"], cfg_text, record, "config_sha256", "config_earlier_sha256",
                                  manifest, state, 0o640, runner, gid=pal_gid, journal=journal, step="computers_config")
     if cfg_outcome == "unchanged":
@@ -846,14 +900,14 @@ def install(pve, inv, state, manifest, release, payload, journal, note, sleep, d
     else:
         note("servizio", info["unit"], "riusata")
 
-    # 13. Health check GET /v1/health from the node (retry up to 30 s)
-    url = "http://%s:%d/v1/health" % (info["host"], info["port"])
+    # 13. Health check GET /v1/health from the node over HTTPS with the pinned certificate (retry up to 30 s)
+    url = "https://%s:%d/v1/health" % (info["host"], info["port"])
     deadline = (deadlines or {}).get("controller", 30)
     waited = 0
     delay = 2
     last = ""
     while True:
-        status, body = runner.http("GET", url, timeout=5)
+        status, body = runner.http("GET", url, timeout=5, pin=record["tls_sha256"])
         ok = False
         if status == 200:
             try:
@@ -881,8 +935,9 @@ def controller_status(pve, inv):
     res = pve.r.run(["systemctl", "is-active", info["unit"]])
     unit_state = (res.out or res.err).strip().splitlines()[0] if (res.out or res.err).strip() else "inactive"
     unit_ok = res.ok and unit_state == "active"
-    url = "http://%s:%d/v1/health" % (info["host"], info["port"])
-    status, body = pve.r.http("GET", url, timeout=5)
+    url = "https://%s:%d/v1/health" % (info["host"], info["port"])
+    pin = controller_pin(pve.r, inv)
+    status, body = pve.r.http("GET", url, timeout=5, pin=pin) if pin else (0, "certificato del controller assente")
     health_ok = False
     health_desc = "HTTP %s" % status
     if status == 200:
@@ -954,6 +1009,8 @@ def remove_computers(pve, change):
         ("config_path", "config_sha256", "config_earlier_sha256"),
         ("secret_path", "secret_sha256", "secret_earlier_sha256"),
         ("token_path", "token_sha256", "token_earlier_sha256"),
+        ("tls_cert_path", "tls_cert_sha256", "tls_cert_earlier_sha256"),
+        ("tls_key_path", "tls_key_sha256", "tls_key_earlier_sha256"),
     ):
         path = change.get(path_key, "")
         if not path:

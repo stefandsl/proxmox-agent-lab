@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import ssl
 import stat
 import threading
 import time
@@ -255,9 +256,23 @@ def load_config(path):
         "secret_file": secret_file,
         "version": version,
         "network": _network_config(raw.get("network")),
+        "tls": _tls_config(raw.get("tls")),
         "_secret": secret,
         "_token_secret": token_secret,
     }
+
+
+def _tls_config(raw):
+    """Optional {"cert", "key"}: the controller then serves HTTPS. The key must be private like the secrets."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not isinstance(raw.get("cert"), str) or not isinstance(raw.get("key"), str):
+        raise ConfigError("Blocco tls non valido: servono cert e key.")
+    for path in (raw["cert"], raw["key"]):
+        if not os.path.isfile(path):
+            raise ConfigError("File TLS mancante: %s" % path)
+    _check_private_file(raw["key"], "chiave TLS")
+    return {"cert": raw["cert"], "key": raw["key"]}
 
 
 def _network_config(raw):
@@ -304,7 +319,8 @@ def _parse_description(text):
 
 # ------------------------------------------------------------------ guest identity and addresses
 GUEST_TOKEN_RE = re.compile(r"^pg_[A-Za-z0-9_-]{20,100}$")
-GUEST_URL_RE = re.compile(r"^https?://[A-Za-z0-9.\-]+(:[0-9]{1,5})?$")
+GUEST_URL_RE = re.compile(r"^https://[A-Za-z0-9.\-]+(:[0-9]{1,5})?$")
+GUEST_PIN_RE = re.compile(r"^[0-9a-f]{64}$")
 SMBIOS_TEXT_FIELDS = ("manufacturer", "product", "version", "serial", "sku", "family")
 
 
@@ -312,14 +328,16 @@ def check_guest(guest):
     """The guest record the console sends ({"token", "url"}), validated, or None."""
     if guest is None:
         return None
-    if (not isinstance(guest, dict) or set(guest) != {"token", "url"} or not isinstance(guest["token"], str)
-            or not isinstance(guest["url"], str) or not GUEST_TOKEN_RE.match(guest["token"]) or not GUEST_URL_RE.match(guest["url"])):
+    if (not isinstance(guest, dict) or set(guest) != {"token", "url", "pin"}
+            or not all(isinstance(guest[k], str) for k in ("token", "url", "pin"))
+            or not GUEST_TOKEN_RE.match(guest["token"]) or not GUEST_URL_RE.match(guest["url"])
+            or not GUEST_PIN_RE.match(guest["pin"])):
         raise ControllerError("Dati dell'agente ospite non validi.", 400)
     return guest
 
 
 def smbios_with_guest(existing, guest):
-    """smbios1 value with the guest token as serial and "pal-guest <url>" as family. Other fields, such as the UUID
+    """smbios1 value with the guest token as serial and "pal-guest <url> <pin>" as family. Other fields, such as the UUID
     that Proxmox gave the clone, are kept. Text fields are written in base64 form (base64=1), as Proxmox requires
     for values that are not plain words."""
     fields = []
@@ -341,7 +359,8 @@ def smbios_with_guest(existing, guest):
             value = base64.b64encode(value.encode("utf-8")).decode("ascii")
         out.append("%s=%s" % (key, value))
     out.append("serial=%s" % base64.b64encode(guest["token"].encode("ascii")).decode("ascii"))
-    out.append("family=%s" % base64.b64encode(("pal-guest " + guest["url"]).encode("ascii")).decode("ascii"))
+    family = "pal-guest %s %s" % (guest["url"], guest["pin"])
+    out.append("family=%s" % base64.b64encode(family.encode("ascii")).decode("ascii"))
     out.append("base64=1")
     return ",".join(out)
 
@@ -1072,6 +1091,7 @@ def _make_handler(controller):
     class ControllerHandler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
         rbufsize = 0  # Unbuffered so WebSocket upgrades never lose pipelined bytes.
+        timeout = 60  # a client that sends nothing (or stalls in the TLS handshake) frees its thread; the relay sets its own
 
         def log_message(self, format, *args):
             # Never log raw headers, paths with secrets, or bodies.
@@ -1268,4 +1288,12 @@ def create_server(config, auth_clock=time.time, vnc_clock=time.monotonic, poll_i
     handler = _make_handler(controller)
     listen = config["listen"]
     server = ControllerHTTPServer((listen["host"], listen["port"]), handler, controller)
+    tls = config.get("tls")
+    if tls:
+        # HTTPS with the controller's own certificate; the console accepts only its SHA-256 (pinned).
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(tls["cert"], tls["key"])
+        # The handshake happens on the first read, in the request's own thread: a slow client never holds accept().
+        server.socket = context.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
     return server

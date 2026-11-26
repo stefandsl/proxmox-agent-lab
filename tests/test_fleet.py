@@ -176,7 +176,6 @@ class Mcp(Base):
         store = self.stack.gateway.store
         record = store.fleet_key_for(key["key"])
         store.revoke_fleet_key(key["id"])
-        import asyncio
         from palgw import fleet
 
         async def call_after_revoke():

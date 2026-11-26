@@ -51,8 +51,8 @@ class ChainStack(tg.Stack):
         return Config({"PAL_DATA": os.path.join(self.dir, "pal"), "PAL_UPSTREAM_API": upstream, "PAL_UPSTREAM_DASH": upstream,
                        "SCREENBOX_API_TOKEN": tg.TOKEN, "PAL_INVENTORY": os.path.join(self.dir, "inventory.json"),
                        "PAL_UPSTREAM_DATA": os.path.join(self.dir, "screenbox"), "PAL_MAX_DESKTOPS": str(self.max),
-                       "PAL_RELEASE": "test", "PAL_CONTROLLER_URL": "http://127.0.0.1:%d" % self.ctl_port,
-                       "PAL_CONTROLLER_SECRET": self.secret})
+                       "PAL_RELEASE": "test", "PAL_CONTROLLER_URL": "https://127.0.0.1:%d" % self.ctl_port,
+                       "PAL_CONTROLLER_SECRET": self.secret, "PAL_CONTROLLER_TLS_SHA256": self.ctl_pin})
 
     def _start_controller(self):
         self.secret = "chain-secret-0123456789abcdef0123"
@@ -74,7 +74,11 @@ class ChainStack(tg.Stack):
             "api": {"url": self.pve_server.url, "token_id": "pal-ctl-lab@pve!lab", "token_file": os.path.join(etc, "token"),
                     "tls_sha256": cert_sha256()},
             "secret_file": os.path.join(etc, "secret"), "version": "chain",
+            # The controller serves HTTPS with the test-only pair; the console pins its certificate.
+            "tls": {"cert": os.path.join(REPO, "tests", "data", "fake-pve-cert.pem"),
+                    "key": os.path.join(REPO, "tests", "data", "fake-pve-key.pem")},
         }
+        self.ctl_pin = getattr(self, "pin_override", None) or cert_sha256()
         path = os.path.join(etc, "config.json")
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(config, fh)
@@ -119,6 +123,15 @@ class ConsoleControllerProxmox(unittest.TestCase):
         status, job = self.browser.json("POST", "/lab/api/computers/win-1/destroy", {"confirm": "win-1"})
         self.assertEqual(self.browser.wait_job(job, seconds=60)["state"], "done")
         self.assertNotIn(done["result"]["vmid"], self.stack.pve.vms)
+
+    def test_a_controller_with_another_certificate_is_refused(self):
+        self.stack.stop_gateway()
+        self.stack.ctl_pin = "0" * 64
+        self.stack.start_gateway()
+        self.browser.base = self.stack.base
+        machines = self.browser.json("GET", "/lab/api/overview")[1]["computers"]
+        self.assertFalse(machines["ok"], machines)
+        self.assertEqual(self.stack.pve.cloned_vmids, [])
 
     def test_equal_requests_in_the_same_second_are_not_replays(self):
         for _ in range(4):

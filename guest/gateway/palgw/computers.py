@@ -6,9 +6,11 @@ the only part of the lab allowed to create or remove VMs.
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import secrets
+import ssl
 import time
 
 import aiohttp
@@ -33,6 +35,22 @@ COMPUTER_LIFECYCLE = {
     "destroy": "Cancella la VM, il suo disco e la sua chiave agente.",
 }
 OS_LABEL = {"linux": "Linux", "windows": "Windows", "android": "Android", "macos": "macOS"}
+
+
+def certificate_pin(path):
+    """SHA-256 (hex) of a PEM certificate's DER bytes, or "" when there is none."""
+    if not path or not os.path.isfile(path):
+        return ""
+    with open(path, encoding="ascii") as fh:
+        return hashlib.sha256(ssl.PEM_cert_to_DER_cert(fh.read())).hexdigest()
+
+
+def guest_tls_context(cert, key):
+    """Server TLS for the guest listener: TLS 1.2 or later, the lab's own certificate."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(cert, key)
+    return context
 
 
 def _thumbnail(width, height, rgb, scale):
@@ -74,9 +92,11 @@ class WsTransport:
 
 
 class ComputerService:
-    def __init__(self, gateway, url, secret, guest_url=""):
+    def __init__(self, gateway, url, secret, guest_url="", guest_cert="", controller_pin=""):
         self.g = gateway
-        self.ctl = Controller(url, secret)
+        self.ctl = Controller(url, secret, pin=controller_pin)
+        # The guest channel runs only over TLS with a pinned certificate: no certificate, no guest channel.
+        self.guest_pin = certificate_pin(guest_cert) if guest_url.startswith("https://") else ""
         self.shots = {}
         self.hub = GuestHub(gateway.store)
         # Where the guest agents in the VMs reach the console (its second listener). Empty = no guest channel.
@@ -84,13 +104,13 @@ class ComputerService:
 
     def _new_guest(self, computer_id):
         """A fresh guest token for a computer, recorded before the VM receives it. None without a guest channel."""
-        if not self.guest_url:
+        if not self.guest_url or not self.guest_pin:
             return None
         # The jobs of the old token go first; then the new token replaces it (one generation per token).
         self.hub.forget(computer_id)
         token = self.g.store.new_guest_token()
         self.g.store.set_guest_token(computer_id, token)
-        return {"token": token, "url": self.guest_url}
+        return {"token": token, "url": self.guest_url, "pin": self.guest_pin}
 
     @property
     def enabled(self):
@@ -464,8 +484,8 @@ async def handle_mcp(request, computer_id):
     return web.json_response(answer, status=status)
 
 
-def setup(app, gateway, url, secret, guest_url=""):
-    service = ComputerService(gateway, url, secret, guest_url)
+def setup(app, gateway, url, secret, guest_url="", guest_cert="", controller_pin=""):
+    service = ComputerService(gateway, url, secret, guest_url, guest_cert, controller_pin)
     app["computers"] = service
     r = app.router
     r.add_get("/lab/computer/{id}", page)

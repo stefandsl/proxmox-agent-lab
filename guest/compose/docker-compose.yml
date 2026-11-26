@@ -103,6 +103,7 @@ services:
       - pal-data:/data/pal
       - screenbox-data:/data/screenbox
       - /etc/pal/inventory.json:/etc/pal/inventory.json:ro
+      - /etc/pal/guest-tls:/etc/pal/guest-tls:ro
     environment:
       PAL_DATA: /data/pal
       PAL_UPSTREAM_API: http://mcp:8080
@@ -120,6 +121,9 @@ services:
       PAL_CONTROLLER_SECRET: ${PAL_CONTROLLER_SECRET:-}
       # Guest channel for the agents inside the computer VMs (docs/PLAN-AGENT-API.md 2.3). Empty = off.
       PAL_GUEST_URL: ${PAL_GUEST_URL:-}
+      PAL_GUEST_TLS_CERT: /etc/pal/guest-tls/cert.pem
+      PAL_GUEST_TLS_KEY: /etc/pal/guest-tls/key.pem
+      PAL_CONTROLLER_TLS_SHA256: ${PAL_CONTROLLER_TLS_SHA256:-}
     ports:
       - "${PAL_CONSOLE_BIND:?missing}:${PAL_CONSOLE_PORT:-8080}:8080"
       # Only the lab network may reach it: guest/firewall.sh, chain PAL-GUEST.

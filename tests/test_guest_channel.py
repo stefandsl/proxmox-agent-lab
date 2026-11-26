@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -23,6 +24,9 @@ LINUX_AGENT = os.path.join(REPO, "guest-tools", "linux", "pal-guest.py")
 WINDOWS_AGENT = os.path.join(REPO, "guest-tools", "windows", "pal-guest.ps1")
 FAKE_AD = os.path.join(REPO, "tests", "fake_agent_desktop.py")
 REAL_AD = os.path.join(REPO, "tmp", "agent-desktop", "agent-desktop.exe")
+TLS_CERT = os.path.join(REPO, "tests", "data", "fake-pve-cert.pem")  # test-only pair, CN and SAN 127.0.0.1
+TLS_KEY = os.path.join(REPO, "tests", "data", "fake-pve-key.pem")
+_UNVERIFIED = ssl._create_unverified_context()  # the tests talk to the guest port like a client without the pin
 
 
 def free_port():
@@ -36,7 +40,8 @@ class GuestStack(tcc.ComputerStack):
         if not hasattr(self, "guest_port"):
             self.guest_port = free_port()
         config = tcc.ComputerStack.config(self)
-        config.guest_url = "http://127.0.0.1:%d" % self.guest_port
+        config.guest_url = "https://127.0.0.1:%d" % self.guest_port
+        config.guest_tls_cert, config.guest_tls_key = TLS_CERT, TLS_KEY
         return config
 
     def start_gateway(self):
@@ -48,7 +53,8 @@ class GuestStack(tcc.ComputerStack):
             from aiohttp import web
             runner = web.AppRunner(self.guest_app, access_log=None)
             await runner.setup()
-            await web.TCPSite(runner, "127.0.0.1", self.guest_port).start()
+            from palgw.computers import guest_tls_context
+            await web.TCPSite(runner, "127.0.0.1", self.guest_port, ssl_context=guest_tls_context(TLS_CERT, TLS_KEY)).start()
             return runner
         self.guest_runner = self._run(go())
 
@@ -68,9 +74,9 @@ def guest_post(port, path, body, token=None, method="POST"):
     if token:
         headers["Authorization"] = "Bearer " + token
     data = json.dumps(body).encode() if body is not None else None
-    request = urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), data=data, headers=headers, method=method)
+    request = urllib.request.Request("https://127.0.0.1:%d%s" % (port, path), data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=40) as answer:
+        with urllib.request.urlopen(request, timeout=40, context=_UNVERIFIED) as answer:
             return answer.status, json.loads(answer.read() or b"{}")
     except urllib.error.HTTPError as err:
         return err.code, {}
@@ -109,6 +115,7 @@ class Base(unittest.TestCase):
 
     def start_linux_agent(self, computer_id):
         env = dict(os.environ, PAL_GUEST_URL=self.ctl.guests[computer_id]["url"], PAL_GUEST_TOKEN_FILE=self.token_file(computer_id),
+                   PAL_GUEST_PIN=self.ctl.guests[computer_id]["pin"],
                    PAL_GUEST_AGENT_DESKTOP=json.dumps([sys.executable, FAKE_AD]),
                    PAL_GUEST_SHELL=json.dumps([sys.executable, "-c"]))
         proc = subprocess.Popen([sys.executable, LINUX_AGENT], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -135,6 +142,31 @@ class Base(unittest.TestCase):
         return self.mcp(key, "tools/call", {"name": name, "arguments": arguments})[1]
 
 
+class Pinning(Base):
+    def test_the_pin_reaches_the_controller(self):
+        self.create("win-1")
+        import hashlib
+        with open(TLS_CERT, encoding="ascii") as fh:
+            pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(fh.read())).hexdigest()
+        self.assertEqual(self.ctl.guests["win-1"]["pin"], pin)
+        self.assertTrue(self.ctl.guests["win-1"]["url"].startswith("https://"))
+
+    def test_an_agent_with_another_pin_or_plain_http_never_connects(self):
+        self.create("win-1")
+        for url, pin in ((self.ctl.guests["win-1"]["url"], "0" * 64),
+                         (self.ctl.guests["win-1"]["url"].replace("https://", "http://"), self.ctl.guests["win-1"]["pin"])):
+            env = dict(os.environ, PAL_GUEST_URL=url, PAL_GUEST_PIN=pin, PAL_GUEST_TOKEN_FILE=self.token_file("win-1"),
+                       PAL_GUEST_AGENT_DESKTOP=json.dumps([sys.executable, FAKE_AD]))
+            proc = subprocess.Popen([sys.executable, LINUX_AGENT], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            self.procs.append(proc)
+            time.sleep(4)
+            self.assertFalse(self.hub.online("win-1"), (url, pin))
+            proc.kill()
+            proc.wait(10)
+            if "0" * 64 == pin:
+                self.assertIn(b"does not match the pin", proc.stderr.read())
+
+
 class Tokens(Base):
     def test_each_computer_gets_its_own_token_and_only_its_hash_is_stored(self):
         self.create("win-1")
@@ -142,7 +174,7 @@ class Tokens(Base):
         one, two = self.ctl.guests["win-1"], self.ctl.guests["win-2"]
         self.assertTrue(one["token"].startswith("pg_") and two["token"].startswith("pg_"))
         self.assertNotEqual(one["token"], two["token"])
-        self.assertEqual(one["url"], "http://127.0.0.1:%d" % self.stack.guest_port)
+        self.assertEqual(one["url"], "https://127.0.0.1:%d" % self.stack.guest_port)
         with open(os.path.join(self.stack.dir, "pal", "gateway.db"), "rb") as fh:
             database = fh.read()
         self.assertNotIn(one["token"].encode(), database, "only the hash of the guest token is kept")
@@ -322,7 +354,7 @@ class WindowsAgentWithRealAgentDesktop(Base):
     def test_powershell_agent_runs_the_real_agent_desktop(self):
         key = self.create("win-1")
         env = dict(os.environ, PAL_GUEST_URL=self.ctl.guests["win-1"]["url"], PAL_GUEST_TOKEN_FILE=self.token_file("win-1"),
-                   PAL_GUEST_AGENT_DESKTOP=REAL_AD)
+                   PAL_GUEST_PIN=self.ctl.guests["win-1"]["pin"], PAL_GUEST_AGENT_DESKTOP=REAL_AD)
         proc = subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", WINDOWS_AGENT],
                                 env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         self.procs.append(proc)

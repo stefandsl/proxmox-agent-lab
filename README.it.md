@@ -299,8 +299,9 @@ iOS non è disponibile: nessun emulatore esegue iOS su questo hardware.
 ### Agente ospite nei template (facoltativo, consigliato)
 
 Con l'agente ospite l'agente AI usa le app per nome di pulsante o di campo, non solo per coordinate: è molto più affidabile.
-Si installa **una volta nel template**; ogni clone riceve da solo il suo token e l'indirizzo della console (nel numero
-di serie SMBIOS della VM). La VM non apre nessuna porta: è l'agente ospite che contatta la console sulla porta 8091.
+Si installa **una volta nel template**; ogni clone riceve da solo il suo token, l'indirizzo della console e l'impronta
+del suo certificato (nei dati SMBIOS della VM). La VM non apre nessuna porta: è l'agente ospite che contatta la console
+sulla porta 8091, solo in HTTPS e solo verso quel certificato. Così un'altra VM del lab non può fingersi la console.
 
 1. Scaricare agent-desktop 1.3.1 di Vercel dalla pagina
    [releases](https://github.com/vercel-labs/agent-desktop/releases/tag/v1.3.1): per Windows

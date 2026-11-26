@@ -5,9 +5,12 @@
 #   desktop  agent-desktop.exe <argv...>   (the accessibility tree of the user's apps)
 #   shell    powershell.exe -EncodedCommand <command>   (as this user)
 # It opens no port. It never logs the token, job text or output.
+# It talks only HTTPS to the one certificate whose SHA-256 the lab wrote into this VM (pinned), and never follows
+# a redirect: on a shared lab network another VM must not be able to pose as the console.
 #
 # Settings (first match wins):
-#   console URL  $env:PAL_GUEST_URL, else SMBIOS family "pal-guest <url>" (Win32_ComputerSystem.SystemFamily)
+#   console      $env:PAL_GUEST_URL and $env:PAL_GUEST_PIN, else SMBIOS family "pal-guest <https url> <sha256 pin>"
+#                (Win32_ComputerSystem.SystemFamily)
 #   token        content of $env:PAL_GUEST_TOKEN_FILE, else SMBIOS serial (Win32_BIOS.SerialNumber)
 #   agent        $env:PAL_GUEST_AGENT_DESKTOP, else agent-desktop.exe beside this script
 # Windows PowerShell 5.1, no modules.
@@ -23,16 +26,45 @@ $MaxBackoff = 30
 
 function Write-Log([string]$Message) { [Console]::Error.WriteLine("pal-guest: $Message") }
 
-function Get-ConsoleUrl {
+# Certificate check for every HTTPS connection of this process: the server certificate must have exactly the pinned
+# SHA-256. Compiled, because a PowerShell script block cannot run on the .NET network threads that call it.
+Add-Type -TypeDefinition @'
+using System;
+using System.Net;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+public static class PalGuestPin {
+    private static string pin = "";
+    public static void Install(string value) {
+        pin = value;
+        ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+        ServicePointManager.ServerCertificateValidationCallback = Check;
+    }
+    private static bool Check(object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors errors) {
+        if (certificate == null || pin.Length != 64) { return false; }
+        using (SHA256 sha = SHA256.Create()) {
+            string actual = BitConverter.ToString(sha.ComputeHash(certificate.GetRawCertData())).Replace("-", "").ToLowerInvariant();
+            return actual == pin;
+        }
+    }
+}
+'@
+
+function Get-Console {
+    # Returns @(url, pin), or @('', '') when the VM has no valid lab settings yet.
     $url = $env:PAL_GUEST_URL
+    $pin = $env:PAL_GUEST_PIN
     if (-not $url) {
         try {
-            $family = (Get-CimInstance -ClassName Win32_ComputerSystem).SystemFamily
-            if ($family -and $family.StartsWith('pal-guest ')) { $url = $family.Substring(10).Trim() }
+            $parts = ([string](Get-CimInstance -ClassName Win32_ComputerSystem).SystemFamily).Split(' ')
+            if ($parts.Count -eq 3 -and $parts[0] -eq 'pal-guest') { $url = $parts[1]; $pin = $parts[2] }
         } catch { $url = '' }
     }
-    if (-not $url -or $url -notmatch '^https?://[^\s]+$') { return '' }
-    return $url.TrimEnd('/')
+    if (-not $url -or $url -notmatch '^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$' -or -not $pin -or $pin.ToLowerInvariant() -notmatch '^[0-9a-f]{64}$') {
+        return @('', '')
+    }
+    return @($url, $pin.ToLowerInvariant())
 }
 
 function Get-GuestToken {
@@ -125,18 +157,21 @@ function Send-Json([string]$Url, [string]$Token, [string]$Path, $Body, [int]$Tim
 }
 
 $agentDesktop = $env:PAL_GUEST_AGENT_DESKTOP
+$installedPin = ''
 if (-not $agentDesktop) { $agentDesktop = Join-Path $PSScriptRoot 'agent-desktop.exe' }
 $once = [bool]$env:PAL_GUEST_ONCE
 $backoff = 1
 $hello = $null
 while ($true) {
-    $url = Get-ConsoleUrl
+    $console = Get-Console
+    $url = $console[0]
     $token = Get-GuestToken
     if (-not $url -or -not $token) {
-        Write-Log 'no console address or token yet (SMBIOS); waiting'
+        Write-Log 'no console address, pin or token yet (SMBIOS); waiting'
         Start-Sleep -Seconds ([Math]::Min($backoff, $MaxBackoff)); $backoff = [Math]::Min($backoff * 2, $MaxBackoff)
         if ($once) { break } else { continue }
     }
+    if ($installedPin -ne $console[1]) { [PalGuestPin]::Install($console[1]); $installedPin = $console[1] }
     if ($null -eq $hello) {
         $version = Invoke-Program $agentDesktop @('--version') $null 15
         $adVersion = 'missing'

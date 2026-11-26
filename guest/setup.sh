@@ -35,7 +35,7 @@ fi
 if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
   log "Installing Docker Engine and Compose"
   retry 5 10 apt-get "${APT_OPTS[@]}" update
-  retry 3 10 apt-get "${APT_OPTS[@]}" install ca-certificates curl gnupg iptables qemu-guest-agent
+  retry 3 10 apt-get "${APT_OPTS[@]}" install ca-certificates curl gnupg iptables openssl qemu-guest-agent
   install -m 0755 -d /etc/apt/keyrings
   retry 4 5 curl --fail --silent --show-error --max-time 30 --output /etc/apt/keyrings/docker.asc.new https://download.docker.com/linux/debian/gpg
   actual="$(gpg --show-keys --with-colons --fingerprint /etc/apt/keyrings/docker.asc.new | awk -F: '$1 == "fpr" {print $10; exit}')"
@@ -85,6 +85,22 @@ else
   echo "PAL_SECRETS=generated"
 fi
 chmod 600 "$PAL_ETC/secrets.env"
+
+# Guest channel certificate (computers on demand): made once, kept on every later run. The VMs pin its SHA-256,
+# so it must not change by itself. The console container (uid 1000) reads the key; nobody else does.
+TLS_DIR="$PAL_ETC/guest-tls"
+install -d -m 0750 -o root -g 1000 "$TLS_DIR"
+if [ -n "${PAL_GUEST_URL:-}" ] && { [ ! -s "$TLS_DIR/cert.pem" ] || [ ! -s "$TLS_DIR/key.pem" ]; }; then
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj "/CN=pal-guest" \
+    -addext "subjectAltName=IP:${PAL_CONSOLE_BIND}" -keyout "$TLS_DIR/key.pem.new" -out "$TLS_DIR/cert.pem.new" 2>/dev/null \
+    || fail "could not make the guest channel certificate"
+  chown 1000:1000 "$TLS_DIR/key.pem.new"
+  chmod 0400 "$TLS_DIR/key.pem.new"
+  chmod 0644 "$TLS_DIR/cert.pem.new"
+  mv "$TLS_DIR/key.pem.new" "$TLS_DIR/key.pem"
+  mv "$TLS_DIR/cert.pem.new" "$TLS_DIR/cert.pem"
+  echo "PAL_GUEST_TLS=generated"
+fi
 umask 022
 
 PATCH_ID="$(sha256sum "$HERE/patches/patches.json" | cut -c1-8)"

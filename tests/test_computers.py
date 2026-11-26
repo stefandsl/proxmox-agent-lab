@@ -431,9 +431,14 @@ class InstallComputers(unittest.TestCase):
 
         # Guest handover carries URL and secret, and install.env stays private inside guest.
         guest_env = state["guests"]["10.77.0.10"]["env"]
-        self.assertIn("PAL_CONTROLLER_URL=http://10.77.0.1:8790\n", guest_env)
+        self.assertIn("PAL_CONTROLLER_URL=https://10.77.0.1:8790\n", guest_env)
+        pin = computers.cert_sha256(os.path.join(etc_dir, "tls.crt"))
+        self.assertIn("PAL_CONTROLLER_TLS_SHA256=%s\n" % pin, guest_env, "the console pins the certificate made on the node")
+        with open(cfg_path, "r", encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["tls"], {"cert": os.path.join(etc_dir, "tls.crt"), "key": os.path.join(etc_dir, "tls.key")})
+        self.assertEqual([o["argv"][0] for o in lab.sim.ops()].count("openssl"), 1, "the certificate is made once")
         self.assertIn("PAL_CONTROLLER_SECRET=%s\n" % shared_secret, guest_env)
-        self.assertIn("PAL_GUEST_URL=http://10.77.0.10:8091\n", guest_env)
+        self.assertIn("PAL_GUEST_URL=https://10.77.0.10:8091\n", guest_env)
         self.assertIn("PAL_GUEST_PORT=8091\n", guest_env)
         with open(cfg_path, "r", encoding="utf-8") as fh:
             self.assertIsNone(json.load(fh)["network"], "no ip_range in the inventory: templates bring their own network")

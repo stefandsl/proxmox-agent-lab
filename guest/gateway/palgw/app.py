@@ -70,9 +70,14 @@ class Config:
         # Computers on demand (docs/PLAN-COMPUTERS.md). Both empty = feature off.
         self.controller_url = env.get("PAL_CONTROLLER_URL", "")
         self.controller_secret = env.get("PAL_CONTROLLER_SECRET", "")
+        # SHA-256 of the controller's certificate: the console talks only to that certificate (pinned TLS).
+        self.controller_tls_sha256 = env.get("PAL_CONTROLLER_TLS_SHA256", "")
         # Guest channel (docs/PLAN-AGENT-API.md 2.3): the address the VMs use, and the port of the second listener.
         self.guest_url = env.get("PAL_GUEST_URL", "")
         self.guest_port = int(env.get("PAL_GUEST_LISTEN_PORT", "8091"))
+        # Certificate of the guest listener; its SHA-256 travels to every VM, which accepts nothing else.
+        self.guest_tls_cert = env.get("PAL_GUEST_TLS_CERT", "")
+        self.guest_tls_key = env.get("PAL_GUEST_TLS_KEY", "")
 
 
 def json_error(status, message, **extra):
@@ -796,7 +801,8 @@ def create_app(config=None):
     app = web.Application(middlewares=[headers, guard], client_max_size=MAX_BODY)
     app["gateway"] = Gateway(config)
     app["gateway"].computers = computers.setup(app, app["gateway"], config.controller_url, config.controller_secret,
-                                               config.guest_url)
+                                               config.guest_url, guest_cert=config.guest_tls_cert,
+                                               controller_pin=config.controller_tls_sha256)
     fleet.setup(app)
     r = app.router
     r.add_get("/lab/healthz", healthz)
@@ -828,14 +834,15 @@ async def serve(config):
     """The console on its port, and the guest channel on a second port when it is configured."""
     from .guest import create_guest_app
     app = create_app(config)
-    runners = [web.AppRunner(app, access_log=None)]
-    if config.guest_url and app["computers"].enabled:
-        runners.append(web.AppRunner(create_guest_app(app["computers"].hub), access_log=None))
-    ports = [config.listen_port, config.guest_port]
+    sites = [(web.AppRunner(app, access_log=None), config.listen_port, None)]
+    if config.guest_url and app["computers"].enabled and app["computers"].guest_pin:
+        sites.append((web.AppRunner(create_guest_app(app["computers"].hub), access_log=None), config.guest_port,
+                      computers.guest_tls_context(config.guest_tls_cert, config.guest_tls_key)))
+    runners = [runner for runner, _, _ in sites]
     try:
-        for runner, port in zip(runners, ports):
+        for runner, port, tls in sites:
             await runner.setup()
-            await web.TCPSite(runner, "0.0.0.0", port).start()
+            await web.TCPSite(runner, "0.0.0.0", port, ssl_context=tls).start()
         await asyncio.Event().wait()
     finally:
         for runner in reversed(runners):

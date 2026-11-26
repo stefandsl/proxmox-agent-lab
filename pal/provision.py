@@ -498,10 +498,11 @@ class Installer:
             "PAL_SCREENBOX_TREE_SHA256": self.lock["screenbox"]["tree_sha256"],
         }
         if self.inv.get("computers") and self._controller_secret:
-            env["PAL_CONTROLLER_URL"] = "http://%s:%d" % (self.inv["network"]["gateway"], computers.CONTROLLER_PORT)
+            env["PAL_CONTROLLER_URL"] = "https://%s:%d" % (self.inv["network"]["gateway"], computers.CONTROLLER_PORT)
+            env["PAL_CONTROLLER_TLS_SHA256"] = computers.controller_pin(self.pve.r, self.inv)
             env["PAL_CONTROLLER_SECRET"] = self._controller_secret
             env["PAL_GUEST_PORT"] = str(computers.GUEST_PORT)
-            env["PAL_GUEST_URL"] = "http://%s:%d" % (self.inv["vms"][0]["ip"], computers.GUEST_PORT)
+            env["PAL_GUEST_URL"] = "https://%s:%d" % (self.inv["vms"][0]["ip"], computers.GUEST_PORT)
         return "".join("%s=%s\n" % (k, v) for k, v in sorted(env.items()))
 
     def lab_inventory(self):

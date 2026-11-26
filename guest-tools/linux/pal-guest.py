@@ -5,22 +5,28 @@ Runs in the logged-in user's desktop session. It polls the lab console's guest c
   desktop  agent-desktop <argv...>   (the accessibility tree of the user's apps)
   shell    bash -lc <command>         (as this user)
 It opens no port. It never logs the token, job text or output.
+It talks only HTTPS to the one certificate whose SHA-256 the lab wrote into this VM (pinned), and never follows
+a redirect: on a shared lab network another VM must not be able to pose as the console.
 
 Where the settings come from (first match wins):
-  console URL  PAL_GUEST_URL, else SMBIOS family "pal-guest <url>" (/sys/class/dmi/id/product_family)
+  console      PAL_GUEST_URL and PAL_GUEST_PIN, else SMBIOS family "pal-guest <https url> <sha256 pin>"
+               (/sys/class/dmi/id/product_family)
   token        PAL_GUEST_TOKEN_FILE, else /run/pal-guest/token (written at boot by pal-guest-identity.service
                from the SMBIOS serial, readable only by the desktop user)
 Test hooks: PAL_GUEST_AGENT_DESKTOP and PAL_GUEST_SHELL hold JSON lists that replace the two commands.
 """
 
+import hashlib
+import http.client
 import json
 import os
 import platform
+import re
+import ssl
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
+from urllib.parse import urlsplit
 
 AGENT = "pal-guest/1 linux"
 DEFAULT_AGENT_DESKTOP = ["/opt/pal-guest/agent-desktop"]
@@ -33,14 +39,12 @@ DESKTOP_TIMEOUT = 90
 MAX_BACKOFF = 30
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """A request that carries a credential is never sent on to another address."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+PIN_RE = re.compile(r"^[0-9a-f]{64}$")
+URL_RE = re.compile(r"^https://[A-Za-z0-9.\-]+(:[0-9]{1,5})?$")
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect)
+class ConsoleError(Exception):
+    """The console answered with an error status, or it is not the pinned console."""
 
 
 def log(message):
@@ -55,15 +59,17 @@ def read_first_line(path):
         return ""
 
 
-def console_url():
+def console():
+    """(https url, certificate pin) of the lab console, or ("", "")."""
     url = os.environ.get("PAL_GUEST_URL", "").strip()
+    pin = os.environ.get("PAL_GUEST_PIN", "").strip().lower()
     if not url:
-        family = read_first_line(FAMILY_FILE)
-        if family.startswith("pal-guest "):
-            url = family[len("pal-guest "):].strip()
-    if not url.startswith(("http://", "https://")) or any(c in url for c in " \r\n\t"):
-        return ""
-    return url.rstrip("/")
+        parts = read_first_line(FAMILY_FILE).split()
+        if len(parts) == 3 and parts[0] == "pal-guest":
+            url, pin = parts[1], parts[2].lower()
+    if not URL_RE.match(url) or not PIN_RE.match(pin):
+        return "", ""
+    return url, pin
 
 
 def token():
@@ -117,11 +123,30 @@ def do_job(job, agent_desktop, shell):
     return {"exit": 2, "stdout": "", "stderr": "unknown job kind"}
 
 
-def post(url, secret, path, body, timeout):
-    request = urllib.request.Request(url + path, data=json.dumps(body).encode("utf-8"), method="POST",
-                                     headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json"})
-    with _OPENER.open(request, timeout=timeout) as answer:
-        return json.loads(answer.read() or b"{}")
+_TLS = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+_TLS.minimum_version = ssl.TLSVersion.TLSv1_2
+_TLS.check_hostname = False
+_TLS.verify_mode = ssl.CERT_NONE  # no CA in a lab: the certificate is checked against the pin below instead
+
+
+def post(url, pin, secret, path, body, timeout):
+    """One POST to the pinned console. The token is sent only after the certificate matched."""
+    parts = urlsplit(url)
+    conn = http.client.HTTPSConnection(parts.hostname, parts.port or 443, timeout=timeout, context=_TLS)
+    try:
+        conn.connect()
+        der = conn.sock.getpeercert(binary_form=True)
+        if not der or hashlib.sha256(der).hexdigest() != pin:
+            raise ConsoleError("the console certificate does not match the pin")
+        conn.request("POST", path, body=json.dumps(body).encode("utf-8"),
+                     headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json"})
+        answer = conn.getresponse()
+        data = answer.read()
+        if answer.status != 200:
+            raise ConsoleError("console answered HTTP %d" % answer.status)
+        return json.loads(data or b"{}")
+    finally:
+        conn.close()
 
 
 def agent_desktop_version(agent_desktop):
@@ -136,27 +161,27 @@ def main():
     backoff = 1
     hello = None
     while True:
-        url, secret = console_url(), token()
+        (url, pin), secret = console(), token()
         if not url or not secret:
-            log("no console address or token yet (SMBIOS and %s); waiting" % TOKEN_FILE)
+            log("no console address, pin or token yet (SMBIOS and %s); waiting" % TOKEN_FILE)
             time.sleep(min(backoff, MAX_BACKOFF))
             backoff = min(backoff * 2, MAX_BACKOFF)
             continue
         if hello is None:
             hello = {"agent": AGENT, "os": platform.platform()[:100], "agent_desktop": agent_desktop_version(agent_desktop)}
         try:
-            answer = post(url, secret, "/guest/v1/poll", hello, POLL_TIMEOUT)
+            answer = post(url, pin, secret, "/guest/v1/poll", hello, POLL_TIMEOUT)
             backoff = 1
             for job in answer.get("jobs", []) if isinstance(answer, dict) else []:
                 if not isinstance(job, dict) or not isinstance(job.get("id"), str):
                     continue
                 result = do_job(job, agent_desktop, shell)
-                post(url, secret, "/guest/v1/result", dict(result, id=job["id"]), 30)
-        except urllib.error.HTTPError as err:
-            log("console answered HTTP %d" % err.code)
+                post(url, pin, secret, "/guest/v1/result", dict(result, id=job["id"]), 30)
+        except ConsoleError as err:
+            log(str(err))
             time.sleep(min(backoff, MAX_BACKOFF))
             backoff = min(backoff * 2, MAX_BACKOFF)
-        except (urllib.error.URLError, OSError, ValueError) as err:
+        except (OSError, ValueError, http.client.HTTPException) as err:
             log("console not reachable (%s)" % type(err).__name__)
             time.sleep(min(backoff, MAX_BACKOFF))
             backoff = min(backoff * 2, MAX_BACKOFF)

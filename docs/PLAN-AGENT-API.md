@@ -71,8 +71,12 @@ pal-lab --HTTP /fleet/v1 (fleet key) ---+         ^
 ### 2.4 How the VM learns its token and the console address
 
 - At create and at reset the console makes a new guest token and passes it to the controller. The controller writes it
-  into the clone's SMBIOS: `serial=<token>`, `family=pal-guest <url of the guest channel>` (`smbios1`, base64 form,
-  existing fields such as the UUID kept). This needs `VM.Config.HWType`, already in the controller's role.
+  into the clone's SMBIOS: `serial=<token>`, `family=pal-guest <https url> <certificate sha256>` (`smbios1`, base64
+  form, existing fields such as the UUID kept). This needs `VM.Config.HWType`, already in the controller's role.
+- **TLS with pins** (review round 1, finding 6): the computer VMs share the lab network with the app VM and the node,
+  so a VM could pose as either. The guest channel serves HTTPS with a certificate made in the app VM at setup; its
+  SHA-256 travels to each VM with the token, and the guest agents accept nothing else (and no plain HTTP, no
+  redirect). The controller serves HTTPS with a certificate made on the node at install; the console pins it.
 - Inside the VM: Windows reads `Win32_BIOS.SerialNumber` and `Win32_ComputerSystem.SystemFamily` as the logged-in user.
   Linux: `product_family` is readable by all; `product_serial` only by root, so a tiny root unit copies it at boot to a
   file that only the desktop user can read.

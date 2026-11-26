@@ -35,15 +35,22 @@ def sign(secret, method, path_qs, body, now=None, nonce=None):
 
 
 class Controller:
-    def __init__(self, url, secret, session=None):
+    def __init__(self, url, secret, session=None, pin=""):
         self.url = (url or "").rstrip("/")
         self.secret = secret or ""
+        # https: the controller's certificate must have exactly this SHA-256 (no CA, no host name: a pin).
+        self.ssl = aiohttp.Fingerprint(bytes.fromhex(pin)) if pin else None
         self._http = session
         self._own_http = session is None
 
     @property
     def enabled(self):
-        return bool(self.url and self.secret)
+        """An https controller needs its pin; a plain http one is accepted only on the loopback (tests)."""
+        if not (self.url and self.secret):
+            return False
+        if self.url.startswith("https://"):
+            return self.ssl is not None
+        return self.url.startswith(("http://127.0.0.1:", "http://localhost:"))
 
     @property
     def http(self):
@@ -65,6 +72,7 @@ class Controller:
             headers["Content-Type"] = "application/json"
         try:
             async with self.http.request(method, self.url + path, data=body or None, headers=headers, allow_redirects=False,
+                                         ssl=self.ssl if self.ssl is not None else True,
                                          timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
                 raw = await resp.read()
                 try:
@@ -118,6 +126,7 @@ class Controller:
         url = self.url.replace("http://", "ws://", 1).replace("https://", "wss://", 1) + path
         try:
             return await self.http.ws_connect(url, headers=sign(self.secret, "GET", path, b""), protocols=("binary",),
+                                              ssl=self.ssl if self.ssl is not None else True,
                                               max_msg_size=64 * 1024 * 1024, heartbeat=None, autoping=True,
                                               timeout=aiohttp.ClientWSTimeout(ws_close=10))
         except (aiohttp.ClientError, TimeoutError):

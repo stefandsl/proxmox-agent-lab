@@ -14,7 +14,9 @@ from pal.controller.server import ConfigError, _network_config, smbios_with_gues
 from test_controller import ControllerHarness  # noqa: E402
 
 TOKEN = "pg_" + "A" * 43
-URL = "http://10.77.0.10:8091"
+URL = "https://10.77.0.10:8091"
+PIN = "ab" * 32
+GUEST = {"token": TOKEN, "url": URL, "pin": PIN}
 
 
 def b64(text):
@@ -47,13 +49,13 @@ class Base(unittest.TestCase):
 
 class GuestIdentity(Base):
     def test_token_and_console_address_reach_the_clone_smbios(self):
-        status, job = self.create("g-1", {"token": TOKEN, "url": URL})
+        status, job = self.create("g-1", dict(GUEST))
         self.assertEqual(job["state"], "done", job)
         fields = smbios_fields(self.config_of(job)["smbios1"])
         self.assertEqual(fields["uuid"], "11111111-2222-3333-4444-555555555555", "the clone keeps its UUID")
         self.assertEqual(fields["manufacturer"], b64("Proxmox"), "existing text fields are re-encoded, not lost")
         self.assertEqual(fields["serial"], b64(TOKEN))
-        self.assertEqual(fields["family"], b64("pal-guest " + URL))
+        self.assertEqual(fields["family"], b64("pal-guest %s %s" % (URL, PIN)), "the VM learns the address and the certificate pin")
         self.assertEqual(fields["base64"], "1")
 
     def test_without_guest_the_smbios_is_untouched(self):
@@ -61,18 +63,19 @@ class GuestIdentity(Base):
         self.assertEqual(self.config_of(job)["smbios1"], "uuid=11111111-2222-3333-4444-555555555555,manufacturer=Proxmox")
 
     def test_reset_writes_the_new_token(self):
-        status, job = self.create("g-1", {"token": TOKEN, "url": URL})
+        status, job = self.create("g-1", dict(GUEST))
         new = "pg_" + "B" * 43
-        status, data, _ = self.h.request("POST", "/v1/computers/g-1/reset", {"guest": {"token": new, "url": URL}})
+        status, data, _ = self.h.request("POST", "/v1/computers/g-1/reset", {"guest": dict(GUEST, token=new)})
         self.assertEqual(status, 202, data)
         job = self.h.wait_job(data["job"])
         self.assertEqual(job["state"], "done", job)
         self.assertEqual(smbios_fields(self.config_of(job)["smbios1"])["serial"], b64(new))
 
     def test_bad_guest_records_are_refused_before_any_clone(self):
-        bad = [{"token": "not-a-token", "url": URL}, {"token": TOKEN, "url": "http://10.77.0.10:8091,serial=x"},
-               {"token": TOKEN, "url": "ftp://x"}, {"token": TOKEN, "url": URL, "extra": 1}, {"token": TOKEN},
-               "string", {"token": TOKEN + ",family=x", "url": URL}]
+        bad = [dict(GUEST, token="not-a-token"), dict(GUEST, url="https://10.77.0.10:8091,serial=x"),
+               dict(GUEST, url="http://10.77.0.10:8091"), dict(GUEST, url="ftp://x"), dict(GUEST, extra=1),
+               {"token": TOKEN, "url": URL}, "string", dict(GUEST, token=TOKEN + ",family=x"),
+               dict(GUEST, pin="AB" * 32), dict(GUEST, pin="ab" * 31), dict(GUEST, pin="ab" * 32 + ",x=1")]
         for guest in bad:
             status, data = self.create("g-1", guest)
             self.assertEqual(status, 400, guest)
@@ -80,11 +83,11 @@ class GuestIdentity(Base):
 
     def test_smbios_value_rules(self):
         already = "uuid=u,manufacturer=%s,base64=1" % b64("ACME")
-        fields = smbios_fields(smbios_with_guest(already, {"token": TOKEN, "url": URL}))
+        fields = smbios_fields(smbios_with_guest(already, dict(GUEST)))
         self.assertEqual(fields["manufacturer"], b64("ACME"), "an already encoded value is not encoded twice")
-        fields = smbios_fields(smbios_with_guest("uuid=u,serial=old,family=old", {"token": TOKEN, "url": URL}))
-        self.assertEqual((fields["serial"], fields["family"]), (b64(TOKEN), b64("pal-guest " + URL)))
-        self.assertEqual(smbios_fields(smbios_with_guest(None, {"token": TOKEN, "url": URL}))["base64"], "1")
+        fields = smbios_fields(smbios_with_guest("uuid=u,serial=old,family=old", dict(GUEST)))
+        self.assertEqual((fields["serial"], fields["family"]), (b64(TOKEN), b64("pal-guest %s %s" % (URL, PIN))))
+        self.assertEqual(smbios_fields(smbios_with_guest(None, dict(GUEST)))["base64"], "1")
 
 
 class Addresses(Base):

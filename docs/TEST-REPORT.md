@@ -35,9 +35,10 @@ Statuses used, and nothing else:
 | Real stack: Screenbox + console in Docker | **PENDING** | job `real-services`, never run |
 | Anything on a real Proxmox node | **PENDING** | live run |
 | Computers on demand on a real node (token, clone, `vncproxy`, screen, agent) | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.8 |
-| Fleet keys, fleet API, fleet MCP, CLI against the fake controller and fake screen | PASS (fixture) | 10 tests (`tests/test_fleet.py`) |
-| Guest channel with the Linux guest agent and a fake agent-desktop | PASS (fixture) | 7 tests (`tests/test_guest_channel.py`) |
-| Windows guest agent (PowerShell 5.1) running the **real agent-desktop 1.3.1** on a Windows PC | PASS (real tool) | 1 test; skipped on other hosts |
+| Fleet keys, fleet API, fleet MCP, CLI against the fake controller and fake screen | PASS (fixture) | 11 tests (`tests/test_fleet.py`) |
+| Guest channel over pinned TLS with the Linux guest agent and a fake agent-desktop | PASS (fixture) | 13 tests (`tests/test_guest_channel.py`) |
+| Windows guest agent (PowerShell 5.1) over pinned TLS running the **real agent-desktop 1.3.1** on a Windows PC | PASS (real tool) | 1 test; skipped on other hosts |
+| Outside review of fleet API, guest channel, app tools (Codex GPT-6.2 Astra, round 1) | 15 findings: 14 fixed with tests, 1 accepted. **Not re-judged** | `docs/GAUNTLET-AGENT-API-1.md` |
 | Controller: guest identity in SMBIOS, IP range with cloud-init | PASS (fixture) | 8 tests (`tests/test_controller_guest.py`) |
 | Agent-desktop in real Windows and Ubuntu VMs, SMBIOS in clones, guest port through the firewall | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.9 |
 
@@ -271,7 +272,10 @@ Contract: `docs/PLAN-AGENT-API.md`. Built by the orchestrator (agy pools empty);
   the two routes; one computer's token cannot answer another's job; app tools appear only while the guest polls;
   forbidden commands, flags, stdin misuse and extra arguments are refused before reaching the guest.
 - **Real agent-desktop**: on this Windows PC the PowerShell agent ran agent-desktop 1.3.1 (`status`, `list-apps`)
-  and a PowerShell shell job through the console, end to end.
+  and a PowerShell shell job through the console, end to end, over pinned TLS.
+- **Pinned TLS**: an agent given another pin, or a plain http address, never connects; the console refuses a
+  controller whose certificate is not the pinned one; the installer makes the controller certificate once and hands
+  its pin to the console.
 - **Coordinate frame**: a 2560x1600 screen gives a 1280x800 image; frame points map back to screen pixels.
 
 Not shown: agent-desktop inside real VMs, SMBIOS values in real clones, cloud-init addresses, the PAL-GUEST

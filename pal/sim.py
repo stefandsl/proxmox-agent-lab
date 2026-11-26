@@ -168,9 +168,16 @@ class SimRunner:
             raise SimCrash(fault["match"])
         return result
 
-    def http(self, method, url, headers=None, body=None, timeout=10):
+    def http(self, method, url, headers=None, body=None, timeout=10, pin=None):
         state = self._load()
-        match = re.match(r"http://([\d.]+):(\d+)(/.*)", url)
+        match = re.match(r"https?://([\d.]+):(\d+)(/.*)", url)
+        if match and url.startswith("https://") and match.group(3) == "/v1/health":
+            # The simulated controller serves the certificate the installer made: the pin must match it.
+            cert = os.path.join(self.controller_etc_dir, "lab", "tls.crt")
+            for dep_dir in (os.listdir(self.controller_etc_dir) if os.path.isdir(self.controller_etc_dir) else []):
+                cert = os.path.join(self.controller_etc_dir, dep_dir, "tls.crt")
+            if not pin or not os.path.isfile(cert) or self._pem_sha256(cert) != pin:
+                return 0, "certificate does not match the pin"
         with open(self.ops_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"argv": ["http", method, url], "rc": 0, "mutating": False}) + "\n")
         fault = self._fault(state, ["http", method, url])
@@ -539,6 +546,34 @@ class SimRunner:
         if name in state.setdefault("sys_users", ["root"]):
             return Result(0, "999\n")
         return Result(1, "", "id: '%s': no such user\n" % name)
+
+    @staticmethod
+    def _pem_sha256(path):
+        import base64
+        import hashlib
+        with open(path, encoding="ascii") as fh:
+            text = fh.read()
+        body = text.split("-----BEGIN CERTIFICATE-----")[1].split("-----END CERTIFICATE-----")[0]
+        return hashlib.sha256(base64.b64decode("".join(body.split()))).hexdigest()
+
+    def _cmd_openssl(self, state, args, fault):
+        """openssl req ... -keyout K -out C: writes a simulated key and certificate (random DER, not a real cert)."""
+        import base64
+        if fault:
+            return Result(fault.get("rc", 1), "", fault.get("err", "simulated openssl failure"))
+        opts = {args[i]: args[i + 1] for i in range(len(args) - 1) if args[i] in ("-keyout", "-out")}
+        if args[:2] != ["req", "-x509"] or set(opts) != {"-keyout", "-out"}:
+            return Result(1, "", "openssl: only 'req -x509 ... -keyout K -out C' is simulated")
+
+        def pem(label, data):
+            text = base64.b64encode(data).decode("ascii")
+            lines = [text[i:i + 64] for i in range(0, len(text), 64)]
+            return "-----BEGIN %s-----\n%s\n-----END %s-----\n" % (label, "\n".join(lines), label)
+        with open(opts["-keyout"], "w", encoding="ascii", newline="\n") as fh:
+            fh.write(pem("PRIVATE KEY", os.urandom(48)))
+        with open(opts["-out"], "w", encoding="ascii", newline="\n") as fh:
+            fh.write(pem("CERTIFICATE", os.urandom(300)))
+        return Result(0)
 
     def _cmd_useradd(self, state, args, fault):
         name = args[-1] if args else ""

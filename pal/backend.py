@@ -48,7 +48,10 @@ class LiveRunner:
         except subprocess.TimeoutExpired:
             return Result(124, "", "%s: tempo scaduto dopo %ss" % (argv[0], timeout))
 
-    def http(self, method, url, headers=None, body=None, timeout=10):
+    def http(self, method, url, headers=None, body=None, timeout=10, pin=None):
+        """One HTTP request. With pin, an https server must present exactly that certificate (SHA-256)."""
+        if pin:
+            return _pinned_https(method, url, headers, body, timeout, pin)
         req = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
         opener = urllib.request.build_opener(_NoRedirect)
         try:
@@ -58,6 +61,32 @@ class LiveRunner:
             return err.code, err.read().decode("utf-8", "replace")
         except Exception as err:  # noqa: BLE001 - any transport failure means "not ready"
             return 0, str(err)
+
+
+def _pinned_https(method, url, headers, body, timeout, pin):
+    import hashlib
+    import http.client
+    import ssl
+    from urllib.parse import urlsplit
+    parts = urlsplit(url)
+    if parts.scheme != "https":
+        return 0, "a pinned request needs https"
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE  # checked against the pin instead
+    conn = http.client.HTTPSConnection(parts.hostname, parts.port or 443, timeout=timeout, context=context)
+    try:
+        conn.connect()
+        der = conn.sock.getpeercert(binary_form=True)
+        if not der or hashlib.sha256(der).hexdigest() != pin:
+            return 0, "certificate does not match the pin"
+        conn.request(method, parts.path + ("?" + parts.query if parts.query else ""), body=body, headers=headers or {})
+        resp = conn.getresponse()
+        return resp.status, resp.read().decode("utf-8", "replace")
+    except Exception as err:  # noqa: BLE001 - any transport failure means "not ready"
+        return 0, str(err)
+    finally:
+        conn.close()
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
