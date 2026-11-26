@@ -151,6 +151,7 @@ async def api_job(request):
     record, error = await authenticate(request)
     if error:
         return error
+    svc(request).prune_jobs()
     job = svc(request).g.jobs.get(request.match_info["job"])
     if job is None or job.get("owner") != record["id"]:
         return json_error(404, "Job not found.")
@@ -177,6 +178,8 @@ async def api_action(request):
     if action in ("start", "stop"):
         try:
             async with s.g.lock_for("computer:" + computer_id):
+                if own_computer(request, record) != computer_id or not still_active(s, record):
+                    return json_error(404, "Computer not found.")
                 await s.ctl.action(computer_id, action)
         except ControllerError as err:
             return json_error(502, str(err))
@@ -307,6 +310,7 @@ async def _fleet_tool(s, record, name, args):
         return _text({"computers": await list_own(s, record)})
     if name == "computer_job":
         need("job")
+        s.prune_jobs()
         job = s.g.jobs.get(args["job"]) if isinstance(args["job"], str) else None
         if job is None or job.get("owner") != record["id"]:
             return _text("job not found", True)
@@ -316,7 +320,12 @@ async def _fleet_tool(s, record, name, args):
         error, values = await computers.check_create(s, args)
         if error is not None:
             return _text(json.loads(error.body)["error"], True)
-        job = s.create(*values, actor(record), owner=record["id"])
+        if not still_active(s, record):
+            return _text("the fleet key was revoked", True)
+        try:
+            job = s.create(*values, actor(record), owner=record["id"])
+        except ControllerError as err:
+            return _text(str(err), True)
         await wait_job(s, job, CREATE_WAIT_SECONDS)
         if job["state"] == "failed":
             return _text("create failed: %s" % job["error"], True)

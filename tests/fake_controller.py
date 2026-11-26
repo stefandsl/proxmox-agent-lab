@@ -71,7 +71,7 @@ class FakeController:
         async def run():
             for index, step in enumerate(steps):
                 job["stage"] = index
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(getattr(self, "create_delay", 0.0) or 0.02)
                 if step is not None:
                     step()
             if error:
@@ -120,6 +120,15 @@ def create_app(secret):
         if body.get("guest") is not None:
             fake.guests[body["id"]] = body["guest"]
         error, fake.fail_next_create = fake.fail_next_create, ""
+        if getattr(fake, "hidden_vm_appears", False):
+            # A VM of this name existed but the controller missed it at the first listing; its check (stage 0) now
+            # sees it and fails. The VM is not this create's.
+            fake.hidden_vm_appears = False
+            fake.computers[body["id"]] = {"id": body["id"], "type": kind["id"], "vmid": 9999, "name": "pal-lab-" + body["id"],
+                                          "status": "running", "cores": kind["cores"], "memory_mb": kind["memory_mb"],
+                                          "disk_gb": kind["disk_gb"], "created": time.time()}
+            job = fake.start_job([], {}, "Esiste già un computer con identificativo '%s'." % body["id"])
+            return web.json_response({"job": job}, status=202)
 
         def made():
             if not error:

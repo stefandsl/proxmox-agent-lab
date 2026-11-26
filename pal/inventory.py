@@ -6,6 +6,8 @@ import tomllib
 
 from .errors import BadInput
 
+GUEST_PORT = 8091  # same value as pal.computers.GUEST_PORT (a test checks they agree)
+
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,15}$")
 VM_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
 USER_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -241,6 +243,10 @@ def parse(text):
             inv["image"] = {"url": url, "sha512": sha}
 
     inv["computers"] = _computers(rd, data, vms, inv["image"])
+    # The guest channel listens on port 8091 of the app VM (pal.computers.GUEST_PORT): the console cannot use it too
+    # (review round 2, finding 8).
+    _check(p, not (inv["computers"] and acc["console_port"] == GUEST_PORT),
+           "access.console_port: la porta %d serve al canale ospite dei computer su richiesta; sceglierne un'altra" % GUEST_PORT)
 
     rd.fail_if_any()
     return inv

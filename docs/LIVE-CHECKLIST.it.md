@@ -37,7 +37,8 @@ Da usare quando Stefan indica il nodo dedicato e apre la prova. Ogni passo dice 
 
 ## D. Accettazione (definizione di "installato")
 
-- [ ] Tunnel aperto, login con la password iniziale, cambio password riuscito.
+- [ ] Tunnel aperto con il comando stampato a fine installazione (due tratti SSH: computer -> nodo -> VM applicazione),
+      login con la password iniziale, cambio password riuscito.
 - [ ] Dalla dashboard: **Nuovo computer**, tipo *Desktop Linux leggero*, nome `desk-2`: i passi avanzano, la chiave agente appare una volta.
 - [ ] **Apri** `desk-2`: si vede lo schermo e si può usare il mouse.
 - [ ] `acceptance` dal nodo: `PAL_ACCEPT_RESULT pass=9 fail=0` e `Esito: tutte le prove superate.`
@@ -67,7 +68,8 @@ Queste parti sono scritte e provate solo su simulatore o backend finto. Vanno os
 6. Flusso dello schermo attraverso la console (`viewer.same_session`).
 7. Ripartenza automatica dopo il riavvio della VM.
 8. Computer su richiesta (solo se `[computers]` è attivo), nell'ordine, fermandosi al primo errore:
-   - `systemctl status pal-controller@lab` attivo; `curl -s http://10.77.0.1:8790/v1/health` risponde `ok` dal nodo.
+   - `systemctl status pal-controller@lab` attivo; `curl -sk https://10.77.0.1:8790/v1/health` risponde `ok` dal nodo;
+     `curl -s http://10.77.0.1:8790/v1/health` (in chiaro) non risponde.
    - Dalla VM applicazione la stessa richiesta senza firma riceve 401 per ogni percorso tranne `/v1/health`.
    - Nella dashboard il tipo con template presente è disponibile; uno senza template è grigio con il motivo.
    - **Nuovo computer** di un tipo Linux: la VM nasce nel pool `pal-lab`, con la scheda sul bridge del lab, e si accende.
@@ -81,6 +83,14 @@ Queste parti sono scritte e provate solo su simulatore o backend finto. Vanno os
    - Con la chiave agente: `desktop` `status`, poi `snapshot --app <app> -i`, poi `click` su un ref; `shell` `whoami`.
    - Da un desktop leggero, `curl http://<VM app>:8091/guest/v1/poll` non risponde (porta chiusa ai desktop).
    - Una chiave API crea un computer con `pal-lab.py create`; una seconda chiave non lo vede; dopo la revoca la prima riceve 401.
+
+10. Correzioni del secondo giro di revisione (`docs/GAUNTLET-AGENT-API-2.md`):
+   - Build dell'immagine `gateway` riuscita: la riga noVNC non dà errori e `palgw/static/novnc/core/rfb.js` c'è.
+   - Il tunnel a due tratti funziona; sulla VM applicazione `ss -tnp` mostra la connessione verso la porta della console
+     da `sshd`, non dal nodo.
+   - Aggiornamento di un nodo installato con 0.1.5 e bridge gestito: compare `[RIPARATA] nodo regole del bridge`,
+     `iptables -S FORWARD` mostra la regola `ACCEPT` verso la VM applicazione porta 8091, il bridge non è mai sceso.
+   - `rollback --mode last` in anteprima dopo l'aggiornamento: il ritorno a 0.1.5 è dichiarato non disponibile.
 
 Se una di queste fallisce: `diagnose`, correzione nel repository, nuovo rilascio con commit e digest nuovi, nuova installazione.
 

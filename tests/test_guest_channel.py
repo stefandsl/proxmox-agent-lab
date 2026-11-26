@@ -241,7 +241,12 @@ class LinuxAgent(Base):
                           {"command": "batch", "args": ["[]"]}, {"command": "type", "args": ["@s1:e1"]},
                           {"command": "type", "args": ["@s1:e1", "secret text"], "stdin": "x"},
                           {"command": "clipboard-set", "args": ["secret"], "stdin": "x"},
-                          {"command": "set-value", "args": ["@s1:e1", "--app", "x"], "stdin": "x"}):
+                          {"command": "set-value", "args": ["@s1:e1", "--app", "x"], "stdin": "x"},
+                          {"command": "type", "args": ["secret text"], "stdin": "x"},
+                          {"command": "set-value", "args": ["@s1:e1 and more"], "stdin": "x"},
+                          {"command": "type", "args": ["@s1:e1", "--session", "secret text"], "stdin": "x"},
+                          {"command": "type", "args": ["@s1:e1", "--timeout-ms=soon"], "stdin": "x"},
+                          {"command": "type", "args": ["@s1:e1", "--headed=secret"], "stdin": "x"}):
             answer = self.tool(key, "desktop", arguments)
             self.assertEqual(answer.get("error", {}).get("code"), -32602, (arguments, answer))
 
@@ -339,6 +344,15 @@ class FailedCreate(Base):
         self.assertIsNone(self.stack.gateway.store.computer("win-1"))
         token = self.ctl.guests["win-1"]["token"]
         self.assertEqual(guest_post(self.stack.guest_port, "/guest/v1/poll", {}, token)[0], 401)
+
+    def test_a_create_that_fails_before_cloning_never_keeps_a_vm_that_exists(self):
+        # Review round 2, round 1 #1: the VM existed already; this create never cloned, so no record may claim it.
+        self.ctl.hidden_vm_appears = True
+        status, job = self.browser.json("POST", "/lab/api/computers", {"id": "win-1", "type": "windows"})
+        self.assertEqual(status, 202, job)
+        self.assertEqual(self.browser.wait_job(job)["state"], "failed")
+        self.assertIn("win-1", self.ctl.computers, "the VM is still on the node")
+        self.assertIsNone(self.stack.gateway.store.computer("win-1"), "the console does not claim it")
 
     def test_a_name_the_node_already_has_is_refused(self):
         self.create("win-1")

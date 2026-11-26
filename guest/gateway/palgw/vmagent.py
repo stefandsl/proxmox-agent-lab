@@ -14,6 +14,7 @@ import asyncio
 import base64
 import json
 import math
+import re
 
 from . import png, rfb
 
@@ -50,6 +51,12 @@ DESKTOP_STDIN_COMMANDS = ("type", "set-value", "clipboard-set")
 STDIN_COMMAND_FLAGS = {"--timeout-ms": 1, "--interval-ms": 1, "--session": 1, "--agent-id": 1, "--headed": 0}
 STDIN_COMMAND_POSITIONALS = {"type": 1, "set-value": 1, "clipboard-set": 0}
 FORBIDDEN_FLAGS = ("--screenshot", "--trace", "--trace-strict", "--debug")
+# agent-desktop 1.3.1: "Qualified ref from snapshot (@<snapshot_id>:eN)". Only a ref of that form may be a positional
+# argument of type and set-value, so no other text reaches the process arguments (review round 2, round 1 #8).
+REF_RE = re.compile(r"^@[A-Za-z0-9_-]{1,64}:e[0-9]{1,9}$")
+SCOPE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+NUMBER_RE = re.compile(r"^[0-9]{1,7}$")
+STDIN_FLAG_VALUE = {"--timeout-ms": NUMBER_RE, "--interval-ms": NUMBER_RE, "--session": SCOPE_RE, "--agent-id": SCOPE_RE}
 
 
 def frame_size(width, height):
@@ -654,9 +661,19 @@ def _check_text_command(command, extra, stdin):
         if item.startswith("-"):
             if name not in STDIN_COMMAND_FLAGS:
                 raise _BadParams("flag not allowed for %s: %s" % (command, name))
-            if "=" not in item:
-                index += STDIN_COMMAND_FLAGS[name]
+            if STDIN_COMMAND_FLAGS[name]:
+                if "=" in item:
+                    value = item.split("=", 1)[1]
+                else:
+                    index += 1
+                    value = extra[index] if index < len(extra) else ""
+                if not STDIN_FLAG_VALUE[name].match(value):
+                    raise _BadParams("bad value for %s" % name)
+            elif "=" in item:
+                raise _BadParams("%s takes no value" % name)
         else:
+            if not REF_RE.match(item):
+                raise _BadParams("%s takes an element ref such as @s1:e3 as its only argument; the text goes in stdin" % command)
             positionals += 1
         index += 1
     if positionals > STDIN_COMMAND_POSITIONALS[command]:

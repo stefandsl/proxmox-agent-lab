@@ -74,10 +74,17 @@ def rollback_plan(inv, state, facts, mode):
             created = set(last.get("created", []))
             objects = [vm_object(e, "creata dall'ultima esecuzione %s" % last["run_id"]) for e in entries if e["vmid"] in created]
             prev = last.get("previous_release")
+            tls = manifest.get("controller_tls_releases", [])
             if not created and prev and prev != last.get("release") and last.get("result") == "ok":
-                objects.append({"kind": "release", "from": last.get("release"), "to": prev, "user_data": False,
-                                "reason": "ritorno al rilascio precedente", "owner": "owned"})
-            if not objects:
+                if tls and prev not in tls:
+                    # The node controller now speaks pinned HTTPS; the console of that release cannot reach it, so
+                    # computers on demand would go offline while the rollback reports success (review round 2, finding 4).
+                    notes.append("Ritorno al rilascio %s non disponibile: la sua console non parla con il controller dei computer "
+                                 "su richiesta in HTTPS. Per tornare a %s, rieseguire il comando 'install' di quel rilascio." % (prev, prev))
+                else:
+                    objects.append({"kind": "release", "from": last.get("release"), "to": prev, "user_data": False,
+                                    "reason": "ritorno al rilascio precedente", "owner": "owned"})
+            if not objects and not notes:
                 notes.append("L'ultima esecuzione non ha creato risorse e non ha cambiato rilascio: niente da annullare.")
     else:
         raise BadInput("Modalita di rollback sconosciuta: %s" % mode)
@@ -396,18 +403,33 @@ def diagnose(pve, inv, state, facts):
 
 
 # ------------------------------------------------------------------ handover
+TUNNEL_PORT = 18080
+
+
+def tunnel_command(inv, state, node_address):
+    """The operator's tunnel to the console. Two SSH hops: operator -> node, then node -> app VM with the installer
+    key and the pinned host key. The console's plain HTTP never crosses the lab network, where the computer VMs
+    could pose as the app VM (outside review round 2, finding 2)."""
+    app = inv["vms"][0]
+    inner = ("ssh -N -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 "
+             "-o UserKnownHostsFile=%s -i %s -L 127.0.0.1:%d:%s:%d pal@%s"
+             % (state.known_hosts, os.path.join(state.keys_dir, "installer_ed25519"), TUNNEL_PORT, app["ip"],
+                inv["access"]["console_port"], app["ip"]))
+    return "ssh -o ExitOnForwardFailure=yes -L %d:127.0.0.1:%d root@%s '%s'" % (TUNNEL_PORT, TUNNEL_PORT, node_address, inner)
+
+
 def handover(inv, state, results, node_address, entry):
     app = inv["vms"][0]
-    port = inv["access"]["console_port"]
-    local = 18080
+    local = TUNNEL_PORT
     lines = ["", "=" * 72, "INSTALLAZIONE COMPLETATA", "=" * 72, "", "Esito per risorsa:"]
     for r in results:
         lines.append("  %-9s %s %s%s" % (r["outcome"].upper(), r["kind"], r["what"], (" (" + r["detail"] + ")") if r["detail"] else ""))
     lines += [
         "",
-        "1) Aprire la dashboard dal proprio computer (tunnel SSH attraverso il nodo):",
-        "     ssh -N -L %d:%s:%d root@%s" % (local, app["ip"], port, node_address),
+        "1) Aprire la dashboard dal proprio computer (tunnel SSH cifrato fino alla VM applicazione):",
+        "     " + tunnel_command(inv, state, node_address),
         "   poi nel browser:  http://localhost:%d/" % local,
+        "   Anche il tratto nodo -> VM passa in SSH (chiave host verificata), non in chiaro sulla rete del lab.",
         "",
         "2) Primo accesso. Utente: %s. La password iniziale si legge solo dal nodo, con:" % inv["access"]["operator_username"],
         "     %s credentials" % entry,

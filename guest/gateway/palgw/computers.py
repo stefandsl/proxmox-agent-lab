@@ -16,7 +16,7 @@ import time
 import aiohttp
 from aiohttp import WSMsgType, web
 
-from . import policy
+from . import policy, vmagent
 from .controller import Controller, ControllerError
 from .guest import GuestHub
 from .png import downscale_rgb, encode_rgb
@@ -28,6 +28,7 @@ STATIC = os.path.join(HERE, "static")
 SHOT_CACHE_SECONDS = 8
 MAX_WS_MESSAGE = 64 * 1024 * 1024
 JOB_KEEP_SECONDS = 1800
+MAX_RUNNING_CREATES = 2
 COMPUTER_LIFECYCLE = {
     "stop": "Spegne subito la VM, come togliere la corrente. Il disco resta. I programmi aperti si chiudono senza salvare.",
     "start": "Accende la VM con lo stesso disco di prima.",
@@ -158,10 +159,13 @@ class ComputerService:
         """Same job record as the desktop jobs, so the dashboard shows both the same way.
         owner: the fleet key id that started it (the fleet API shows a job only to its owner)."""
         now = time.time()
-        for old in [k for k, v in self.g.jobs.items() if v["state"] != "running" and now - v["started"] > JOB_KEEP_SECONDS]:
-            self.g.jobs.pop(old, None)
+        self.prune_jobs(now)
         if any(v["state"] == "running" and v.get("desktop") == computer_id for v in self.g.jobs.values()):
             raise ControllerError("Un'altra operazione su %s è in corso. Attendere che finisca." % computer_id, 409)
+        # Each create holds a console task and a node thread until the controller's own capacity check: only a few
+        # at a time, whatever their names (review round 2, round 1 #13).
+        if kind == "create" and sum(1 for v in self.g.jobs.values() if v["state"] == "running" and v["kind"] == "create") >= MAX_RUNNING_CREATES:
+            raise ControllerError("Già %d computer in creazione: attendere che uno finisca." % MAX_RUNNING_CREATES, 429)
         job_id = secrets.token_hex(8)
         job = {"id": job_id, "kind": kind, "desktop": computer_id, "state": "running", "stage": 0, "stages": list(stages),
                "error": "", "result": {}, "started": now, "owner": owner}
@@ -170,21 +174,30 @@ class ComputerService:
         async def run():
             try:
                 async with self.g.lock_for("computer:" + computer_id):
+                    if owner is not None and not self.g.store.fleet_key_active(owner):
+                        raise ControllerError("La chiave API che ha chiesto l'operazione è stata revocata.", 401)
                     if kind != "create":
                         row = self.g.store.computer(computer_id)
                         if row is None or (owner is not None and row.get("owner_key") != owner):
                             raise ControllerError("Il computer %s non è più quello della richiesta." % computer_id, 409)
                     job["result"] = await runner(job) or {}
-                job["stage"], job["state"] = len(job["stages"]), "done"
+                job["stage"], job["state"], job["finished"] = len(job["stages"]), "done", time.time()
                 self.g.store.audit(actor, "computer-" + kind, computer_id, "ok")
             except ControllerError as err:
-                job["state"], job["error"] = "failed", str(err)
+                job["state"], job["error"], job["finished"] = "failed", str(err), time.time()
                 self.g.store.audit(actor, "computer-" + kind, computer_id, "failed: %s" % err)
             except Exception as err:  # noqa: BLE001 - the job reports the failure to the operator
-                job["state"], job["error"] = "failed", "errore interno: %s" % type(err).__name__
+                job["state"], job["error"], job["finished"] = "failed", "errore interno: %s" % type(err).__name__, time.time()
                 self.g.store.audit(actor, "computer-" + kind, computer_id, "failed: %r" % err)
         job["task"] = asyncio.get_event_loop().create_task(run())
         return job
+
+    def prune_jobs(self, now=None):
+        """Finished jobs are kept JOB_KEEP_SECONDS after they END, and dropped on any read after that, so an unread
+        agent key never outlives that time on an idle console (review round 2, round 1 #13)."""
+        now = time.time() if now is None else now
+        for old in [k for k, v in self.g.jobs.items() if v["state"] != "running" and now - v.get("finished", v["started"]) > JOB_KEEP_SECONDS]:
+            self.g.jobs.pop(old, None)
 
     async def _follow(self, job, controller_job_id, extra_stages=()):
         """Mirror the controller's job into the console job until it ends."""
@@ -206,7 +219,9 @@ class ComputerService:
                 controller_job = await self.ctl.create(computer_id, type_id, guest=self._new_guest(computer_id))
                 result = await self._follow(job, controller_job, ["Chiave dell'agente"])
             except BaseException:
-                await self._release_failed_create(computer_id)
+                # Stage 0 is the controller's check: nothing was cloned yet, so a VM with this name, if any, is not
+                # this create's (review round 2, round 1 #1).
+                await self._release_failed_create(computer_id, cloned=job["stage"] >= 1)
                 raise
             job["stage"] = len(job["stages"]) - 1
             key = self.g.store.new_computer_key(computer_id)
@@ -214,13 +229,17 @@ class ComputerService:
         stages = ["Controllo capacità", "Clonazione del template", "Controllo della rete", "Accensione", "Chiave dell'agente"]
         return self._job("create", computer_id, stages, runner, actor, owner)
 
-    async def _release_failed_create(self, computer_id):
-        """A create that failed leaves no record behind, unless a VM of that name really exists (the controller
-        failed after cloning): then the record stays, so the operator can see and delete it."""
-        try:
-            exists = any(c.get("id") == computer_id for c in await self.ctl.computers())
-        except ControllerError:
-            exists = True  # cannot tell: keep the record rather than lose track of a VM
+    async def _release_failed_create(self, computer_id, cloned=True):
+        """A create that failed leaves no record behind, unless it got as far as cloning and a VM of that name really
+        exists: then the record stays, so the operator can see and delete it. A create that failed before cloning
+        never keeps a record, so a fleet key never inherits a VM it did not make."""
+        if not cloned:
+            exists = False
+        else:
+            try:
+                exists = any(c.get("id") == computer_id for c in await self.ctl.computers())
+            except ControllerError:
+                exists = True  # cannot tell: keep the record rather than lose track of a VM
         if not exists:
             self.hub.forget(computer_id)
             self.g.store.remove_computer(computer_id)
@@ -459,6 +478,14 @@ async def page(request):
     return web.FileResponse(os.path.join(STATIC, "computer.html"), headers={"Cache-Control": "no-store"})
 
 
+def key_of(request):
+    """The agent key of a request, read the same way as the console's /mcp route does."""
+    key = request.headers.get("X-API-Key", "")
+    if not key and request.headers.get("Authorization", "").startswith("Bearer "):
+        key = request.headers["Authorization"][7:]
+    return key
+
+
 async def handle_mcp(request, computer_id):
     """Agent endpoint for a key that belongs to a computer. The key decides the computer: no tool takes an id."""
     s = svc(request)
@@ -472,6 +499,11 @@ async def handle_mcp(request, computer_id):
         payload = json.loads(await request.read(), object_pairs_hook=policy.no_duplicate_keys)
     except ValueError:
         return json_error(400, "Body must be JSON-RPC without duplicate keys.")
+    if isinstance(payload, list) and len(payload) > vmagent.MAX_BATCH:
+        return json_error(400, "At most %d messages per batch." % vmagent.MAX_BATCH)
+    # The computer may have been deleted and its name reused while the body was read (review round 2, round 1 #2).
+    if s.g.store.computer_for_key(key_of(request)) != computer_id:
+        return json_error(401, "Unknown or missing agent key.")
     agent = s.agent_for(computer_id)
     try:
         status, answer = await agent.handle(payload)

@@ -143,6 +143,10 @@ class Installer:
                 raise Blocked(blocking[0][2], hint=blocking[0][3])
             nodeprep.create_bridge(self.pve, self.inv, self.state, self.manifest, journal)
             self._note("nodo", "bridge isolato %s" % net["bridge"], "creata", "NAT verso %s, nessuna interfaccia esistente modificata" % net["uplink"])
+        elif net["managed"]:
+            # A bridge of an earlier release: bring its helper and live rules up to this release.
+            if nodeprep.refresh_bridge_helper(self.pve, self.inv, self.state, self.manifest, journal) == "updated":
+                self._note("nodo", "regole del bridge %s" % net["bridge"], "riparata", "regole nuove applicate al bridge attivo")
         store = {s["storage"]: s for s in self.pve.storages(self.inv["node"])}.get(self.inv["storage"]["snippets"])
         if self.inv["storage"]["enable_snippets"] and store is not None and "snippets" not in str(store.get("content", "")).split(","):
             nodeprep.enable_snippets(self.pve, self.inv, self.state, self.manifest, journal, store)
@@ -486,6 +490,9 @@ class Installer:
             "PAL_RELEASE": self.release,
             "PAL_CONSOLE_PORT": str(acc["console_port"]),
             "PAL_CONSOLE_BIND": self.inv["vms"][0]["ip"],
+            # The guest channel is published on the lab address only with computers on demand; otherwise on
+            # loopback, where it cannot clash with a console that uses port 8091 (review round 2, finding 8).
+            "PAL_GUEST_BIND": self.inv["vms"][0]["ip"] if self.inv.get("computers") and self._controller_secret else "127.0.0.1",
             "PAL_CONSOLE_ALLOWED_SOURCES": ",".join(sources),
             "PAL_OPERATOR_USERNAME": acc["operator_username"],
             "PAL_MAX_DESKTOPS": str(desk["max"]),
@@ -553,6 +560,10 @@ class Installer:
         outcome = "riusata" if "PAL_SETUP_RESULT=unchanged" in res.out else ("riparata" if "PAL_SETUP_RESULT=updated" in res.out else "creata")
         self._note("stack", "applicazione nella VM %s" % vm["name"], outcome,
                    "credenziali conservate" if "PAL_SECRETS=kept" in res.out else "credenziali generate nella VM")
+        if "PAL_GUEST_TLS=rotated" in res.out:
+            # The guest channel has a new certificate: computers made before still pin the old one.
+            self._note("certificato", "canale ospite", "riparata",
+                       "certificato nuovo: i computer creati prima vanno reimpostati (Reimposta) per ricevere la nuova impronta")
 
     # ------------------------------------------------------------ readiness
     def _health(self, vm, check):

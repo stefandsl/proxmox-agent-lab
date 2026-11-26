@@ -252,7 +252,11 @@ class InstallAndRecovery(Base):
         code, text = self.lab.install()
         self.assertEqual(code, 0, text)
         self.assertIn("INSTALLAZIONE COMPLETATA", text)
-        self.assertIn("ssh -N -L 18080:10.77.0.10:8080 root@192.168.1.10", text)
+        # Two SSH hops: the console's plain HTTP never crosses the lab network (review round 2, finding 2).
+        self.assertIn("ssh -o ExitOnForwardFailure=yes -L 18080:127.0.0.1:18080 root@192.168.1.10 'ssh -N", text)
+        self.assertIn("-o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519", text)
+        self.assertIn("-L 127.0.0.1:18080:10.77.0.10:8080 pal@10.77.0.10'", text)
+        self.assertNotIn("ssh -N -L 18080:10.77.0.10:8080", text)
         self.assertIn("I desktop NON sono VM Proxmox", text)
         vm = self.lab.state()["vms"]["9100"]
         self.assertEqual(vm["status"], "running")
@@ -704,6 +708,28 @@ class Rollback(Base):
         self.assertEqual(code, 0, text)
         self.assertEqual(self.lab.state()["guests"]["10.77.0.10"]["release"], "rel-1")
         self.assertIn("9100", self.lab.state()["vms"])
+
+    def test_a_lost_guest_certificate_is_reported_with_what_to_do(self):
+        # Review round 2, finding 6: computers made before pin the old certificate.
+        self.assertEqual(self.lab.install()[0], 0)
+        self.lab.edit(lambda s: s["guests"]["10.77.0.10"].update(guest_tls_lost=True))
+        code, text = self.lab.install()
+        self.assertEqual(code, 0, text)
+        self.assertIn("canale ospite", text)
+        self.assertIn("vanno reimpostati", text)
+
+    def test_no_release_rollback_to_a_console_without_controller_tls(self):
+        # Review round 2, finding 4: rel-1 stands for 0.1.5, whose console cannot reach the HTTPS controller.
+        self.assertEqual(self.lab.install(release="rel-2")[0], 0)
+        path = os.path.join(self.lab.dir, "state", "lab", "manifest.json")
+        manifest = self.lab.manifest()
+        manifest["controller_tls_releases"] = ["rel-2"]
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(manifest, fh)
+        code, text = self.lab.rollback("last")
+        self.assertIn("Ritorno al rilascio rel-1 non disponibile", text)
+        self.assertNotIn("da rel-2 a rel-1", text)
+        self.assertEqual(self.lab.state()["guests"]["10.77.0.10"]["release"], "rel-2")
 
 
 class Profiles(unittest.TestCase):

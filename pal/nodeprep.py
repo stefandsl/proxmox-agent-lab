@@ -220,6 +220,47 @@ def create_bridge(pve, inv, state, manifest, journal):
     journal("node_bridge", "done", target=net["bridge"])
 
 
+def refresh_bridge_helper(pve, inv, state, manifest, journal):
+    """A bridge made by an earlier release keeps its old helper, so new rules (the guest channel of 0.1.6) would never
+    reach it (outside review round 2, finding 3). Rewrite the helper when it still holds a text this installation
+    wrote, then apply its rules to the live bridge with "up": every rule is checked first and inserted only when
+    missing, so the bridge never goes down. Return "unchanged", "updated" or raise ProvisionFailed."""
+    change = next((c for c in manifest.get("node_changes", []) if c.get("kind") == "bridge"
+                   and c.get("bridge") == inv["network"]["bridge"]), None)
+    if change is None:
+        return "unchanged"  # not a bridge this installation made
+    script = helper_script(inv)
+    wanted = hashlib.sha256(script.encode("utf-8")).hexdigest()
+    if change.get("helper_sha256") == wanted and owned_state(change["helper"], [wanted]) == "same":
+        return "unchanged"
+    ours = [change.get("helper_sha256")] + list(change.get("helper_earlier_sha256", []))
+    journal("node_bridge_helper", "intent", target=change["helper"])
+    earlier = [d for d in dict.fromkeys(ours) if d and d != wanted]
+    before = (change.get("helper_sha256"), change.get("helper_earlier_sha256"))
+    # The record names the new text before the file changes: after a crash the file is one the record knows.
+    change["helper_earlier_sha256"] = earlier
+    change["helper_sha256"] = wanted
+    state.save(manifest)
+    made = write_owned(change["helper"], script, accepted=earlier, mode=0o755)
+    if made == "foreign":
+        change["helper_sha256"] = before[0]
+        if before[1] is None:
+            change.pop("helper_earlier_sha256", None)
+        else:
+            change["helper_earlier_sha256"] = before[1]
+        state.save(manifest)
+        journal("node_bridge_helper", "failed", target=change["helper"])
+        raise ProvisionFailed("Lo script %s è stato modificato dopo l'installazione: non viene sovrascritto né eseguito." % change["helper"],
+                              hint="Controllare lo script. Senza l'aggiornamento i computer non raggiungono il canale ospite.")
+    res = pve.r.run([change["helper"], "up"], timeout=60)
+    if not res.ok:
+        journal("node_bridge_helper", "failed", target=change["helper"])
+        raise ProvisionFailed("Applicazione delle regole del bridge %s fallita: %s" % (change["bridge"], (res.err or res.out).strip()[:200]),
+                              hint="Il bridge resta attivo con le regole di prima. Rieseguire install dopo la correzione.")
+    journal("node_bridge_helper", "done", target=change["helper"])
+    return "updated"
+
+
 def remove_bridge(pve, change):
     """Undo create_bridge. Return an error text, or '' on success."""
     runner = pve.r

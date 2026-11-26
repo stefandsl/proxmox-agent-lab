@@ -204,10 +204,13 @@ def _ensure_controller_tls(runner, state, manifest, record, info, journal, note,
     The key never leaves the node: root and the pal-ctl group may read it, nobody else."""
     cert_path, key_path = record["tls_cert_path"], record["tls_key_path"]
     if record.get("tls_sha256") and os.path.isfile(cert_path) and os.path.isfile(key_path):
-        current = cert_sha256(cert_path)
-        if current == record["tls_sha256"]:
+        # Both members must still be the pair this installation wrote: a key from an interrupted replacement
+        # would not match the certificate (review round 2, finding 5).
+        if (cert_sha256(cert_path) == record["tls_sha256"] and record.get("tls_key_sha256")
+                and owned_state(key_path, [record["tls_key_sha256"]]) == "same"
+                and owned_state(cert_path, [record.get("tls_cert_sha256")]) == "same"):
             note("certificato", "controller", "riusata")
-            return
+            return False
     journal("computers_tls", "intent", target=cert_path)
     work = os.path.join(state.dir, "tls-new")
     os.makedirs(work, mode=0o700, exist_ok=True)
@@ -233,6 +236,7 @@ def _ensure_controller_tls(runner, state, manifest, record, info, journal, note,
     _save_record(manifest, state, record)
     journal("computers_tls", "done", target=cert_path)
     note("certificato", "controller", "creata")
+    return True
 
 
 def cert_sha256(cert_path):
@@ -826,7 +830,14 @@ def install(pve, inv, state, manifest, release, payload, journal, note, sleep, d
         note("segreto", "controller", "creata")
 
     # 7b. The controller's own TLS certificate (made once with openssl on the node; the console pins it)
-    _ensure_controller_tls(runner, state, manifest, record, info, journal, note, pal_gid)
+    if _ensure_controller_tls(runner, state, manifest, record, info, journal, note, pal_gid):
+        restart_needed = True  # a running controller keeps the old pair in memory (review round 2, finding 5)
+    # Releases whose console speaks to the controller over pinned TLS. A release rollback to any other release
+    # would pair an HTTP-only console with this HTTPS controller (review round 2, finding 4): ops refuses it.
+    tls_releases = manifest.setdefault("controller_tls_releases", [])
+    if release not in tls_releases:
+        tls_releases.append(release)
+        state.save(manifest)
 
     # 8. Controller code in /opt/proxmox-agent-lab/controller/<release>/pal/controller
     files = _read_controller_tree(payload)

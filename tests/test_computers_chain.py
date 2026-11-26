@@ -41,6 +41,13 @@ class InstallerWritesWhatTheControllerReads(unittest.TestCase):
         self.assertNotIn(secret, text, "the config names the secret file but does not hold the secret")
 
 
+def _write_private(path, text):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.chmod(path, 0o600)
+
+
 class ChainStack(tg.Stack):
     """Console (real) -> controller (real) -> fake Proxmox API (HTTPS, pinned certificate)."""
 
@@ -61,10 +68,13 @@ class ChainStack(tg.Stack):
         self.pve_server = FakePveServer(self.pve).start()
         etc = os.path.join(self.dir, "ctl")
         os.makedirs(etc)
-        files = {"secret": self.secret + "\n", "token": "tok\n"}
+        # The controller refuses files that others may read: on POSIX every secret here is 0600, as on the node
+        # (review round 2, finding 10: with umask 022 the fixture failed before any check ran).
+        with open(os.path.join(REPO, "tests", "data", "fake-pve-key.pem"), encoding="ascii") as fh:
+            tls_key = fh.read()
+        files = {"secret": self.secret + "\n", "token": "tok\n", "tls.key": tls_key}
         for name, text in files.items():
-            with open(os.path.join(etc, name), "w", encoding="utf-8") as fh:
-                fh.write(text)
+            _write_private(os.path.join(etc, name), text)
         config = {
             "deployment": "lab", "deployment_id": "dep-chain", "node": "pve-lab-01", "pool": "pal-lab", "bridge": "vmbr1",
             "storage": "local-lvm", "vmid_range": [9300, 9309],
@@ -76,12 +86,11 @@ class ChainStack(tg.Stack):
             "secret_file": os.path.join(etc, "secret"), "version": "chain",
             # The controller serves HTTPS with the test-only pair; the console pins its certificate.
             "tls": {"cert": os.path.join(REPO, "tests", "data", "fake-pve-cert.pem"),
-                    "key": os.path.join(REPO, "tests", "data", "fake-pve-key.pem")},
+                    "key": os.path.join(etc, "tls.key")},
         }
         self.ctl_pin = getattr(self, "pin_override", None) or cert_sha256()
         path = os.path.join(etc, "config.json")
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump(config, fh)
+        _write_private(path, json.dumps(config))
         self.ctl_server = create_server(load_config(path), poll_interval=0.02)
         self.ctl_port = self.ctl_server.server_address[1]
         self.ctl_thread = threading.Thread(target=self.ctl_server.serve_forever, daemon=True)

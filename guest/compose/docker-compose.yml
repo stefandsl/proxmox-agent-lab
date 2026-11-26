@@ -127,7 +127,7 @@ services:
     ports:
       - "${PAL_CONSOLE_BIND:?missing}:${PAL_CONSOLE_PORT:-8080}:8080"
       # Only the lab network may reach it: guest/firewall.sh, chain PAL-GUEST.
-      - "${PAL_CONSOLE_BIND:?missing}:${PAL_GUEST_PORT:-8091}:8091"
+      - "${PAL_GUEST_BIND:-127.0.0.1}:${PAL_GUEST_PORT:-8091}:8091"
     networks:
       - control
       - edge

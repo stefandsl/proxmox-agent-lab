@@ -157,6 +157,11 @@ class SimRunner:
             if fault.get("crash"):
                 raise SimCrash(fault["match"])
             return Result(fault.get("rc", 1), "", fault.get("err", "simulated failure"))
+        if os.path.dirname(argv[0]) == self.sbin_dir and os.path.basename(argv[0]).startswith("pal-"):
+            # An installer helper (bridge or controller firewall): it must exist and be executable text.
+            ok = os.path.isfile(argv[0])
+            self._record(argv, 0 if ok else 127)
+            return Result(0) if ok else Result(127, "", "%s: not found" % argv[0])
         handler = getattr(self, "_cmd_" + argv[0].replace("-", "_"), None)
         if handler is None:
             self._record(argv, 127)
@@ -854,6 +859,9 @@ class SimRunner:
             guest.setdefault("desktops", [])
             if env.get("PAL_FIRST_DESKTOP") and env["PAL_FIRST_DESKTOP"] not in guest["desktops"]:
                 guest["desktops"].append(env["PAL_FIRST_DESKTOP"])
+            if guest.pop("guest_tls_lost", False):
+                out += "PAL_GUEST_TLS=rotated\nPAL_GUEST_TLS=generated\n"
+                unchanged = False
             out += "PAL_SETUP_RESULT=%s\n" % ("created" if first else ("unchanged" if unchanged else "updated"))
         elif cmd.startswith("sudo /opt/pal/current/guest/health.sh"):
             check = cmd.rsplit(" ", 1)[1]

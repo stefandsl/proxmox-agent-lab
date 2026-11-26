@@ -211,6 +211,55 @@ class NodeChanges(unittest.TestCase):
         self.assertEqual(self.interfaces(), after_first)
         self.assertEqual(len(self.lab.pve_writes()), writes)
 
+    @staticmethod
+    def _text(path):
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+
+    def _age_helper(self, record=True):
+        """Make the helper look like one written by an earlier release (or, with record=False, by an admin)."""
+        import hashlib
+        import json
+        helper = os.path.join(self.lab.sim.sbin_dir, "pal-lab-net-lab")
+        with open(helper, encoding="utf-8") as fh:
+            text = "# earlier release\n" + fh.read()
+        with open(helper, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        if record:
+            path = os.path.join(self.lab.dir, "state", "lab", "manifest.json")
+            manifest = self.lab.manifest()
+            for change in manifest["node_changes"]:
+                if change["kind"] == "bridge":
+                    change["helper_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(manifest, fh)
+        return helper, text
+
+    def test_a_bridge_of_an_earlier_release_gets_the_new_rules_without_going_down(self):
+        # Outside review round 2, finding 3: the helper was written only when the bridge was created.
+        self.assertEqual(self.lab.install()[0], 0)
+        current = self._text(os.path.join(self.lab.sim.sbin_dir, "pal-lab-net-lab"))
+        after_first = self.interfaces()
+        helper, _ = self._age_helper()
+        code, text = self.lab.install()
+        self.assertEqual(code, 0, text)
+        self.assertIn("regole del bridge vmbr1", text)
+        self.assertEqual(self._text(helper), current)
+        ran = [o["argv"] for o in self.lab.sim.ops() if o["argv"][0] == helper]
+        self.assertEqual(ran[-1], [helper, "up"])
+        self.assertFalse([o for o in self.lab.sim.ops() if o["argv"][:1] == ["ifdown"]], "the bridge never went down")
+        self.assertEqual(self.interfaces(), after_first)
+
+    def test_a_helper_changed_by_an_administrator_is_neither_rewritten_nor_run(self):
+        self.assertEqual(self.lab.install()[0], 0)
+        helper, text = self._age_helper(record=False)
+        runs = len([o for o in self.lab.sim.ops() if o["argv"][0] == helper])
+        code, out = self.lab.install()
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("non viene sovrascritto", out)
+        self.assertEqual(self._text(helper), text)
+        self.assertEqual(len([o for o in self.lab.sim.ops() if o["argv"][0] == helper]), runs)
+
     def test_purge_undoes_the_node_changes(self):
         self.assertEqual(self.lab.install()[0], 0)
         code, text = self.lab.run("rollback", "--mode", "purge")

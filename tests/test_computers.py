@@ -121,6 +121,18 @@ class InventoryComputers(unittest.TestCase):
                 inventory.parse(_base_inventory(text))
             self.assertIn(words, str(caught.exception) + str(getattr(caught.exception, "hint", "")), bad)
 
+    def test_the_console_cannot_take_the_guest_channel_port(self):
+        # Review round 2, finding 8: with computers on, both would publish 8091 on the app VM.
+        self.assertEqual(inventory.GUEST_PORT, computers.GUEST_PORT)
+        clash = _base_inventory(COMPUTERS_TOML).replace("[access]\n", "[access]\nconsole_port = 8091\n", 1)
+        self.assertIn("console_port = 8091", clash)
+        with self.assertRaises(BadInput) as caught:
+            inventory.parse(clash)
+        self.assertIn("canale ospite", str(caught.exception) + str(getattr(caught.exception, "hint", "")))
+        # Without computers the guest channel is published on loopback only, so 8091 stays allowed for the console.
+        plain = _base_inventory("").replace("[access]\n", "[access]\nconsole_port = 8091\n", 1)
+        self.assertEqual(inventory.parse(plain)["access"]["console_port"], 8091)
+
     def test_absent_section_disables_feature(self):
         inv = inventory.parse(_base_inventory(""))
         self.assertIsNone(inv["computers"])

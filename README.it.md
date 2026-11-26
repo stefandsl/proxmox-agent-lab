@@ -106,13 +106,18 @@ Subito sotto c'è il comando del tunnel, già pronto da copiare.
 
 ## 4. Primo accesso alla dashboard
 
-**Dal proprio computer** (non dal nodo), aprire un tunnel SSH verso il nodo. Il comando esatto è stampato a fine installazione. Esempio:
+**Dal proprio computer** (non dal nodo), aprire un tunnel SSH. Il comando esatto è stampato a fine installazione. Esempio
+(installazione `lab`):
 
 ```bash
-ssh -N -L 18080:10.77.0.10:8080 root@INDIRIZZO-DEL-NODO
+ssh -o ExitOnForwardFailure=yes -L 18080:127.0.0.1:18080 root@INDIRIZZO-DEL-NODO 'ssh -N -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile=/var/lib/proxmox-agent-lab/lab/known_hosts -i /var/lib/proxmox-agent-lab/lab/keys/installer_ed25519 -L 127.0.0.1:18080:10.77.0.10:8080 pal@10.77.0.10'
 ```
 
 Lasciare aperta quella finestra e aprire nel browser `http://localhost:18080/`.
+
+Sono due tratti SSH: dal proprio computer al nodo, poi dal nodo alla VM applicazione, con la chiave dell'installer e la
+chiave host della VM già verificata. Il traffico della dashboard (password, chiavi API) non passa mai in chiaro sulla
+rete del lab, dove ci sono anche i computer su richiesta. Non usare il vecchio tunnel diretto verso `10.77.0.10:8080`.
 
 La password iniziale si legge **sul nodo**:
 

@@ -14,6 +14,8 @@ from urllib.parse import quote
 
 import aiohttp
 
+from . import nofollow
+
 
 class ControllerError(Exception):
     """A request to the controller failed. The text is safe to show to the operator."""
@@ -55,7 +57,7 @@ class Controller:
     @property
     def http(self):
         if self._http is None:
-            self._http = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60))
+            self._http = nofollow.session(timeout=aiohttp.ClientTimeout(total=60))
         return self._http
 
     async def close(self):

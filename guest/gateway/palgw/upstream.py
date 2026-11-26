@@ -10,6 +10,8 @@ import json
 
 import aiohttp
 
+from . import nofollow
+
 
 class UpstreamError(Exception):
     def __init__(self, message, status=None):
@@ -49,7 +51,7 @@ class Upstream:
     @property
     def http(self):
         if self._http is None or self._http.closed:
-            self._http = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=10))
+            self._http = nofollow.session(timeout=aiohttp.ClientTimeout(total=None, sock_connect=10))
         return self._http
 
     async def close(self):

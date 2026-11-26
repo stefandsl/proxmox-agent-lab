@@ -49,6 +49,8 @@ PUBLIC_PREFIX = "/lab/static/"
 AGENT_PATHS = frozenset({"/mcp", "/mcp/"})
 # Fleet API and fleet MCP: bearer fleet key, no session (docs/PLAN-AGENT-API.md 2.2). Unknown /fleet paths are 404.
 FLEET_PREFIX = "/fleet/"
+# The same JSON-RPC batch limit for every key type on /mcp (fleet, computer and desktop keys).
+MAX_RPC_BATCH = 16
 WHILE_MUST_CHANGE = ("/lab/api/session", "/lab/api/password", "/lab/api/logout", "/lab/", "/lab")
 
 
@@ -506,6 +508,8 @@ async def api_create(request):
 
 
 async def api_job(request):
+    if request.app.get("computers") is not None:
+        request.app["computers"].prune_jobs()
     job = gw(request).jobs.get(request.match_info["job"])
     if job is None:
         return json_error(404, "Operazione non trovata.")
@@ -713,6 +717,8 @@ async def proxy_mcp(request):
             payload = json.loads(await request.read(), object_pairs_hook=_no_duplicate_keys)
         except ValueError:
             return json_error(400, "Body must be JSON-RPC without duplicate keys.")
+        if isinstance(payload, list) and len(payload) > MAX_RPC_BATCH:
+            return json_error(400, "At most %d messages per batch." % MAX_RPC_BATCH)
         # The backend receives exactly the bytes that were checked, never the caller's original text.
         body = json.dumps(payload).encode("utf-8")
         hdrs["Content-Type"] = "application/json"
@@ -834,7 +840,9 @@ async def serve(config):
     """The console on its port, and the guest channel on a second port when it is configured."""
     from .guest import create_guest_app
     app = create_app(config)
-    sites = [(web.AppRunner(app, access_log=None), config.listen_port, None)]
+    # handler_cancellation: when a caller hangs up, its handler is cancelled, and a guest job it queued is never
+    # delivered (review round 2, round 1 #11).
+    sites = [(web.AppRunner(app, access_log=None, handler_cancellation=True), config.listen_port, None)]
     if config.guest_url and app["computers"].enabled and app["computers"].guest_pin:
         sites.append((web.AppRunner(create_guest_app(app["computers"].hub), access_log=None), config.guest_port,
                       computers.guest_tls_context(config.guest_tls_cert, config.guest_tls_key)))

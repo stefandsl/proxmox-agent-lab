@@ -90,7 +90,11 @@ chmod 600 "$PAL_ETC/secrets.env"
 # so it must not change by itself. The console container (uid 1000) reads the key; nobody else does.
 TLS_DIR="$PAL_ETC/guest-tls"
 install -d -m 0750 -o root -g 1000 "$TLS_DIR"
+install -d -m 0755 "$PAL_VAR"
 if [ -n "${PAL_GUEST_URL:-}" ] && { [ ! -s "$TLS_DIR/cert.pem" ] || [ ! -s "$TLS_DIR/key.pem" ]; }; then
+  # A pair that existed before and is now lost: every computer still pins the old certificate. Say so loudly;
+  # the installer tells the operator to reset the existing computers (review round 2, finding 6).
+  [ -s "$PAL_VAR/guest-tls.sha256" ] && echo "PAL_GUEST_TLS=rotated"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj "/CN=pal-guest" \
     -addext "subjectAltName=IP:${PAL_CONSOLE_BIND}" -keyout "$TLS_DIR/key.pem.new" -out "$TLS_DIR/cert.pem.new" 2>/dev/null \
     || fail "could not make the guest channel certificate"
@@ -100,6 +104,11 @@ if [ -n "${PAL_GUEST_URL:-}" ] && { [ ! -s "$TLS_DIR/cert.pem" ] || [ ! -s "$TLS
   mv "$TLS_DIR/key.pem.new" "$TLS_DIR/key.pem"
   mv "$TLS_DIR/cert.pem.new" "$TLS_DIR/cert.pem"
   echo "PAL_GUEST_TLS=generated"
+fi
+GUEST_TLS_SHA=none
+if [ -s "$TLS_DIR/cert.pem" ]; then
+  GUEST_TLS_SHA="$(sha256sum "$TLS_DIR/cert.pem" | cut -c1-64)"
+  printf '%s\n' "$GUEST_TLS_SHA" >"$PAL_VAR/guest-tls.sha256"
 fi
 umask 022
 
@@ -128,7 +137,8 @@ systemctl enable pal-firewall.service pal-stack.service >/dev/null 2>&1
 bash "$HERE/firewall.sh"
 
 # ---- 7. build and start, only when something changed -----------------------------------------
-fingerprint="$( (cat "$COMPOSE_FILE" "$PAL_ETC/stack.env" "$HERE/patches/patches.json"; find "$HERE/gateway" -type f -print0 | sort -z | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1)"
+# The guest certificate is part of it: a new pair must reach the running console (review round 2, finding 6).
+fingerprint="$( (cat "$COMPOSE_FILE" "$PAL_ETC/stack.env" "$HERE/patches/patches.json"; printf 'guest-tls %s\n' "$GUEST_TLS_SHA"; find "$HERE/gateway" -type f -print0 | sort -z | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1)"
 running="$(dc ps --status running --services 2>/dev/null | sort | tr '\n' ' ' || true)"
 if [ "$FIRST_RUN" -eq 0 ] && [ "$(cat "$PAL_VAR/stack.fingerprint")" = "$fingerprint" ] && [ "$running" = "dashboard gateway mcp socket-proxy " ]; then
   RESULT="unchanged"

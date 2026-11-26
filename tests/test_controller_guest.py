@@ -4,13 +4,14 @@ Evidence level: PASS (fixture), against the fake Proxmox API."""
 import base64
 import os
 import sys
+import time
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 sys.path.insert(0, os.path.join(REPO, "tests"))
 
-from pal.controller.server import ConfigError, _network_config, smbios_with_guest  # noqa: E402
+from pal.controller.server import SMBIOS_MAX, ConfigError, _network_config, check_smbios_room, smbios_with_guest  # noqa: E402
 from test_controller import ControllerHarness  # noqa: E402
 
 TOKEN = "pg_" + "A" * 43
@@ -81,6 +82,22 @@ class GuestIdentity(Base):
             self.assertEqual(status, 400, guest)
         self.assertEqual(self.h.state.cloned_vmids, [])
 
+    def test_a_template_with_long_smbios_fields_is_refused_before_cloning(self):
+        # Review round 2, finding 7: Proxmox takes at most 512 characters of smbios1.
+        long_text = "M" * 150
+        self.h.state.vms[9002]["config"]["smbios1"] = "uuid=11111111-2222-3333-4444-555555555555,manufacturer=%s,product=%s" % (long_text, long_text)
+        status, job = self.create("g-1", dict(GUEST))
+        self.assertEqual(job["state"], "failed", job)
+        self.assertIn("512", job["error"])
+        self.assertEqual(self.h.state.cloned_vmids, [])
+
+    def test_the_largest_value_that_fits_is_accepted(self):
+        room = check_smbios_room(self.h.state.vms[9002]["config"]["smbios1"], dict(GUEST))
+        self.assertLessEqual(room, SMBIOS_MAX)
+        status, job = self.create("g-1", dict(GUEST))
+        self.assertEqual(job["state"], "done", job)
+        self.assertLessEqual(len(self.config_of(job)["smbios1"]), SMBIOS_MAX)
+
     def test_smbios_value_rules(self):
         already = "uuid=u,manufacturer=%s,base64=1" % b64("ACME")
         fields = smbios_fields(smbios_with_guest(already, dict(GUEST)))
@@ -128,6 +145,55 @@ class Addresses(Base):
                     dict(good, gateway="x"), dict(good, ip_range=["fd00::1", "fd00::2"])):
             with self.assertRaises(ConfigError):
                 _network_config(bad)
+
+
+
+class Hardening(unittest.TestCase):
+    """Review round 2: plain HTTP only on loopback (round 1 #6); bounded connections (finding 9)."""
+
+    def setUp(self):
+        self.h = ControllerHarness()
+        self.addCleanup(self.h.close)
+
+    def load(self, **changes):
+        import json
+        from pal.controller.server import load_config
+        raw = dict(self.h.raw_config, **changes)
+        path = os.path.join(self.h.tmpdir, "config-2.json")
+        self.h._write_private(path, json.dumps(raw))
+        return load_config(path)
+
+    def test_no_plain_http_on_a_lab_address(self):
+        with self.assertRaises(ConfigError) as caught:
+            self.load(listen={"host": "10.77.0.1", "port": 8790})
+        self.assertIn("tls", str(caught.exception))
+        self.assertIsNone(self.load(listen={"host": "127.0.0.1", "port": 0})["tls"], "loopback without TLS stays allowed")
+
+    def test_connections_beyond_the_limit_are_closed_at_once(self):
+        import socket
+        from pal.controller import server as ctl
+        held = []
+        self.addCleanup(lambda: [c.close() for c in held])
+        host, port = self.h.server.server_address[:2]
+        for _ in range(ctl.MAX_HANDLERS):
+            held.append(socket.create_connection((host, port), timeout=5))
+        deadline = time.time() + 5
+        while time.time() < deadline and self.h.server._slots._value > 0:
+            time.sleep(0.02)
+        self.assertEqual(self.h.server._slots._value, 0, "every slot is held by a silent client")
+        extra = socket.create_connection((host, port), timeout=5)
+        held.append(extra)
+        extra.settimeout(5)
+        self.assertEqual(extra.recv(1), b"", "the connection over the limit is closed without a thread")
+        for c in held[:-1]:
+            c.close()
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            status, _, _ = self.h.request("GET", "/v1/health", signed=False)
+            if status == 200:
+                break
+            time.sleep(0.05)
+        self.assertEqual(status, 200, "slots come back when the clients leave")
 
 
 if __name__ == "__main__":

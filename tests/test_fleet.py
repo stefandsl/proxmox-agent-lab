@@ -145,6 +145,62 @@ class Api(Base):
         self.assertTrue(self.api("GET", "/fleet/v1/computers", a)[1]["computers"][0]["app_tools"])
 
 
+class Limits(Base):
+    """Review round 2: bounded creates, expiry from the end of a job, revocation while queued, batch limit for every key."""
+
+    def test_only_a_few_creates_run_at_once(self):
+        from palgw import computers
+        key = self.new_key()["key"]
+        self.ctl.create_delay = 3.0
+        jobs = [self.fleet_create(key, "c-%d" % n, wait=False) for n in range(computers.MAX_RUNNING_CREATES)]
+        status, data = self.api("POST", "/fleet/v1/computers", key, {"id": "c-extra", "type": "windows"})
+        self.assertEqual(status, 429, data)
+        self.assertEqual(len(jobs), computers.MAX_RUNNING_CREATES)
+
+    def test_an_unread_agent_key_expires_after_the_job_ends(self):
+        from palgw import computers
+        key = self.new_key()["key"]
+        job = self.fleet_create(key, "win-1", wait=False)
+        import time
+        deadline = time.time() + 30
+        while time.time() < deadline and self.stack.gateway.jobs[job["id"]]["state"] == "running":
+            time.sleep(0.05)
+        record = self.stack.gateway.jobs[job["id"]]
+        record["finished"] = time.time() - computers.JOB_KEEP_SECONDS - 1
+        record["started"] = time.time()  # started recently: the old rule (start time) would have kept it
+        status, data = self.api("GET", "/fleet/v1/jobs/" + job["id"], key)
+        self.assertEqual(status, 404, data)
+        self.assertNotIn(job["id"], self.stack.gateway.jobs)
+
+    def test_a_create_queued_behind_a_lock_stops_when_its_key_is_revoked(self):
+        key = self.new_key()
+        lock = self.stack.gateway.lock_for("computer:win-1")
+        self.stack._run(lock.acquire())
+        job = self.fleet_create(key["key"], "win-1", wait=False)
+        self.assertEqual(self.browser.json("POST", "/lab/api/fleet-keys/%s/revoke" % key["id"], {})[0], 200)
+        lock.release()
+        import time
+        deadline = time.time() + 30
+        while time.time() < deadline and self.stack.gateway.jobs[job["id"]]["state"] == "running":
+            time.sleep(0.05)
+        record = self.stack.gateway.jobs[job["id"]]
+        self.assertEqual(record["state"], "failed", record)
+        self.assertIn("revocata", record["error"])
+        self.assertNotIn("win-1", self.ctl.computers, "nothing reached the node")
+
+    def test_desktop_keys_have_the_same_batch_limit(self):
+        store = self.stack.gateway.store
+        store.upsert_desktop("desk-9", "", "agent-9")
+        store.set_key("desk-9", "desk-key-0123456789")
+        batch = [{"jsonrpc": "2.0", "id": n, "method": "tools/list"} for n in range(17)]
+        request = urllib.request.Request(self.stack.base + "/mcp", data=json.dumps(batch).encode(), method="POST",
+                                         headers={"Content-Type": "application/json", "X-API-Key": "desk-key-0123456789"})
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=30)
+        self.assertEqual(caught.exception.code, 400)
+        self.assertIn(b"At most 16", caught.exception.read())
+
+
 class Mcp(Base):
     def test_an_agent_creates_and_uses_a_computer_through_the_fleet_mcp(self):
         key = self.new_key("claude")["key"]

@@ -467,9 +467,12 @@
   });
 
   $("key-close").addEventListener("click", function () { $("dlg-key").close(); });
-  // Clear on every close: the button, Escape, or anything else that closes the dialog.
-  $("dlg-key").addEventListener("close", function () { $("key-value").textContent = ""; $("key-config").textContent = ""; $("key-secret").hidden = true; });
-  $("dlg-fleet").addEventListener("close", function () { $("fleet-value").textContent = ""; $("fleet-config").textContent = ""; $("fleet-cli").textContent = ""; $("fleet-secret").hidden = true; });
+  // Clear on every close: the button, Escape, or anything else that closes the dialog. Each close also starts a new
+  // "opening": an answer that arrives after the close belongs to an old opening and is dropped, so a key is never
+  // written into a dialog that was closed while it waited (review round 2, round 1 #10).
+  const opening = { key: 0, fleet: 0 };
+  $("dlg-key").addEventListener("close", function () { opening.key += 1; $("key-value").textContent = ""; $("key-config").textContent = ""; $("key-secret").hidden = true; });
+  $("dlg-fleet").addEventListener("close", function () { opening.fleet += 1; $("fleet-value").textContent = ""; $("fleet-config").textContent = ""; $("fleet-cli").textContent = ""; $("fleet-secret").hidden = true; });
   $("key-copy").addEventListener("click", async function () {
     try {
       await navigator.clipboard.writeText($("key-value").textContent);
@@ -482,13 +485,15 @@
   });
   $("key-rotate").addEventListener("click", async function () {
     if (!window.confirm("Generare una nuova chiave? La chiave attuale smette subito di funzionare.")) return;
+    const mine = opening.key;
     try {
       const base = state.keyTarget.kind === "computer" ? "/lab/api/computers/" : "/lab/api/desktops/";
       const data = await api("POST", base + state.keyTarget.id + "/rotate-key", {});
-      showKey(state.keyTarget, data.agent_key);
       refresh();
+      if (mine !== opening.key || !$("dlg-key").open) return;
+      showKey(state.keyTarget, data.agent_key);
     } catch (err) {
-      $("key-error").textContent = err.message;
+      if (mine === opening.key) $("key-error").textContent = err.message;
     }
   });
 
@@ -552,8 +557,12 @@
     const label = $("fleet-label").value.trim();
     if (!label) { $("fleet-error").textContent = "Dare un nome alla chiave."; return; }
     let data;
+    const mine = opening.fleet;
     try { data = await api("POST", "/lab/api/fleet-keys", { label: label }); }
-    catch (err) { $("fleet-error").textContent = err.message; return; }
+    catch (err) { if (mine === opening.fleet) $("fleet-error").textContent = err.message; return; }
+    refreshKeys();
+    // Closed while waiting: the key exists (listed, revocable) but is never shown in a closed dialog.
+    if (mine !== opening.fleet || !$("dlg-fleet").open) return;
     const origin = window.location.origin;
     $("fleet-fields").hidden = true;
     $("fleet-secret").hidden = false;

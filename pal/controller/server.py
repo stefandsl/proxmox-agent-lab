@@ -256,15 +256,25 @@ def load_config(path):
         "secret_file": secret_file,
         "version": version,
         "network": _network_config(raw.get("network")),
-        "tls": _tls_config(raw.get("tls")),
+        "tls": _tls_config(raw.get("tls"), listen_host),
         "_secret": secret,
         "_token_secret": token_secret,
     }
 
 
-def _tls_config(raw):
-    """Optional {"cert", "key"}: the controller then serves HTTPS. The key must be private like the secrets."""
+def _is_loopback(host):
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
+
+def _tls_config(raw, listen_host):
+    """{"cert", "key"}: the controller serves HTTPS. The key must be private like the secrets. Plain HTTP only on a
+    loopback address: on the lab network the computer VMs could pose as the console (review round 2, round 1 #6)."""
     if raw is None:
+        if not _is_loopback(listen_host):
+            raise ConfigError("Blocco tls mancante: il controller ascolta su %s e senza TLS non parte." % listen_host)
         return None
     if not isinstance(raw, dict) or not isinstance(raw.get("cert"), str) or not isinstance(raw.get("key"), str):
         raise ConfigError("Blocco tls non valido: servono cert e key.")
@@ -322,6 +332,9 @@ GUEST_TOKEN_RE = re.compile(r"^pg_[A-Za-z0-9_-]{20,100}$")
 GUEST_URL_RE = re.compile(r"^https://[A-Za-z0-9.\-]+(:[0-9]{1,5})?$")
 GUEST_PIN_RE = re.compile(r"^[0-9a-f]{64}$")
 SMBIOS_TEXT_FIELDS = ("manufacturer", "product", "version", "serial", "sku", "family")
+# Proxmox limits the whole smbios1 value to 512 characters (qemu-server, smbios1 format, maxLength 512).
+SMBIOS_MAX = 512
+UUID_PLACEHOLDER = "uuid=00000000-0000-0000-0000-000000000000"
 
 
 def check_guest(guest):
@@ -363,6 +376,20 @@ def smbios_with_guest(existing, guest):
     out.append("family=%s" % base64.b64encode(family.encode("ascii")).decode("ascii"))
     out.append("base64=1")
     return ",".join(out)
+
+
+def check_smbios_room(template_smbios, guest):
+    """Refuse before cloning when the guest identity would not fit the template's smbios1 (review round 2, finding 7).
+    The clone gets a new UUID of the same length; a template without one is counted with one."""
+    value = str(template_smbios or "")
+    if not any(part.strip().startswith("uuid=") for part in value.split(",")):
+        value = (value + "," if value else "") + UUID_PLACEHOLDER
+    size = len(smbios_with_guest(value, guest))
+    if size > SMBIOS_MAX:
+        raise ControllerError("Il template ha campi SMBIOS troppo lunghi: con l'identità dell'agente ospite il valore smbios1 "
+                              "sarebbe di %d caratteri (massimo %d di Proxmox). Accorciare produttore, prodotto, versione o "
+                              "SKU del template." % (size, SMBIOS_MAX))
+    return size
 
 
 def has_cloudinit_drive(cfg):
@@ -577,8 +604,10 @@ class Controller:
             vmid = int(res["vmid"])
             try:
                 cfg = self.pve.get_vm_config(self.node, vmid)
-            except PveError:
-                continue
+            except PveError as err:
+                # A VM that may be ours and cannot be read: the list would be incomplete, and a create could then
+                # take the name of a VM that already exists (review round 2, round 1 #1). Fail closed.
+                raise ControllerError("Configurazione della VM %d non leggibile: elenco dei computer incompleto (%s)." % (vmid, err))
             cid = self._config_owned_id(cfg)
             if cid is None:
                 continue
@@ -743,6 +772,8 @@ class Controller:
         created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         description = self._build_description(computer_id, type_def["id"], created, ip)
         tags = "%s;%s" % (self.deployment_tag, COMPUTER_TAG)
+        if guest is not None:
+            check_smbios_room(self.pve.get_vm_config(self.node, type_def["template_vmid"]).get("smbios1"), guest)
 
         upid = self.pve.clone_vm(
             self.node,
@@ -1035,6 +1066,9 @@ def _is_bad_path(raw_path):
     )
 
 
+MAX_HANDLERS = 32
+
+
 class ControllerHTTPServer(http.server.ThreadingHTTPServer):
     """ThreadingHTTPServer hosting the node controller."""
 
@@ -1045,9 +1079,21 @@ class ControllerHTTPServer(http.server.ThreadingHTTPServer):
         self.controller = controller
         self._handler_lock = threading.Lock()
         self._handler_threads = []
+        self._slots = threading.BoundedSemaphore(MAX_HANDLERS)
         super().__init__(server_address, handler_class)
 
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
     def process_request(self, request, client_address):
+        # At most MAX_HANDLERS connections at a time; one more is closed at once. A client that keeps a connection
+        # alive with slow progress can hold one thread, never all of them (review round 2, finding 9).
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
         thread = threading.Thread(
             target=self.process_request_thread,
             args=(request, client_address),
@@ -1289,6 +1335,8 @@ def create_server(config, auth_clock=time.time, vnc_clock=time.monotonic, poll_i
     listen = config["listen"]
     server = ControllerHTTPServer((listen["host"], listen["port"]), handler, controller)
     tls = config.get("tls")
+    if not tls and not _is_loopback(listen["host"]):
+        raise ConfigError("Il controller non serve HTTP in chiaro su %s: serve il blocco tls." % listen["host"])
     if tls:
         # HTTPS with the controller's own certificate; the console accepts only its SHA-256 (pinned).
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
