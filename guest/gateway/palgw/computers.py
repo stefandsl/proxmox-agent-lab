@@ -24,6 +24,8 @@ from .vmagent import VmAgent
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
 SHOT_CACHE_SECONDS = 8
+MAX_WS_MESSAGE = 64 * 1024 * 1024
+JOB_KEEP_SECONDS = 1800
 COMPUTER_LIFECYCLE = {
     "stop": "Spegne subito la VM, come togliere la corrente. Il disco resta. I programmi aperti si chiudono senza salvare.",
     "start": "Accende la VM con lo stesso disco di prima.",
@@ -84,9 +86,10 @@ class ComputerService:
         """A fresh guest token for a computer, recorded before the VM receives it. None without a guest channel."""
         if not self.guest_url:
             return None
+        # The jobs of the old token go first; then the new token replaces it (one generation per token).
+        self.hub.forget(computer_id)
         token = self.g.store.new_guest_token()
         self.g.store.set_guest_token(computer_id, token)
-        self.hub.forget(computer_id)
         return {"token": token, "url": self.guest_url}
 
     @property
@@ -134,14 +137,23 @@ class ComputerService:
     def _job(self, kind, computer_id, stages, runner, actor, owner=None):
         """Same job record as the desktop jobs, so the dashboard shows both the same way.
         owner: the fleet key id that started it (the fleet API shows a job only to its owner)."""
+        now = time.time()
+        for old in [k for k, v in self.g.jobs.items() if v["state"] != "running" and now - v["started"] > JOB_KEEP_SECONDS]:
+            self.g.jobs.pop(old, None)
+        if any(v["state"] == "running" and v.get("desktop") == computer_id for v in self.g.jobs.values()):
+            raise ControllerError("Un'altra operazione su %s è in corso. Attendere che finisca." % computer_id, 409)
         job_id = secrets.token_hex(8)
         job = {"id": job_id, "kind": kind, "desktop": computer_id, "state": "running", "stage": 0, "stages": list(stages),
-               "error": "", "result": {}, "started": time.time(), "owner": owner}
+               "error": "", "result": {}, "started": now, "owner": owner}
         self.g.jobs[job_id] = job
 
         async def run():
             try:
                 async with self.g.lock_for("computer:" + computer_id):
+                    if kind != "create":
+                        row = self.g.store.computer(computer_id)
+                        if row is None or (owner is not None and row.get("owner_key") != owner):
+                            raise ControllerError("Il computer %s non è più quello della richiesta." % computer_id, 409)
                     job["result"] = await runner(job) or {}
                 job["stage"], job["state"] = len(job["stages"]), "done"
                 self.g.store.audit(actor, "computer-" + kind, computer_id, "ok")
@@ -172,15 +184,26 @@ class ComputerService:
             self.g.store.add_computer(computer_id, type_id, label, owner_key=owner)
             try:
                 controller_job = await self.ctl.create(computer_id, type_id, guest=self._new_guest(computer_id))
-            except ControllerError:
-                self.g.store.remove_computer(computer_id)
+                result = await self._follow(job, controller_job, ["Chiave dell'agente"])
+            except BaseException:
+                await self._release_failed_create(computer_id)
                 raise
-            result = await self._follow(job, controller_job, ["Chiave dell'agente"])
             job["stage"] = len(job["stages"]) - 1
             key = self.g.store.new_computer_key(computer_id)
             return {"agent_key": key, "vmid": result.get("vmid")}
         stages = ["Controllo capacità", "Clonazione del template", "Controllo della rete", "Accensione", "Chiave dell'agente"]
         return self._job("create", computer_id, stages, runner, actor, owner)
+
+    async def _release_failed_create(self, computer_id):
+        """A create that failed leaves no record behind, unless a VM of that name really exists (the controller
+        failed after cloning): then the record stays, so the operator can see and delete it."""
+        try:
+            exists = any(c.get("id") == computer_id for c in await self.ctl.computers())
+        except ControllerError:
+            exists = True  # cannot tell: keep the record rather than lose track of a VM
+        if not exists:
+            self.hub.forget(computer_id)
+            self.g.store.remove_computer(computer_id)
 
     def reset(self, computer_id, actor, owner=None):
         async def runner(job):
@@ -268,6 +291,17 @@ def job_view(job):
     return {k: v for k, v in job.items() if k != "task"}
 
 
+def deliver_job(job, hidden=("task",)):
+    """The job as the caller sees it. A finished job carries the new agent key only the first time it is
+    read: the key is then removed from the record, so it is shown once."""
+    view = {k: v for k, v in job.items() if k not in hidden}
+    if job.get("state") == "done" and isinstance(job.get("result"), dict) and "agent_key" in job["result"]:
+        view["result"] = dict(job["result"])
+        job["result"] = {k: v for k, v in job["result"].items() if k != "agent_key"}
+        job["result"]["agent_key_delivered"] = True
+    return view
+
+
 async def check_create(s, body):
     """Validate a create request (dashboard and fleet API). Returns (error_response, None) or (None, values)."""
     if not s.enabled:
@@ -282,8 +316,11 @@ async def check_create(s, body):
         return json_error(409, "Esiste già un desktop o un computer con questo nome."), None
     try:
         types = {t["id"]: t for t in await s.ctl.catalog()}
+        live = {c.get("id") for c in await s.ctl.computers()}
     except ControllerError as err:
         return json_error(502, str(err)), None
+    if computer_id in live:
+        return json_error(409, "Sul nodo esiste già un computer con questo nome."), None
     kind = types.get(type_id)
     if kind is None:
         return json_error(400, "Tipo di computer sconosciuto."), None
@@ -301,7 +338,10 @@ async def api_create(request):
     error, values = await check_create(s, body)
     if error is not None:
         return error
-    job = s.create(*values, request["session"]["username"])
+    try:
+        job = s.create(*values, request["session"]["username"])
+    except ControllerError as err:
+        return json_error(err.status or 409, str(err))
     return web.json_response(job_view(job), status=202)
 
 
@@ -329,7 +369,10 @@ async def api_action(request):
     if action in ("reset", "destroy"):
         if body.get("confirm") != computer_id:
             return json_error(400, "Per confermare digitare il nome del computer.")
-        job = (s.reset if action == "reset" else s.destroy)(computer_id, actor)
+        try:
+            job = (s.reset if action == "reset" else s.destroy)(computer_id, actor)
+        except ControllerError as err:
+            return json_error(err.status or 409, str(err))
         return web.json_response(job_view(job), status=202)
     return json_error(404, "Azione sconosciuta.")
 
@@ -369,7 +412,7 @@ async def ws_screen(request):
         upstream = await s.ctl.vnc_socket(computer_id, session_id)
     except ControllerError as err:
         return json_error(502, str(err))
-    browser = web.WebSocketResponse(protocols=("binary",), max_msg_size=0)
+    browser = web.WebSocketResponse(protocols=("binary",), max_msg_size=MAX_WS_MESSAGE)
     await browser.prepare(request)
 
     async def pump(src, dst):

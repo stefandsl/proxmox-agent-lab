@@ -20,6 +20,7 @@ FAIL_WINDOW = 300
 FAIL_LIMIT = 20
 CREATE_WAIT_SECONDS = 600
 LABEL_MAX = 60
+MAX_BATCH = 16
 
 
 def json_error(status, message):
@@ -31,7 +32,13 @@ def svc(request):
 
 
 def _job_view(job):
-    return {k: v for k, v in job.items() if k not in ("task", "owner")}
+    """The job for its fleet key. A new agent key in it is delivered once (computers.deliver_job)."""
+    return computers.deliver_job(job, hidden=("task", "owner"))
+
+
+def still_active(s, record):
+    """A key revoked while a request was waiting (body, batch, long create) stops here."""
+    return s.g.store.fleet_key_active(record["id"])
 
 
 # ------------------------------------------------------------------ authentication
@@ -131,7 +138,12 @@ async def api_create(request):
     error, values = await computers.check_create(s, body)
     if error is not None:
         return error
-    job = s.create(*values, actor(record), owner=record["id"])
+    if not still_active(s, record):
+        return json_error(401, "Unknown, revoked or missing fleet key.")
+    try:
+        job = s.create(*values, actor(record), owner=record["id"])
+    except ControllerError as err:
+        return json_error(err.status or 409, str(err))
     return web.json_response(_job_view(job), status=202)
 
 
@@ -174,7 +186,13 @@ async def api_action(request):
     if action == "reset":
         if not await _confirm(request, computer_id):
             return json_error(400, "Reset needs {\"confirm\": \"<computer id>\"}.")
-        return web.json_response(_job_view(s.reset(computer_id, actor(record), owner=record["id"])), status=202)
+        if own_computer(request, record) != computer_id or not still_active(s, record):
+            return json_error(404, "Computer not found.")
+        try:
+            job = s.reset(computer_id, actor(record), owner=record["id"])
+        except ControllerError as err:
+            return json_error(err.status or 409, str(err))
+        return web.json_response(_job_view(job), status=202)
     return json_error(404, "Unknown action.")
 
 
@@ -188,7 +206,13 @@ async def api_delete(request):
         return json_error(404, "Computer not found.")
     if not await _confirm(request, computer_id):
         return json_error(400, "Delete needs {\"confirm\": \"<computer id>\"}.")
-    return web.json_response(_job_view(s.destroy(computer_id, actor(record), owner=record["id"])), status=202)
+    if own_computer(request, record) != computer_id or not still_active(s, record):
+        return json_error(404, "Computer not found.")
+    try:
+        job = s.destroy(computer_id, actor(record), owner=record["id"])
+    except ControllerError as err:
+        return json_error(err.status or 409, str(err))
+    return web.json_response(_job_view(job), status=202)
 
 
 async def api_tools(request):
@@ -212,6 +236,8 @@ async def api_tool_call(request):
         arguments = json.loads(await request.read() or b"{}", object_pairs_hook=policy.no_duplicate_keys)
     except ValueError:
         return json_error(400, "Body must be a JSON object without duplicate keys.")
+    if own_computer(request, record) != computer_id or not still_active(svc(request), record):
+        return json_error(404, "Computer not found.")
     try:
         result = await run_tool(svc(request), computer_id, request.match_info["name"], arguments)
     except ValueError as err:
@@ -263,6 +289,8 @@ def _owned(s, record, computer_id):
 
 async def _fleet_tool(s, record, name, args):
     """Run one fleet tool. Returns an MCP tool result; raises ValueError for bad arguments."""
+    if not still_active(s, record):
+        return _text("the fleet key was revoked", True)
     def need(*keys):
         allowed = {p for t in FLEET_TOOLS if t["name"] == name for p in t["inputSchema"]["properties"]}
         extra = sorted(set(args) - allowed)
@@ -292,6 +320,8 @@ async def _fleet_tool(s, record, name, args):
         await wait_job(s, job, CREATE_WAIT_SECONDS)
         if job["state"] == "failed":
             return _text("create failed: %s" % job["error"], True)
+        if not still_active(s, record):
+            return _text("the fleet key was revoked while the computer was being created", True)
         return _text(_job_view(job))
     computer_id = args.get("computer")
     if not _owned(s, record, computer_id):
@@ -308,7 +338,10 @@ async def _fleet_tool(s, record, name, args):
         need("computer", "confirm")
         if args["confirm"] != computer_id:
             return _text("confirm must repeat the computer id", True)
-        job = (s.reset if name == "computer_reset" else s.destroy)(computer_id, actor(record), owner=record["id"])
+        try:
+            job = (s.reset if name == "computer_reset" else s.destroy)(computer_id, actor(record), owner=record["id"])
+        except ControllerError as err:
+            return _text(str(err), True)
         return _text(_job_view(job))
     if name == "computer_tools":
         need("computer")
@@ -363,6 +396,8 @@ async def mcp(request):
         return json_error(400, "Body must be JSON-RPC without duplicate keys.")
     s = svc(request)
     if isinstance(payload, list):
+        if not payload or len(payload) > MAX_BATCH:
+            return json_error(400, "A batch holds 1 to %d messages." % MAX_BATCH)
         replies = [r for r in [await _rpc_one(s, record, m) for m in payload] if r is not None]
         return web.json_response(replies) if replies else web.Response(status=202)
     reply = await _rpc_one(s, record, payload)

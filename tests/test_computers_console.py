@@ -95,6 +95,22 @@ class Lifecycle(Base):
         stored = self.stack.gateway.store.computer("win-1")
         self.assertNotIn(done["result"]["agent_key"], json.dumps(stored), "only the hash of the key is stored")
 
+    def test_the_agent_key_is_delivered_once(self):
+        status, job = self.browser.json("POST", "/lab/api/computers", {"id": "win-1", "type": "windows"})
+        done = self.browser.wait_job(job)
+        self.assertTrue(done["result"]["agent_key"].startswith("pal_"))
+        again = self.browser.json("GET", "/lab/api/jobs/" + job["id"])[1]
+        self.assertNotIn("agent_key", again["result"])
+        self.assertTrue(again["result"]["agent_key_delivered"])
+
+    def test_a_busy_computer_refuses_a_second_operation(self):
+        self.create()
+        status, first = self.browser.json("POST", "/lab/api/computers/win-1/reset", {"confirm": "win-1"})
+        self.assertEqual(status, 202)
+        status, second = self.browser.json("POST", "/lab/api/computers/win-1/destroy", {"confirm": "win-1"})
+        self.assertEqual(status, 409, second)
+        self.assertEqual(self.browser.wait_job(first)["state"], "done")
+
     def test_refusals_before_anything_is_made(self):
         cases = [({"id": "Bad Name", "type": "windows"}, 400), ({"id": "and-1", "type": "android"}, 409),
                  ({"id": "x-1", "type": "nope"}, 400)]

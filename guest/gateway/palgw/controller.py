@@ -118,7 +118,7 @@ class Controller:
         url = self.url.replace("http://", "ws://", 1).replace("https://", "wss://", 1) + path
         try:
             return await self.http.ws_connect(url, headers=sign(self.secret, "GET", path, b""), protocols=("binary",),
-                                              max_msg_size=0, heartbeat=None, autoping=True,
+                                              max_msg_size=64 * 1024 * 1024, heartbeat=None, autoping=True,
                                               timeout=aiohttp.ClientWSTimeout(ws_close=10))
         except (aiohttp.ClientError, TimeoutError):
             raise ControllerError("Lo schermo del computer non è raggiungibile.", 502) from None

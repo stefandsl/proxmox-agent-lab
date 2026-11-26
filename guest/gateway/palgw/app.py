@@ -504,7 +504,7 @@ async def api_job(request):
     job = gw(request).jobs.get(request.match_info["job"])
     if job is None:
         return json_error(404, "Operazione non trovata.")
-    return web.json_response(job_view(job))
+    return web.json_response(computers.deliver_job(job))
 
 
 async def api_action(request):
@@ -635,11 +635,11 @@ async def proxy_ws(request):
     protocols = [p.strip() for p in request.headers.get("Sec-WebSocket-Protocol", "").split(",") if p.strip()]
     target = g.cfg.dash_url.replace("http://", "ws://", 1).replace("https://", "wss://", 1) + request.path_qs
     try:
-        upstream = await g.up.http.ws_connect(target, headers=g.up.auth(), protocols=protocols, max_msg_size=0, heartbeat=None,
+        upstream = await g.up.http.ws_connect(target, headers=g.up.auth(), protocols=protocols, max_msg_size=64 * 1024 * 1024, heartbeat=None,
                                               timeout=aiohttp.ClientWSTimeout(ws_close=10))
     except (aiohttp.ClientError, asyncio.TimeoutError):
         return json_error(502, "Flusso del desktop non raggiungibile.")
-    server = web.WebSocketResponse(protocols=[upstream.protocol] if upstream.protocol else (), max_msg_size=0)
+    server = web.WebSocketResponse(protocols=[upstream.protocol] if upstream.protocol else (), max_msg_size=64 * 1024 * 1024)
     await server.prepare(request)
 
     async def pump(src, dst):

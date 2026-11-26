@@ -223,6 +223,10 @@ class Store:
             self._x("UPDATE fleet_key SET last_used=? WHERE id=?", (now, row["id"]))
         return row
 
+    def fleet_key_active(self, key_id):
+        """True while the key exists and is not revoked (checked again before each operation)."""
+        return bool(self._x("SELECT 1 FROM fleet_key WHERE id=? AND revoked IS NULL", (key_id,)))
+
     def revoke_fleet_key(self, key_id):
         self._x("UPDATE fleet_key SET revoked=? WHERE id=? AND revoked IS NULL", (time.time(), key_id))
 

@@ -39,6 +39,7 @@ COMPUTER_PRIVS = (
     "VM.Config.Disk",
     "VM.Config.HWType",
     "VM.Config.Cloudinit",
+    "VM.Config.CDROM",
     "VM.PowerMgmt",
     "VM.Console",
     "VM.Audit",

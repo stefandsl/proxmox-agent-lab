@@ -466,7 +466,10 @@
     }
   });
 
-  $("key-close").addEventListener("click", function () { $("dlg-key").close(); $("key-value").textContent = ""; $("key-config").textContent = ""; });
+  $("key-close").addEventListener("click", function () { $("dlg-key").close(); });
+  // Clear on every close: the button, Escape, or anything else that closes the dialog.
+  $("dlg-key").addEventListener("close", function () { $("key-value").textContent = ""; $("key-config").textContent = ""; $("key-secret").hidden = true; });
+  $("dlg-fleet").addEventListener("close", function () { $("fleet-value").textContent = ""; $("fleet-config").textContent = ""; $("fleet-cli").textContent = ""; $("fleet-secret").hidden = true; });
   $("key-copy").addEventListener("click", async function () {
     try {
       await navigator.clipboard.writeText($("key-value").textContent);

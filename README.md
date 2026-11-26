@@ -63,6 +63,21 @@ VM's screen in the browser (noVNC), and its agent key gives an AI agent screensh
 Templates and their licenses are yours; iOS is not possible on this hardware. Design: [docs/PLAN-COMPUTERS.md](docs/PLAN-COMPUTERS.md).
 Status: fixture-tested only (simulated node, fake Proxmox API); never run on a real node.
 
+## Agents, scripts and the CLI
+
+Like Orgo, the lab can be driven by AI agents and scripts, not only from the dashboard:
+
+- **Fleet keys** (dashboard, section "Chiavi API"): a key creates computers within the lab's quota and uses only
+  the computers it created. Revocation is immediate.
+- **Fleet MCP** at `/fleet/mcp` (`computer_types`, `computers_list`, `computer_create`, `computer_use`, ...), the same
+  as a **REST API** at `/fleet/v1`, and the **`pal-lab` CLI** (one Python file, served by the console).
+- **Computer use**: screen tools on every computer (screenshot in a 1280x800 frame, click, type, key, ...), plus
+  `desktop` (Vercel [agent-desktop](https://github.com/vercel-labs/agent-desktop): the accessibility tree of the apps)
+  and `shell` when the VM's template has the lab's guest agent (`guest-tools/`).
+
+Design: [docs/PLAN-AGENT-API.md](docs/PLAN-AGENT-API.md). Fixture-tested; the Windows guest agent also ran the real
+agent-desktop on a Windows PC. Never run on a real node.
+
 ## Commands of the launcher
 
 | Command | What it does |
@@ -120,6 +135,7 @@ Treat the code as reviewed, not as proven.
 | `release/` | builds the deterministic payload and writes the operator commands into the guides |
 | `releases/` | the payload and the record of the current release |
 | `tests/` | fixture tests, the fake backend, the private download test |
+| `guest-tools/` | the guest agent and its installers for Windows and Linux computer templates |
 | `docs/` | decisions, test report, live checklist, review records, evidence |
 
 ## Development

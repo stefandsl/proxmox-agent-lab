@@ -23,6 +23,7 @@ MAX_TEXT_LEN = 4000
 MAX_KEY_COMBO_LEN = 200
 MAX_WAIT_SECONDS = 30.0
 MAX_SCROLL_STEPS = 100
+MAX_BATCH = 16
 FRAME_MAX = (1280, 800)
 MAX_ARGS = 40
 MAX_ARG_LEN = 2000
@@ -31,7 +32,8 @@ MAX_SHELL_LEN = 8000
 MAX_SHELL_SECONDS = 120
 DESKTOP_TIMEOUT_SECONDS = 90
 # agent-desktop 1.3.1 commands an agent may run in its VM. Left out on purpose: screenshot (writes a file in the
-# VM; use the screen tool), sandbox, mcp, session, trace, cursor-overlay, and the held key/button commands.
+# VM; use the screen tool), batch (its nested commands would escape this list), sandbox, mcp, session, trace,
+# cursor-overlay, and the held key/button commands.
 DESKTOP_COMMANDS = (
     "snapshot", "find", "get", "is",
     "click", "double-click", "triple-click", "right-click", "type", "set-value", "clear", "focus", "select",
@@ -40,9 +42,13 @@ DESKTOP_COMMANDS = (
     "launch", "close-app", "list-windows", "list-displays", "list-apps", "focus-window", "resize-window",
     "move-window", "minimize", "maximize", "restore", "list-surfaces", "open-system-surface",
     "list-notifications", "dismiss-notification", "dismiss-all-notifications", "notification-action",
-    "clipboard-get", "clipboard-set", "clipboard-clear", "wait", "status", "permissions", "version", "batch", "skills",
+    "clipboard-get", "clipboard-set", "clipboard-clear", "wait", "status", "permissions", "version", "skills",
 )
 DESKTOP_STDIN_COMMANDS = ("type", "set-value", "clipboard-set")
+# For the commands that take text, the text must come through stdin: only these flags and at most this many
+# positional arguments (the element ref) are allowed, so no text ends up in a process argument.
+STDIN_COMMAND_FLAGS = {"--timeout-ms": 1, "--interval-ms": 1, "--session": 1, "--agent-id": 1, "--headed": 0}
+STDIN_COMMAND_POSITIONALS = {"type": 1, "set-value": 1, "clipboard-set": 0}
 FORBIDDEN_FLAGS = ("--screenshot", "--trace", "--trace-strict", "--debug")
 
 
@@ -344,6 +350,8 @@ class VmAgent:
         if isinstance(payload, list):
             if not payload:
                 return 400, _rpc_error(None, ERR_INVALID_REQUEST, "empty batch")
+            if len(payload) > MAX_BATCH:
+                return 400, _rpc_error(None, ERR_INVALID_REQUEST, "at most %d messages per batch" % MAX_BATCH)
             responses = []
             for item in payload:
                 reply = await self._handle_one(item)
@@ -623,6 +631,8 @@ def _desktop_argv(args):
         if item == "--stdin":
             raise _BadParams("pass text in the stdin field, not with --stdin")
     stdin = args.get("stdin")
+    if command in DESKTOP_STDIN_COMMANDS:
+        _check_text_command(command, extra, stdin)
     argv = [command] + list(extra)
     if stdin is not None:
         if not isinstance(stdin, str) or len(stdin) > MAX_STDIN:
@@ -631,6 +641,26 @@ def _desktop_argv(args):
             raise _BadParams("stdin is only for %s" % ", ".join(DESKTOP_STDIN_COMMANDS))
         argv.append("--stdin")
     return argv, stdin
+
+
+def _check_text_command(command, extra, stdin):
+    """type, set-value and clipboard-set: the text comes only through stdin, never as an argument."""
+    if stdin is None:
+        raise _BadParams("%s needs its text in the stdin field" % command)
+    positionals, index = 0, 0
+    while index < len(extra):
+        item = extra[index]
+        name = item.split("=", 1)[0]
+        if item.startswith("-"):
+            if name not in STDIN_COMMAND_FLAGS:
+                raise _BadParams("flag not allowed for %s: %s" % (command, name))
+            if "=" not in item:
+                index += STDIN_COMMAND_FLAGS[name]
+        else:
+            positionals += 1
+        index += 1
+    if positionals > STDIN_COMMAND_POSITIONALS[command]:
+        raise _BadParams("%s takes its text from stdin; only the element ref may be an argument" % command)
 
 
 def _guest_result(answer):

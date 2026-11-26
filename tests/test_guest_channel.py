@@ -205,7 +205,11 @@ class LinuxAgent(Base):
         for arguments in ({"command": "sandbox", "args": ["list"]}, {"command": "screenshot"},
                           {"command": "snapshot", "args": ["--trace", "/tmp/x"]}, {"command": "snapshot", "args": ["--screenshot=/tmp/x.html"]},
                           {"command": "snapshot", "stdin": "x"}, {"command": "type", "args": ["@s1:e1", "--stdin"]},
-                          {"command": "snapshot", "args": [1]}, {"command": "click", "args": ["@s1:e1"], "computer_id": "other"}):
+                          {"command": "snapshot", "args": [1]}, {"command": "click", "args": ["@s1:e1"], "computer_id": "other"},
+                          {"command": "batch", "args": ["[]"]}, {"command": "type", "args": ["@s1:e1"]},
+                          {"command": "type", "args": ["@s1:e1", "secret text"], "stdin": "x"},
+                          {"command": "clipboard-set", "args": ["secret"], "stdin": "x"},
+                          {"command": "set-value", "args": ["@s1:e1", "--app", "x"], "stdin": "x"}):
             answer = self.tool(key, "desktop", arguments)
             self.assertEqual(answer.get("error", {}).get("code"), -32602, (arguments, answer))
 
@@ -238,10 +242,12 @@ class LinuxAgent(Base):
         deadline = time.time() + 5
         while not self.hub.pending and time.time() < deadline:
             time.sleep(0.05)
+        import hashlib
+        generation_two = hashlib.sha256(token_two.encode()).hexdigest()
         (job_id, (owner, _)), = self.hub.pending.items()
-        self.assertEqual(owner, "win-2")
-        self.assertEqual(self.hub.queues["win-2"].qsize(), 1)
-        self.assertNotIn("win-1", self.hub.queues, "the job sits only in win-2's queue")
+        self.assertEqual(owner, generation_two, "the job belongs to win-2's current token")
+        self.assertEqual(self.hub.queues[generation_two].qsize(), 1)
+        self.assertEqual(list(self.hub.queues), [generation_two], "the job sits only in win-2's queue")
         answer = {"id": job_id, "exit": 0, "stdout": "forged", "stderr": ""}
         self.assertEqual(guest_post(self.stack.guest_port, "/guest/v1/result", answer, token_one)[0], 404)
         self.assertFalse(task.done(), "win-1's answer was not taken")
@@ -251,6 +257,63 @@ class LinuxAgent(Base):
         async def result():
             return await task
         self.assertEqual(self.stack._run(result())["stdout"], "real")
+
+
+class Generations(Base):
+    def test_an_old_token_gets_nothing_after_a_reset(self):
+        self.create("win-1")
+        old = self.ctl.guests["win-1"]["token"]
+        status, job = self.browser.json("POST", "/lab/api/computers/win-1/reset", {"confirm": "win-1"})
+        self.assertEqual(self.browser.wait_job(job)["state"], "done")
+        self.assertEqual(guest_post(self.stack.guest_port, "/guest/v1/poll", {}, old)[0], 401)
+        self.assertEqual(guest_post(self.stack.guest_port, "/guest/v1/result", {"id": "x" * 24}, old)[0], 401)
+
+    def test_expired_jobs_are_never_delivered_and_the_queue_is_bounded(self):
+        import asyncio
+        self.create("win-1")
+        token = self.ctl.guests["win-1"]["token"]
+        self.hub.seen["win-1"] = self.hub.clock()
+
+        async def give_up_early():
+            try:
+                await self.hub.run("win-1", "shell", {"command": "late", "timeout_s": 1}, 0.2)
+            except TimeoutError:
+                return "timed out"
+        self.assertEqual(self.stack._run(give_up_early()), "timed out")
+        self.hub.seen["win-1"] = self.hub.clock()
+
+        async def fill():
+            tasks = [asyncio.ensure_future(self.hub.run("win-1", "shell", {"command": "n", "timeout_s": 1}, 30)) for _ in range(8)]
+            await asyncio.sleep(0.1)
+            try:
+                await self.hub.run("win-1", "shell", {"command": "one too many", "timeout_s": 1}, 30)
+            except Exception as err:  # noqa: BLE001
+                busy = type(err).__name__
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            return busy
+        self.assertEqual(self.stack._run(fill()), "GuestBusy")
+        status, answer = guest_post(self.stack.guest_port, "/guest/v1/poll", {}, token)
+        self.assertEqual(status, 200)
+        self.assertEqual(answer["jobs"], [], "the timed-out and cancelled jobs are skipped, none is delivered late")
+
+
+class FailedCreate(Base):
+    def test_a_failed_create_leaves_no_record_and_no_token(self):
+        self.ctl.fail_next_create = "clone failed"
+        status, job = self.browser.json("POST", "/lab/api/computers", {"id": "win-1", "type": "windows"})
+        self.assertEqual(self.browser.wait_job(job)["state"], "failed")
+        self.assertIsNone(self.stack.gateway.store.computer("win-1"))
+        token = self.ctl.guests["win-1"]["token"]
+        self.assertEqual(guest_post(self.stack.guest_port, "/guest/v1/poll", {}, token)[0], 401)
+
+    def test_a_name_the_node_already_has_is_refused(self):
+        self.create("win-1")
+        self.stack.gateway.store.remove_computer("win-1")  # the console lost its record; the VM is still on the node
+        status, data = self.browser.json("POST", "/lab/api/computers", {"id": "win-1", "type": "windows"})
+        self.assertEqual(status, 409, data)
+        self.assertIsNone(self.stack.gateway.store.computer("win-1"))
 
 
 @unittest.skipUnless(os.name == "nt" and os.path.isfile(REAL_AD) and shutil.which("powershell"),

@@ -121,7 +121,7 @@ function Send-Json([string]$Url, [string]$Token, [string]$Path, $Body, [int]$Tim
     $json = $Body | ConvertTo-Json -Depth 6 -Compress
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
     return Invoke-RestMethod -Uri ($Url + $Path) -Method Post -Body $bytes -ContentType 'application/json; charset=utf-8' `
-        -Headers @{ Authorization = "Bearer $Token" } -TimeoutSec $Timeout -UseBasicParsing
+        -Headers @{ Authorization = "Bearer $Token" } -TimeoutSec $Timeout -UseBasicParsing -MaximumRedirection 0
 }
 
 $agentDesktop = $env:PAL_GUEST_AGENT_DESKTOP

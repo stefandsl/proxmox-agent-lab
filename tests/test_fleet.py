@@ -168,6 +168,23 @@ class Mcp(Base):
         status, gone = self.rpc(key, "tools/call", {"name": "computer_delete", "arguments": {"computer": "m-1", "confirm": "m-1"}})
         self.assertFalse(gone["result"].get("isError"), gone)
 
+    def test_batches_are_bounded_and_the_key_is_checked_per_call(self):
+        key = self.new_key("a")
+        batch = [{"jsonrpc": "2.0", "id": n, "method": "ping"} for n in range(17)]
+        self.assertEqual(self.api("POST", "/fleet/mcp", key["key"], batch)[0], 400)
+        self.assertEqual(self.api("POST", "/fleet/mcp", key["key"], batch[:16])[0], 200)
+        store = self.stack.gateway.store
+        record = store.fleet_key_for(key["key"])
+        store.revoke_fleet_key(key["id"])
+        import asyncio
+        from palgw import fleet
+
+        async def call_after_revoke():
+            return await fleet._fleet_tool(self.stack.gw_app["computers"], record, "computers_list", {})
+        answer = self.stack._run(call_after_revoke())
+        self.assertTrue(answer["isError"])
+        self.assertIn("revoked", answer["content"][0]["text"])
+
     def test_other_keys_computers_do_not_exist_for_the_fleet_mcp(self):
         a, b = self.new_key("a")["key"], self.new_key("b")["key"]
         self.fleet_create(a, "a-1")

@@ -34,6 +34,16 @@ import urllib.error
 import urllib.request
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A request that carries a credential is never sent on to another address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 class LabError(Exception):
     """The lab refused, or a tool failed (exit code 1)."""
 
@@ -52,7 +62,7 @@ class Lab:
         request = urllib.request.Request(self.url + path, data=data, method=method,
                                          headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as answer:
+            with _OPENER.open(request, timeout=timeout) as answer:
                 raw = answer.read()
         except urllib.error.HTTPError as err:
             raw = err.read()

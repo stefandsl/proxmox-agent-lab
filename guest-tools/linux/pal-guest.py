@@ -33,6 +33,16 @@ DESKTOP_TIMEOUT = 90
 MAX_BACKOFF = 30
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A request that carries a credential is never sent on to another address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def log(message):
     print("pal-guest: %s" % message, file=sys.stderr, flush=True)
 
@@ -110,7 +120,7 @@ def do_job(job, agent_desktop, shell):
 def post(url, secret, path, body, timeout):
     request = urllib.request.Request(url + path, data=json.dumps(body).encode("utf-8"), method="POST",
                                      headers={"Authorization": "Bearer " + secret, "Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=timeout) as answer:
+    with _OPENER.open(request, timeout=timeout) as answer:
         return json.loads(answer.read() or b"{}")
 
 

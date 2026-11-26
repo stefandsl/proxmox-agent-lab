@@ -35,6 +35,11 @@ Statuses used, and nothing else:
 | Real stack: Screenbox + console in Docker | **PENDING** | job `real-services`, never run |
 | Anything on a real Proxmox node | **PENDING** | live run |
 | Computers on demand on a real node (token, clone, `vncproxy`, screen, agent) | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.8 |
+| Fleet keys, fleet API, fleet MCP, CLI against the fake controller and fake screen | PASS (fixture) | 10 tests (`tests/test_fleet.py`) |
+| Guest channel with the Linux guest agent and a fake agent-desktop | PASS (fixture) | 7 tests (`tests/test_guest_channel.py`) |
+| Windows guest agent (PowerShell 5.1) running the **real agent-desktop 1.3.1** on a Windows PC | PASS (real tool) | 1 test; skipped on other hosts |
+| Controller: guest identity in SMBIOS, IP range with cloud-init | PASS (fixture) | 8 tests (`tests/test_controller_guest.py`) |
+| Agent-desktop in real Windows and Ubuntu VMs, SMBIOS in clones, guest port through the firewall | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.9 |
 
 Release: version 0.1.5, commit `9f58a57dfa1b1b77ebe07e6f58809fc85dcc8867`.
 Launcher SHA-256 `8d1a1114f8929b4fd1409d39deadf4ddf770bb39f3a03462ef068bca1a3a78c5`.
@@ -252,6 +257,27 @@ run by the orchestrator. Three test layers:
 Not shown: anything against a real Proxmox API. The fake copies the API as documented; plan section 5 lists the
 assumptions the live run must settle.
 
+## 10b. Fleet API, CLI and app tools - PASS (fixture), live PENDING
+
+Contract: `docs/PLAN-AGENT-API.md`. Built by the orchestrator (agy pools empty); reviewed by Codex.
+
+- **Fleet keys**: made and revoked by the operator only (session and CSRF); shown once; a revoked key gets 401 at
+  once; a key lists, uses, stops, resets and deletes only the computers it created (REST and MCP, checked by removing
+  the owner rule and seeing the tests fail); jobs are private to their key; 20 failures from one address give 429;
+  unknown `/fleet` paths are never forwarded to the upstream dashboard.
+- **CLI**: runs the real `pal-lab.py` against the console: types, create, list, screenshot to file, click, app with
+  stdin, shell, delete; exit codes 0/1/2; the key never appears in output.
+- **Guest channel**: per-computer tokens, only hashes stored, a reset issues a new one; the guest port serves only
+  the two routes; one computer's token cannot answer another's job; app tools appear only while the guest polls;
+  forbidden commands, flags, stdin misuse and extra arguments are refused before reaching the guest.
+- **Real agent-desktop**: on this Windows PC the PowerShell agent ran agent-desktop 1.3.1 (`status`, `list-apps`)
+  and a PowerShell shell job through the console, end to end.
+- **Coordinate frame**: a 2560x1600 screen gives a 1280x800 image; frame points map back to screen pixels.
+
+Not shown: agent-desktop inside real VMs, SMBIOS values in real clones, cloud-init addresses, the PAL-GUEST
+firewall chain on a real Docker host, the Linux installer (needs root and systemd). The Linux guest agent ran only
+on Windows with Python standing in for bash.
+
 ## 11. Optional profiles
 
 - Full desktop (clone of a Proxmox template): clone path PASS (fixture). Browser access gateway: **not implemented**.
@@ -266,7 +292,11 @@ assumptions the live run must settle.
   that others can write, `/tmp` included, and a path with a symbolic link (for example `/opt` as a link).
 - Open items of the last review: `docs/GAUNTLET-ROUND-4.md`, section "What stays open".
 - Computers on demand: macOS templates depend on the owner's own build and license decision; iOS is not offered.
-  Agent screenshots use raw RFB encoding: a full 1920x1080 frame is about 8 MB on the lab bridge.
+  Agent screenshots use raw RFB encoding: a full 1920x1080 frame is about 8 MB on the lab bridge; parsing it in the
+  console takes about 0.3 s, scaling and PNG encoding another second in a worker thread.
+- Computers on the lab network can reach each other and the app VM's own services (for example SSH with key
+  authentication). The VM firewall closes the console port to them and opens only the guest port. Isolation between
+  lab VMs needs the Proxmox firewall; it is not configured by the installer.
 - Computers on demand: the controller's token sees only its own pool, so it picks a VMID without seeing VMs that
   someone else adds later in the same range. Proxmox then refuses the clone and the create fails with an error.
   Nothing is destroyed: every delete re-checks ownership. Keep the computer VMID range free of other VMs.
