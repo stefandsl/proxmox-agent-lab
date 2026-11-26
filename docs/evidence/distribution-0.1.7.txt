@@ -1,0 +1,29 @@
+release 0.1.7  ref 295a4cdbf2f2b9d988b3b87ba20447292f814ada
+launcher sha256 fc47114aa55e01471dc8eec3a71475c423cba4f6664bcc76ee474ce7e9aef544
+PASS  published plan command: authenticated download, digest verified, plan printed
+PASS  downloaded launcher digest equals the published digest
+PASS  launcher verified the payload digest before unpacking
+PASS  second run reuses the verified release
+PASS  wrong token: download refused (rc=22), no file kept, nothing executed
+PASS  wrong digest: sha256sum refused the launcher (rc=1), no banner printed and no release folder created
+PASS  HTTP error: no body saved (rc=22), nothing executed
+PASS  launcher, wrong token: exit 3, no release unpacked
+PASS  launcher, missing payload: exit 3 (HTTP 404), nothing executed
+PASS  local bundle, corrupt bytes: exit 8, nothing unpacked or executed
+PASS  local bundle, intact: verified and executed without a credential
+PASS  credential file with extra curl options: refused (exit 3)
+PASS  launcher never follows a redirect on an authenticated request
+PASS  token found in no log and in no file produced by the test (credential file excluded)
+PASS  hostile launch folder: planted Python modules were not imported, the verified release ran
+PASS  tampered program files beside the cached archive were not run
+PASS  the per-run program folder is removed when the installer ends
+PASS  launcher: fixed interpreter, install folder and credential path outside simulation
+PASS  launcher: the copy that is hashed is the copy that is unpacked
+PASS  launcher: privileged restart first, PATH fixed before the options, no command substitution before that
+PASS  hostile environment: exported functions are not used and no external program is needed for the help text
+PASS  old run folders: the launcher's own old folder is removed; a new one, an unmarked one and other folders stay
+PASS  folder check: owner, group and other write, sticky, file and missing folder (10 cases, stubbed owner and mode)
+SKIP  folder check with a symbolic link: this host cannot create one (runs on Linux)
+SKIP  root branch of the launcher: needs Linux and root (not this host)
+
+RESULT pass=23 fail=0 skip=2

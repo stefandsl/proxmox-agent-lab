@@ -47,14 +47,14 @@ Statuses used, and nothing else:
 | Controller: guest identity in SMBIOS, IP range with cloud-init | PASS (fixture) | 12 tests (`tests/test_controller_guest.py`) |
 | Agent-desktop in real Windows and Ubuntu VMs, SMBIOS in clones, guest port through the firewall | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.9 |
 
-Release: version 0.1.6, commit `ef2d577b57004980e99dc87c6e1677f0615500dc`.
-Launcher SHA-256 `34043038d83a40efe96022018044bb21ec02afe30dce89e8b742ccf01e56b80e`.
-Payload SHA-256 `150718e71711f028213464632af629645c4d5aa83194eeee830b87734d0c96a1` (68 files). Source: `releases/0.1.6/RELEASE.json`.
-0.1.6 adds the agent API: fleet keys, fleet API and MCP, the `pal-lab` CLI, the guest agents with agent-desktop, and
-pinned TLS for the guest channel and the node controller. Like 0.1.5 (commit `9f58a57d`), computers stay off unless
-`[computers]` is in the inventory; without it an install behaves like 0.1.4 (commit `b1111c49`), apart from the
-console's picker, which then offers only the light desktop. 0.1.6 changes the controller (HTTPS): after an update the
-installer makes its certificate once and passes the pin to the console.
+Release: version 0.1.7, commit `295a4cdbf2f2b9d988b3b87ba20447292f814ada`.
+Launcher SHA-256 `fc47114aa55e01471dc8eec3a71475c423cba4f6664bcc76ee474ce7e9aef544`.
+Payload SHA-256 `70088dfd849037dc06ad190905a9063e4f3c090db38617dadc1817fcd35873a4` (70 files). Source: `releases/0.1.7/RELEASE.json`.
+0.1.7 carries the fixes of the second outside review of the agent API (`docs/GAUNTLET-AGENT-API-2.md`), among them
+two blockers: the gateway image could not build (since 0.1.5), and the documented tunnel sent the console's plain HTTP
+over the lab network. 0.1.6 (commit `ef2d577b`) and 0.1.5 (commit `9f58a57d`) are superseded: do not install them.
+Without `[computers]` in the inventory an install behaves like 0.1.4 (commit `b1111c49`), apart from the console's
+picker and the two-hop tunnel.
 Releases 0.1.0 (commit `f414462b`), 0.1.1 (commit `a7ec676e`) and 0.1.2 (commit `fce162f5`) are superseded: the outside
 review found blockers in each. Do not install them.
 
@@ -79,7 +79,7 @@ TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 
 ## 1. Private installation path - PASS (real services: GitHub API)
 
-Evidence: `docs/evidence/distribution-0.1.6.txt`. The GitHub side is real: private repository, real token, real HTTP
+Evidence: `docs/evidence/distribution-0.1.7.txt`. The GitHub side is real: private repository, real token, real HTTP
 answers. The node is simulated. "Nothing executed" means two things were checked: no banner of the release program in
 the output, and the release folder was never created.
 
