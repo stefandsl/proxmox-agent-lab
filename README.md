@@ -20,17 +20,17 @@ You need:
 - Internet access for the new VM (packages and images).
 
 <!-- BEGIN GENERATED COMMANDS -->
-Release **0.1.7**, commit `295a4cdbf2f2b9d988b3b87ba20447292f814ada`
+Release **0.1.8**, commit `0ee7bb2399653981b8118b3097531706ac55892c`
 
-SHA-256 of `bootstrap.sh`: `fc47114aa55e01471dc8eec3a71475c423cba4f6664bcc76ee474ce7e9aef544`
+SHA-256 of `bootstrap.sh`: `f48b7799bf0272fe564325b12510f0c9c1db75f0f661b05d61323e91b629180e`
 
 Paste this in the root shell of the node. The first run asks for the token (hidden input). Then it downloads the
 launcher, checks its digest and starts the guided questions. Nothing is created before you approve the plan.
 
 ```bash
 [ -s /root/.config/pal/github.curlrc ] || { install -d -m 700 /root/.config/pal && ( umask 077; read -rsp 'Token GitHub di sola lettura: ' T && echo && printf 'header = "Authorization: Bearer %s"\n' "$T" > /root/.config/pal/github.curlrc ); } \
-  && curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=295a4cdbf2f2b9d988b3b87ba20447292f814ada' && echo 'fc47114aa55e01471dc8eec3a71475c423cba4f6664bcc76ee474ce7e9aef544  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
-  && /bin/bash -p /root/pal-bootstrap.sh --ref 295a4cdbf2f2b9d988b3b87ba20447292f814ada
+  && curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=0ee7bb2399653981b8118b3097531706ac55892c' && echo 'f48b7799bf0272fe564325b12510f0c9c1db75f0f661b05d61323e91b629180e  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
+  && /bin/bash -p /root/pal-bootstrap.sh --ref 0ee7bb2399653981b8118b3097531706ac55892c
 ```
 <!-- END GENERATED COMMANDS -->
 

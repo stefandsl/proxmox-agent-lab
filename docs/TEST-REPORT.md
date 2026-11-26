@@ -48,12 +48,11 @@ Statuses used, and nothing else:
 | Controller: guest identity in SMBIOS, IP range with cloud-init | PASS (fixture) | 13 tests (`tests/test_controller_guest.py`) |
 | Agent-desktop in real Windows and Ubuntu VMs, SMBIOS in clones, guest port through the firewall | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.9 |
 
-Release: version 0.1.7, commit `295a4cdbf2f2b9d988b3b87ba20447292f814ada`.
-Launcher SHA-256 `fc47114aa55e01471dc8eec3a71475c423cba4f6664bcc76ee474ce7e9aef544`.
-Payload SHA-256 `70088dfd849037dc06ad190905a9063e4f3c090db38617dadc1817fcd35873a4` (70 files). Source: `releases/0.1.7/RELEASE.json`.
-0.1.7 carries the fixes of the second outside review of the agent API (`docs/GAUNTLET-AGENT-API-2.md`), among them
-two blockers: the gateway image could not build (since 0.1.5), and the documented tunnel sent the console's plain HTTP
-over the lab network. 0.1.6 (commit `ef2d577b`) and 0.1.5 (commit `9f58a57d`) are superseded: do not install them.
+Release: version 0.1.8, commit `0ee7bb2399653981b8118b3097531706ac55892c`.
+Launcher SHA-256 `f48b7799bf0272fe564325b12510f0c9c1db75f0f661b05d61323e91b629180e`.
+Payload SHA-256 `f3555f8b6ef543bd825e4b61df7f3ebdcf8e0b9c00629e3e8f2f922daa2f793d` (70 files). Source: `releases/0.1.8/RELEASE.json`.
+0.1.8 carries the fixes of the third and last outside review round of the agent API (`docs/GAUNTLET-AGENT-API-3.md`).
+0.1.7 (commit `295a4cdb`), 0.1.6 (commit `ef2d577b`) and 0.1.5 (commit `9f58a57d`) are superseded: do not install them.
 Without `[computers]` in the inventory an install behaves like 0.1.4 (commit `b1111c49`), apart from the console's
 picker and the two-hop tunnel.
 Releases 0.1.0 (commit `f414462b`), 0.1.1 (commit `a7ec676e`) and 0.1.2 (commit `fce162f5`) are superseded: the outside
@@ -80,7 +79,7 @@ TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 
 ## 1. Private installation path - PASS (real services: GitHub API)
 
-Evidence: `docs/evidence/distribution-0.1.7.txt`. The GitHub side is real: private repository, real token, real HTTP
+Evidence: `docs/evidence/distribution-0.1.8.txt`. The GitHub side is real: private repository, real token, real HTTP
 answers. The node is simulated. "Nothing executed" means two things were checked: no banner of the release program in
 the output, and the release folder was never created.
 
