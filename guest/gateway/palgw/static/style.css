@@ -86,6 +86,8 @@ main > *, .grid > * { min-width: 0; }
 .brand h1 { white-space: nowrap; }
 .section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 14px; flex-wrap: wrap; }
 .section-head p { margin-top: 2px; }
+.section-head > div { flex: 1 1 320px; min-width: 0; }
+.section-head > button { flex: none; }
 
 /* ---------- buttons ---------- */
 button, .button {
@@ -223,3 +225,6 @@ fieldset.types legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 .type-option input { margin-top: 3px; flex: none; }
 .type-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .warn-text { color: var(--warn); }
+
+.tag.ok { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+tr.muted td { color: var(--muted); }

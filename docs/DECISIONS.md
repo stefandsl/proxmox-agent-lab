@@ -127,6 +127,22 @@ See `docs/GAUNTLET-ROUND-4.md`.
 - DHCP for guests: not supported in this version. Static addresses from the inventory.
 - TLS on the console: see D6.
 
+## D15. Fleet API, CLI and app tools with agent-desktop (owner request, 2026-11-26)
+
+Plan and contract: `docs/PLAN-AGENT-API.md`.
+
+- **agent-desktop (Vercel Labs, Apache-2.0) over open-computer-use.** Stable Windows and Linux support, 57 commands, headless
+  by default, one JSON envelope per command. Its sandbox providers are compiled in, so the lab uses it inside the VMs and
+  is not itself an agent-desktop provider.
+- **The guest agent polls the console.** No port opens in the VM and the console never needs a VM's address. The console
+  answers it on a second listener (port 8091) with two routes only; the VM firewall lets only the lab network reach it.
+- **Identity through SMBIOS.** The controller writes a per-computer token and the console address into the clone's
+  `smbios1` (serial, family). Templates stay generic. A reset issues a new token. The console keeps only hashes.
+- **One coordinate frame.** Screenshots are scaled to fit 1280x800 and every coordinate is a point of that image, so
+  agents never convert coordinates. Scaling runs in a worker thread, not on the event loop.
+- **Fleet keys see only their own computers.** Revocation is immediate. Quota stays in the controller.
+- **Built by the orchestrator itself.** Both agy pools were empty (note of 25/11); Codex was kept for the review.
+
 ## D14. Computers on demand (owner request, 2026-11-22)
 
 Plan and contract: `docs/PLAN-COMPUTERS.md`.

@@ -90,15 +90,20 @@ class Controller:
     async def computers(self):
         return (await self.request("GET", "/v1/computers")).get("computers", [])
 
-    async def create(self, computer_id, type_id):
-        return (await self.request("POST", "/v1/computers", {"id": computer_id, "type": type_id}))["job"]
+    async def create(self, computer_id, type_id, guest=None):
+        """guest: {"token", "url"} for the VM's SMBIOS (docs/PLAN-AGENT-API.md 2.4), or None."""
+        body = {"id": computer_id, "type": type_id}
+        if guest:
+            body["guest"] = guest
+        return (await self.request("POST", "/v1/computers", body))["job"]
 
     async def job(self, job_id):
         return await self.request("GET", "/v1/jobs/%s" % quote(job_id, safe=""))
 
-    async def action(self, computer_id, action):
-        """start and stop answer at once; reset answers with a job id."""
-        return await self.request("POST", "/v1/computers/%s/%s" % (computer_id, action), {}, timeout=300)
+    async def action(self, computer_id, action, body=None):
+        """start and stop answer at once; reset answers with a job id (body may carry the new guest token)."""
+        payload = {k: v for k, v in (body or {}).items() if v is not None}
+        return await self.request("POST", "/v1/computers/%s/%s" % (computer_id, action), payload, timeout=300)
 
     async def destroy(self, computer_id):
         return (await self.request("DELETE", "/v1/computers/%s" % computer_id))["job"]

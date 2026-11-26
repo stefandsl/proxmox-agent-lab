@@ -351,6 +351,15 @@ class NodeChanges(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(self.lab.state()["storages"][0]["content"], "iso,vztmpl,backup,import", "the administrator's later change stays")
 
+    def test_helper_lets_lab_vms_reach_only_the_guest_channel_when_computers_are_on(self):
+        inv = inventory.load(self.lab.inventory)
+        self.assertNotIn("8091", nodeprep.helper_script(inv), "no computers: no exception")
+        inv["computers"] = {"enabled": True}
+        script = nodeprep.helper_script(inv)
+        rule = 'rule filter FORWARD -i "$BR" -o "$BR" -d %s -p tcp --dport 8091 -j ACCEPT' % inv["vms"][0]["ip"]
+        self.assertIn(rule, script)
+        self.assertGreater(script.index(rule), script.index("-j REJECT"), "inserted after the REJECT rules, so it sits above them")
+
     def test_helper_fails_loudly_when_a_rule_cannot_be_installed(self):
         script = nodeprep.helper_script(inventory.load(self.lab.inventory))
         self.assertIn('[ "$ACTION" = up ] && set -e', script)

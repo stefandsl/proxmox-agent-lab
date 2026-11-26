@@ -15,6 +15,7 @@ It installs and talks to the third-party components below. Their licenses stay w
 | Docker Engine, Compose plugin, containerd | from Docker's apt repository | Apache-2.0 | Container engine inside the application VM. | No |
 | aiohttp and its dependencies | pinned in `guest/gateway/requirements.lock` | Apache-2.0 (aiohttp), see each package | Web framework of the lab console. Installed in the gateway image. | No |
 | Python base image | `python:3.12-slim` by digest | PSF and Debian | Base of the gateway image. | No |
+| [agent-desktop](https://github.com/vercel-labs/agent-desktop) (Vercel Labs) | 1.3.1 | Apache-2.0 | Accessibility-tree computer use inside computer VMs, run by the lab's guest agent. Installed into templates by the operator from the official release archive; the installers check its SHA-256. | No |
 
 ## AGPL-3.0 note for Screenbox
 

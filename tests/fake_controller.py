@@ -7,6 +7,7 @@ is set, else by echoing them.
 
 import asyncio
 import hashlib
+import json
 import hmac
 import secrets
 import time
@@ -35,6 +36,7 @@ class FakeController:
         self.rfb_port = None
         self.fail_next_create = ""
         self.next_vmid = 9300
+        self.guests = {}  # computer id -> the guest record {"token", "url"} the controller received
 
     # ---- signature, written independently of palgw.controller.sign ----------------------------------
     def verify(self, request, body):
@@ -115,6 +117,8 @@ def create_app(secret):
         if used["memory_mb"] + kind["memory_mb"] > fake.limits["memory_mb"] or used["computers"] + 1 > fake.limits["computers"]:
             return web.json_response({"error": "Quota del lab superata: RAM insufficiente."}, status=409)
         vmid, fake.next_vmid = fake.next_vmid, fake.next_vmid + 1
+        if body.get("guest") is not None:
+            fake.guests[body["id"]] = body["guest"]
         error, fake.fail_next_create = fake.fail_next_create, ""
 
         def made():
@@ -138,6 +142,10 @@ def create_app(secret):
             computer["status"] = "running" if name == "start" else "stopped"
             return web.json_response({"ok": True})
         if name == "reset":
+            raw = await request.read()  # already read by the signature middleware: read() returns the cached body
+            body = json.loads(raw) if raw else {}
+            if isinstance(body, dict) and body.get("guest") is not None:
+                fake.guests[computer["id"]] = body["guest"]
             return web.json_response({"job": fake.start_job([None, None, None, lambda: computer.update(status="running")])}, status=202)
         if name == "vnc":
             session = secrets.token_hex(8)

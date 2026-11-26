@@ -80,6 +80,16 @@ def _box_filter(width, height, rgb, out_w, out_h):
     return out_w, out_h, bytes(out)
 
 
+def resize_rgb(width, height, rgb, out_w, out_h):
+    """Downscale an RGB24 buffer to exactly (out_w, out_h), each at most the source size, by box averaging."""
+    _validate_rgb(width, height, rgb)
+    if not (1 <= out_w <= width and 1 <= out_h <= height):
+        raise ValueError("target size must be between 1 and the source size")
+    if (out_w, out_h) == (width, height):
+        return width, height, bytes(rgb)
+    return _box_filter(width, height, rgb, out_w, out_h)
+
+
 def downscale_rgb(width, height, rgb, factor):
     """Downscale an RGB24 buffer by an integer factor >= 1 using a box filter."""
     _validate_rgb(width, height, rgb)

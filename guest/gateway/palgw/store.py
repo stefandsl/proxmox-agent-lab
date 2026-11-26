@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS computer (
   id TEXT PRIMARY KEY, type TEXT NOT NULL, label TEXT NOT NULL DEFAULT '',
   key_hash TEXT, key_created REAL, created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS fleet_key (
+  id TEXT PRIMARY KEY, label TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE,
+  created REAL NOT NULL, last_used REAL, revoked REAL
+);
 CREATE TABLE IF NOT EXISTS export (
   name TEXT PRIMARY KEY, desktop_id TEXT NOT NULL, created REAL NOT NULL, bytes INTEGER NOT NULL, note TEXT NOT NULL DEFAULT ''
 );
@@ -59,10 +63,18 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(SCHEMA)
+        self._migrate()
         try:
             os.chmod(path, 0o600)
         except OSError:
             pass
+
+    def _migrate(self):
+        """Columns added after 0.1.5. An existing database gets them once; new ones have them already."""
+        have = {r["name"] for r in self._conn.execute("PRAGMA table_info(computer)").fetchall()}
+        for column in ("owner_key TEXT", "guest_hash TEXT"):
+            if column.split()[0] not in have:
+                self._conn.execute("ALTER TABLE computer ADD COLUMN %s" % column)
 
     def _x(self, sql, args=()):
         with self._lock:
@@ -153,9 +165,24 @@ class Store:
         rows = self._x("SELECT * FROM computer WHERE id=?", (computer_id,))
         return dict(rows[0]) if rows else None
 
-    def add_computer(self, computer_id, type_id, label=""):
+    def add_computer(self, computer_id, type_id, label="", owner_key=None):
         if self.computer(computer_id) is None:
-            self._x("INSERT INTO computer(id, type, label, created) VALUES(?,?,?,?)", (computer_id, type_id, label or "", time.time()))
+            self._x("INSERT INTO computer(id, type, label, created, owner_key) VALUES(?,?,?,?,?)",
+                    (computer_id, type_id, label or "", time.time(), owner_key))
+
+    @staticmethod
+    def new_guest_token():
+        """A token for the guest agent of one computer. It travels to the VM in its SMBIOS serial number."""
+        return "pg_" + secrets.token_urlsafe(32)
+
+    def set_guest_token(self, computer_id, token):
+        self._x("UPDATE computer SET guest_hash=? WHERE id=?", (sha256(token), computer_id))
+
+    def computer_for_guest_token(self, token):
+        if not token or not token.startswith("pg_"):
+            return None
+        rows = self._x("SELECT id FROM computer WHERE guest_hash=?", (sha256(token),))
+        return rows[0]["id"] if rows else None
 
     def new_computer_key(self, computer_id):
         """Create the agent key of a computer. Only its hash is kept. The old key stops working at once."""
@@ -169,6 +196,35 @@ class Store:
     def computer_for_key(self, key):
         rows = self._x("SELECT id FROM computer WHERE key_hash=?", (sha256(key),))
         return rows[0]["id"] if rows else None
+
+    # ---- fleet keys (docs/PLAN-AGENT-API.md 2.2) ------------------------------
+    def new_fleet_key(self, label):
+        """Create a fleet key. Returns (id, key); only the hash of the key is kept."""
+        key_id = secrets.token_hex(6)
+        key = "palf_" + secrets.token_urlsafe(32)
+        self._x("INSERT INTO fleet_key(id, label, key_hash, created) VALUES(?,?,?,?)", (key_id, label, sha256(key), time.time()))
+        return key_id, key
+
+    def fleet_keys(self):
+        rows = self._x("SELECT id, label, created, last_used, revoked FROM fleet_key ORDER BY created")
+        counts = {r["owner_key"]: r["n"] for r in self._x("SELECT owner_key, COUNT(*) AS n FROM computer GROUP BY owner_key")}
+        return [dict(r, computers=counts.get(r["id"], 0)) for r in rows]
+
+    def fleet_key_for(self, key):
+        """The active key record for a presented key, or None. Marks it used (at most once a minute)."""
+        if not key or not key.startswith("palf_"):
+            return None
+        rows = self._x("SELECT * FROM fleet_key WHERE key_hash=? AND revoked IS NULL", (sha256(key),))
+        if not rows:
+            return None
+        row = dict(rows[0])
+        now = time.time()
+        if not row["last_used"] or now - row["last_used"] > 60:
+            self._x("UPDATE fleet_key SET last_used=? WHERE id=?", (now, row["id"]))
+        return row
+
+    def revoke_fleet_key(self, key_id):
+        self._x("UPDATE fleet_key SET revoked=? WHERE id=? AND revoked IS NULL", (time.time(), key_id))
 
     # ---- exports and audit --------------------------------------------------
     def add_export(self, name, desktop_id, size, note=""):

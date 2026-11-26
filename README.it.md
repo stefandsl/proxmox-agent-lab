@@ -290,8 +290,59 @@ iOS non è disponibile: nessun emulatore esegue iOS su questo hardware.
 - **Nuovo computer**: scegliere il tipo. Una scheda grigia dice perché non è disponibile (template mancante, quota piena).
 - **Apri**: schermo nel browser con mouse e tastiera. **Ctrl+Alt+Canc** è un pulsante in alto.
 - **Spegni** è uno spegnimento immediato. **Reset** ricrea la VM dal template: i dati della VM vanno persi.
-- **Accesso agente**: stessa configurazione MCP dei desktop. Strumenti dell'agente: `screenshot`, `click`, `move`, `drag`,
-  `scroll`, `type`, `key`, `wait`, `status`, `power`.
+- **Accesso agente**: stessa configurazione MCP dei desktop. Strumenti dell'agente:
+  - sempre: `screenshot`, `click`, `move`, `drag`, `scroll`, `type`, `key`, `wait`, `status`, `power`.
+    Lo screenshot è ridotto a massimo 1280x800 e tutte le coordinate si riferiscono a quell'immagine;
+  - quando l'**agente ospite** della VM è collegato (scheda: "Strumenti app attivi"): `desktop` (agent-desktop: legge
+    l'albero di accessibilità delle app e agisce sugli elementi) e `shell` (un comando come l'utente della VM).
+
+### Agente ospite nei template (facoltativo, consigliato)
+
+Con l'agente ospite l'agente AI usa le app per nome di pulsante o di campo, non solo per coordinate: è molto più affidabile.
+Si installa **una volta nel template**; ogni clone riceve da solo il suo token e l'indirizzo della console (nel numero
+di serie SMBIOS della VM). La VM non apre nessuna porta: è l'agente ospite che contatta la console sulla porta 8091.
+
+1. Scaricare agent-desktop 1.3.1 di Vercel dalla pagina
+   [releases](https://github.com/vercel-labs/agent-desktop/releases/tag/v1.3.1): per Windows
+   `agent-desktop-v1.3.1-x86_64-pc-windows-msvc.tar.gz`, per Linux `agent-desktop-v1.3.1-x86_64-unknown-linux-gnu.tar.gz`.
+   L'installatore controlla l'impronta SHA-256 e si rifiuta se non corrisponde.
+2. Copiare nella VM del template la cartella `guest-tools/windows` oppure `guest-tools/linux` di questo repository.
+3. Windows, PowerShell come amministratore:
+   `powershell -ExecutionPolicy Bypass -File install.ps1 -User <utente> -Archive <archivio>`
+   Linux (Ubuntu 24.04 o successivo), come root: `bash install.sh <utente> <archivio>`
+4. Accesso automatico dell'utente consigliato: l'agente ospite parte al login.
+5. Spegnere e convertire in template. Per le macchine create prima, fare **Reset** (ricevono un token nuovo).
+
+Senza agente ospite la VM funziona lo stesso: restano gli strumenti dello schermo.
+
+### Accesso per agenti e script (chiavi API)
+
+Nella sezione **Chiavi API** si crea una chiave per un agente o uno script. La chiave:
+
+- crea computer (fino alla quota del lab), li accende, spegne, ricrea ed elimina, e usa tutti i loro strumenti;
+- vede e tocca **solo i computer che ha creato**; i computer creati dalla dashboard le restano invisibili;
+- si mostra una sola volta e si revoca con un clic (smette subito di funzionare). Ogni sua azione va nel registro.
+
+Tre modi di usarla:
+
+| Modo | Indirizzo | Per chi |
+|---|---|---|
+| MCP | `/fleet/mcp`, intestazione `Authorization: Bearer <chiave>` | agenti AI (Claude, Codex, Gemini, ...) |
+| API | `/fleet/v1/...` | programmi |
+| CLI | `pal-lab.py` (link nella sezione Chiavi API) | persone al terminale |
+
+Esempio con la CLI (la chiave sta in un file privato, mai nella riga di comando):
+
+```bash
+PAL_LAB_URL=http://localhost:18080 python3 pal-lab.py --key-file ~/.pal-lab-key create win-2 --type windows
+PAL_LAB_URL=http://localhost:18080 python3 pal-lab.py --key-file ~/.pal-lab-key app win-2 snapshot --app Notepad -i --compact
+```
+
+### Indirizzi di rete dei computer (facoltativo)
+
+Con `ip_range = ["10.77.0.100", "10.77.0.199"]` nella sezione `[computers]` il controller dà a ogni computer un
+indirizzo libero di quell'intervallo con cloud-init (Linux: cloud-init, Windows: cloudbase-init nel template). Senza
+`ip_range` è il template a configurare la rete.
 
 ## 12. Profili facoltativi
 

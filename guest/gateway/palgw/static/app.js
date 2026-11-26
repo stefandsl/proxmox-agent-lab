@@ -133,6 +133,9 @@
       c.has_agent_key ? el("span", { class: "tag", text: "Agente dedicato" }) : el("span", { class: "tag warn", text: "Nessuna chiave agente" }),
       sizes.length ? el("span", { class: "tag", text: sizes.join(" · ") }) : null,
       c.known ? null : el("span", { class: "tag warn", text: "Non registrato nella dashboard" }),
+      running ? (c.app_tools
+        ? el("span", { class: "tag ok", text: "Strumenti app attivi", title: "Agente ospite collegato" + (c.guest && c.guest.agent_desktop ? " · " + c.guest.agent_desktop : "") })
+        : el("span", { class: "tag", text: "Solo schermo", title: "L'agente ospite non è collegato: funzionano screenshot, mouse e tastiera" })) : null,
     ]);
     const life = state.overview.computers.lifecycle || {};
     const actions = el("div", { class: "actions" }, [
@@ -264,10 +267,37 @@
     legend.replaceChildren.apply(legend, entries);
   }
 
+  async function refreshKeys() {
+    const section = $("keys-section");
+    const machines = state.overview && state.overview.computers;
+    section.hidden = !(machines && machines.enabled);
+    if (section.hidden) return;
+    let keys = [];
+    try { keys = (await api("GET", "/lab/api/fleet-keys")).keys; } catch (err) { return; }
+    const body = $("fleet-keys");
+    body.replaceChildren.apply(body, keys.length ? keys.map(function (k) {
+      return el("tr", { class: k.revoked ? "muted" : "" }, [
+        el("td", { text: k.label }),
+        el("td", { text: formatDate(k.created) }),
+        el("td", { text: k.revoked ? "Revocata " + formatDate(k.revoked) : (k.last_used ? formatDate(k.last_used) : "Mai") }),
+        el("td", { text: String(k.computers) }),
+        el("td", { class: "right" }, [k.revoked ? null : el("button", { type: "button", class: "quiet danger", text: "Revoca",
+          onclick: function () { revokeKey(k); } })]),
+      ]);
+    }) : [el("tr", {}, [el("td", { colspan: "5", class: "muted", text: "Nessuna chiave. Le chiavi servono solo ad agenti e script." })])]);
+  }
+
+  async function revokeKey(k) {
+    if (!window.confirm("Revocare la chiave \"" + k.label + "\"? Smette subito di funzionare. I suoi computer restano e si gestiscono dalla dashboard.")) return;
+    try { await api("POST", "/lab/api/fleet-keys/" + k.id + "/revoke", {}); } catch (err) { window.alert(err.message); }
+    await refreshKeys();
+  }
+
   async function refresh() {
     try {
       state.overview = await api("GET", "/lab/api/overview");
       render();
+      if (!state.keysLoaded) { state.keysLoaded = true; refreshKeys(); }
     } catch (err) {
       if (err.data && err.data.must_change) return;
       const error = $("backend-error");
@@ -499,6 +529,47 @@
     $("dlg-password").showModal();
     $("password-current").focus();
   }
+  $("open-key-create").addEventListener("click", function () {
+    $("fleet-fields").hidden = false;
+    $("fleet-secret").hidden = true;
+    $("fleet-error").textContent = "";
+    $("fleet-label").value = "";
+    $("fleet-submit").hidden = false;
+    $("fleet-cancel").textContent = "Annulla";
+    $("dlg-fleet").showModal();
+    $("fleet-label").focus();
+  });
+  $("fleet-cancel").addEventListener("click", function () {
+    $("dlg-fleet").close();
+    $("fleet-value").textContent = ""; $("fleet-config").textContent = ""; $("fleet-cli").textContent = "";
+    refreshKeys();
+  });
+  $("fleet-form").addEventListener("submit", async function (event) {
+    event.preventDefault();
+    const label = $("fleet-label").value.trim();
+    if (!label) { $("fleet-error").textContent = "Dare un nome alla chiave."; return; }
+    let data;
+    try { data = await api("POST", "/lab/api/fleet-keys", { label: label }); }
+    catch (err) { $("fleet-error").textContent = err.message; return; }
+    const origin = window.location.origin;
+    $("fleet-fields").hidden = true;
+    $("fleet-secret").hidden = false;
+    $("fleet-value").textContent = data.key;
+    $("fleet-config").textContent = JSON.stringify({ mcpServers: { "lab-fleet": { url: origin + "/fleet/mcp", headers: { Authorization: "Bearer " + data.key } } } }, null, 2);
+    // The key goes into a private file, never on the command line (it would stay in the shell history).
+    $("fleet-cli").textContent = "# 1. salvare la chiave qui sopra nel file ~/.pal-lab-key (chmod 600)\n"
+      + "# 2. scaricare pal-lab.py dal link in alto, poi:\n"
+      + "PAL_LAB_URL=" + origin + " python3 pal-lab.py --key-file ~/.pal-lab-key types";
+    $("fleet-submit").hidden = true;
+    $("fleet-cancel").textContent = "Chiudi";
+  });
+  $("fleet-copy").addEventListener("click", async function () {
+    const button = this;
+    try { await navigator.clipboard.writeText($("fleet-value").textContent); button.textContent = "Copiata"; }
+    catch (err) { button.textContent = "Copia non riuscita: selezionare il testo a mano"; }
+    setTimeout(function () { button.textContent = "Copia la chiave"; }, 2500);
+  });
+
   $("open-password").addEventListener("click", function () { openPassword(false); });
   $("password-cancel").addEventListener("click", function () { $("dlg-password").close(); });
   $("dlg-password").addEventListener("cancel", function (event) { if (!$("password-forced").hidden) event.preventDefault(); });

@@ -50,6 +50,23 @@
       </div></div>
     </section>
 
+    <section aria-labelledby="keys-title" id="keys-section" hidden>
+      <div class="section-head">
+        <div>
+          <h2 id="keys-title">Chiavi API</h2>
+          <p class="muted small">Per agenti e script: creano e usano computer tramite MCP (<code>/fleet/mcp</code>), API
+            (<code>/fleet/v1</code>) o il programma <a href="/lab/static/pal-lab.py" download>pal-lab</a>. Ogni chiave vede solo i computer che ha creato.</p>
+        </div>
+        <button id="open-key-create" type="button">Nuova chiave</button>
+      </div>
+      <div class="panel"><div class="table-wrap">
+        <table>
+          <thead><tr><th>Nome</th><th>Creata</th><th>Ultimo uso</th><th>Computer</th><th class="right">Azioni</th></tr></thead>
+          <tbody id="fleet-keys"></tbody>
+        </table>
+      </div></div>
+    </section>
+
     <section aria-labelledby="exports-title">
       <div class="section-head">
         <div>
@@ -122,6 +139,34 @@
       <button type="button" id="key-rotate" class="danger">Genera una nuova chiave</button>
       <button type="button" id="key-close" class="primary">Chiudi</button>
     </div>
+  </dialog>
+
+  <dialog id="dlg-fleet" aria-labelledby="fleet-title">
+    <form method="dialog" id="fleet-form" novalidate>
+      <div class="dialog-body">
+        <h2 id="fleet-title">Nuova chiave API</h2>
+        <div id="fleet-fields">
+          <label>Nome <span class="hint">Chi la userà, per esempio "agente ricerca". Compare nel registro delle azioni.</span>
+            <input type="text" id="fleet-label" maxlength="60" autocomplete="off" required>
+          </label>
+        </div>
+        <div class="secret" id="fleet-secret" hidden>
+          <strong>Chiave (mostrata una sola volta)</strong>
+          <pre id="fleet-value"></pre>
+          <button type="button" id="fleet-copy">Copia la chiave</button>
+          <strong>Configurazione MCP</strong>
+          <pre id="fleet-config"></pre>
+          <strong>Da terminale</strong>
+          <pre id="fleet-cli"></pre>
+        </div>
+        <p class="muted small">La chiave può creare computer fino alla quota del lab e usare solo quelli che ha creato. Si può revocare in ogni momento.</p>
+        <div class="field-error" id="fleet-error" role="alert"></div>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" id="fleet-cancel">Annulla</button>
+        <button type="submit" class="primary" id="fleet-submit">Crea</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="dlg-confirm" aria-labelledby="confirm-title">

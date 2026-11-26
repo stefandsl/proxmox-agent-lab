@@ -8,6 +8,7 @@
 #   3. A desktop cannot open a connection to the backend, the dashboard, the Docker API proxy or this VM.
 #   4. A desktop cannot reach the lab network, the Proxmox node or any private range.
 #   5. Backend and dashboard can reach the desktops (control, screen stream).
+#   6. Only the lab network reaches the guest channel port (agents in the computer VMs); desktops do not.
 #
 # Desktop containers sit on two bridges: docker0 (their default route) and pal-desk.
 # The three chains are replaced in one transaction: there is no moment without rules.
@@ -26,7 +27,7 @@ PRIVATE_NETS="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/
 ipt() { iptables -w 10 "$@"; }
 
 if [ "${1:-}" = "--show" ]; then
-  for chain in PAL-FWD PAL-CONSOLE PAL-IN; do ipt -S "$chain" 2>/dev/null || echo "# chain $chain missing"; done
+  for chain in PAL-FWD PAL-CONSOLE PAL-GUEST PAL-IN; do ipt -S "$chain" 2>/dev/null || echo "# chain $chain missing"; done
   exit 0
 fi
 
@@ -43,6 +44,7 @@ trap 'rm -f "$RULES"' EXIT
   echo ":PAL-FWD - [0:0]"
   echo ":PAL-CONSOLE - [0:0]"
   echo ":PAL-IN - [0:0]"
+  echo ":PAL-GUEST - [0:0]"
 
   # ---- 1. console exposure
   IFS=',' read -r -a SOURCES <<<"${PAL_CONSOLE_ALLOWED_SOURCES}"
@@ -51,6 +53,11 @@ trap 'rm -f "$RULES"' EXIT
   done
   echo "-A PAL-CONSOLE -j DROP"
   echo "-A PAL-FWD -p tcp -m conntrack --ctstate NEW --ctorigdst $PAL_CONSOLE_BIND --ctorigdstport $PAL_CONSOLE_PORT -j PAL-CONSOLE"
+
+  # ---- 6. guest channel: the lab network only (the computer VMs), never a desktop container
+  echo "-A PAL-GUEST -s $PAL_LAB_CIDR -j RETURN"
+  echo "-A PAL-GUEST -j DROP"
+  echo "-A PAL-FWD -p tcp -m conntrack --ctstate NEW --ctorigdst $PAL_CONSOLE_BIND --ctorigdstport ${PAL_GUEST_PORT:-8091} -j PAL-GUEST"
 
   # ---- 5. control plane to desktops, and the replies
   for ip in "$MCP_IP" "$DASH_IP"; do

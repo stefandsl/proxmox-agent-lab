@@ -17,6 +17,7 @@ import time
 import uuid
 
 from .errors import ProvisionFailed
+from .computers import GUEST_PORT
 from .state import owned_state, unlink_owned, write_owned, write_private
 
 SNIPPET_CAPABLE = ("dir", "nfs", "cifs", "cephfs", "glusterfs", "btrfs")
@@ -113,7 +114,16 @@ rule filter FORWARD -i "$UP" -o "$BR" -m conntrack --ctstate NEW -j DROP
 for dst in %(private)s; do
   rule filter FORWARD -i "$BR" -d "$dst" -j REJECT
 done
-""" % {"deployment": inv["deployment"], "bridge": net["bridge"], "uplink": net["uplink"], "cidr": net["cidr"], "private": " ".join(PRIVATE_NETS)}
+""" % {"deployment": inv["deployment"], "bridge": net["bridge"], "uplink": net["uplink"], "cidr": net["cidr"], "private": " ".join(PRIVATE_NETS)} + _guest_rule(inv)
+
+
+def _guest_rule(inv):
+    """With computers on demand, the VMs on the lab bridge reach the console's guest channel on the app VM.
+    Inserted last, so it sits above the REJECT rules (they matter only where bridged traffic passes iptables)."""
+    if not inv.get("computers"):
+        return ""
+    return ('# Computers on demand: the guest agents reach the guest channel of the app VM, and nothing else of it.\n'
+            'rule filter FORWARD -i "$BR" -o "$BR" -d %s -p tcp --dport %d -j ACCEPT\n' % (inv["vms"][0]["ip"], GUEST_PORT))
 
 
 def bridge_findings(inv, facts):

@@ -4,6 +4,7 @@ Exposes the /v1 JSON + WebSocket API of plan 2.1 on a ThreadingHTTPServer
 using only the Python standard library.
 """
 
+import base64
 import http.server
 import ipaddress
 import json
@@ -253,9 +254,26 @@ def load_config(path):
         },
         "secret_file": secret_file,
         "version": version,
+        "network": _network_config(raw.get("network")),
         "_secret": secret,
         "_token_secret": token_secret,
     }
+
+
+def _network_config(raw):
+    """Optional {"ip_range": [first, last], "gateway", "prefix", "dns": [...]} for addresses of the computers."""
+    if raw is None:
+        return None
+    try:
+        first, last = (ipaddress.ip_address(a) for a in raw["ip_range"])
+        gateway = ipaddress.ip_address(raw["gateway"])
+        prefix = int(raw["prefix"])
+        dns = [str(ipaddress.ip_address(d)) for d in raw.get("dns", [])]
+    except (KeyError, TypeError, ValueError):
+        raise ConfigError("Blocco network non valido: servono ip_range, gateway, prefix e dns.") from None
+    if first.version != 4 or int(first) > int(last) or not 8 <= prefix <= 30:
+        raise ConfigError("Blocco network non valido: intervallo o prefisso fuori dai limiti.")
+    return {"ip_range": [str(first), str(last)], "gateway": str(gateway), "prefix": prefix, "dns": dns}
 
 
 def _parse_tags(raw):
@@ -279,7 +297,57 @@ def _parse_description(text):
             meta["type"] = line[len("pal-type "):].strip()
         elif line.startswith("pal-created "):
             meta["created"] = line[len("pal-created "):].strip()
+        elif line.startswith("pal-ip "):
+            meta["ip"] = line[len("pal-ip "):].strip()
     return meta
+
+
+# ------------------------------------------------------------------ guest identity and addresses
+GUEST_TOKEN_RE = re.compile(r"^pg_[A-Za-z0-9_-]{20,100}$")
+GUEST_URL_RE = re.compile(r"^https?://[A-Za-z0-9.\-]+(:[0-9]{1,5})?$")
+SMBIOS_TEXT_FIELDS = ("manufacturer", "product", "version", "serial", "sku", "family")
+
+
+def check_guest(guest):
+    """The guest record the console sends ({"token", "url"}), validated, or None."""
+    if guest is None:
+        return None
+    if (not isinstance(guest, dict) or set(guest) != {"token", "url"} or not isinstance(guest["token"], str)
+            or not isinstance(guest["url"], str) or not GUEST_TOKEN_RE.match(guest["token"]) or not GUEST_URL_RE.match(guest["url"])):
+        raise ControllerError("Dati dell'agente ospite non validi.", 400)
+    return guest
+
+
+def smbios_with_guest(existing, guest):
+    """smbios1 value with the guest token as serial and "pal-guest <url>" as family. Other fields, such as the UUID
+    that Proxmox gave the clone, are kept. Text fields are written in base64 form (base64=1), as Proxmox requires
+    for values that are not plain words."""
+    fields = []
+    encoded = False
+    for part in str(existing or "").split(","):
+        if "=" not in part:
+            continue
+        key, value = part.split("=", 1)
+        key = key.strip()
+        if key == "base64":
+            encoded = value.strip() == "1"
+            continue
+        fields.append((key, value.strip()))
+    out = []
+    for key, value in fields:
+        if key in ("serial", "family"):
+            continue
+        if key in SMBIOS_TEXT_FIELDS and not encoded:
+            value = base64.b64encode(value.encode("utf-8")).decode("ascii")
+        out.append("%s=%s" % (key, value))
+    out.append("serial=%s" % base64.b64encode(guest["token"].encode("ascii")).decode("ascii"))
+    out.append("family=%s" % base64.b64encode(("pal-guest " + guest["url"]).encode("ascii")).decode("ascii"))
+    out.append("base64=1")
+    return ",".join(out)
+
+
+def has_cloudinit_drive(cfg):
+    return any(re.match(r"^(ide|sata|scsi)\d+$", key) and "cloudinit" in str(value) for key, value in cfg.items())
 
 
 def _net_bridge(value):
@@ -337,6 +405,9 @@ class Controller:
         self.vmid_min, self.vmid_max = config["vmid_range"]
         self.quota_limits = dict(config["quota"])
         self.reserve_memory_mb = int(config["reserve_memory_mb"])
+        # Optional addresses for the computers (docs/PLAN-AGENT-API.md 2.5); None = templates bring their own network.
+        self.network = config.get("network")
+        self.ip_range = self.network["ip_range"] if self.network else None
         self.types = list(config["types"])
         self.types_by_id = {t["id"]: t for t in self.types}
         self.version = config["version"]
@@ -380,13 +451,30 @@ class Controller:
     def _vm_in_range(self, vmid):
         return self.vmid_min <= int(vmid) <= self.vmid_max
 
-    def _build_description(self, computer_id, type_id, created):
-        return "\n".join([
+    def _build_description(self, computer_id, type_id, created, ip=None):
+        lines = [
             "pal-deployment-id %s" % self.deployment_id,
             "pal-computer %s" % computer_id,
             "pal-type %s" % type_id,
             "pal-created %s" % created,
-        ])
+        ]
+        if ip:
+            lines.append("pal-ip %s" % ip)
+        return "\n".join(lines)
+
+    def _pick_ip(self, computers, preferred=None):
+        """A free address of the configured range, or None when the templates bring their own network."""
+        if not self.ip_range:
+            return None
+        first, last = (int(ipaddress.ip_address(a)) for a in self.ip_range)
+        used = {c.get("ip") for c in computers if c.get("ip")}
+        if preferred and preferred not in used and first <= int(ipaddress.ip_address(preferred)) <= last:
+            return preferred
+        for value in range(first, last + 1):
+            address = str(ipaddress.ip_address(value))
+            if address not in used:
+                return address
+        raise ControllerError("Nessun indirizzo libero nell'intervallo dei computer (%s - %s)." % tuple(self.ip_range))
 
     # -------------------------------------------------------------- ownership
     def _resource_owned_candidate(self, res):
@@ -456,6 +544,7 @@ class Controller:
             "memory_mb": memory_mb,
             "disk_gb": disk_gb,
             "created": meta.get("created", ""),
+            "ip": meta.get("ip", ""),
         }
 
     def list_computers(self, resources=None):
@@ -627,13 +716,13 @@ class Controller:
         upid = self.pve.delete_vm(self.node, vmid)
         self.pve.wait_task(self.node, upid)
 
-    def _clone_configure_start(self, computer_id, type_def, preferred_vmid, stage_cb, stage_offset):
+    def _clone_configure_start(self, computer_id, type_def, preferred_vmid, stage_cb, stage_offset, guest=None, ip=None):
         stage_cb(stage_offset)
         resources = self.pve.cluster_resources("vm")
         vmid = self._pick_vmid(resources, preferred_vmid=preferred_vmid)
         vm_name = self._vm_name(computer_id)
         created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        description = self._build_description(computer_id, type_def["id"], created)
+        description = self._build_description(computer_id, type_def["id"], created, ip)
         tags = "%s;%s" % (self.deployment_tag, COMPUTER_TAG)
 
         upid = self.pve.clone_vm(
@@ -648,6 +737,17 @@ class Controller:
         )
         self.pve.wait_task(self.node, upid)
 
+        extra = {}
+        if guest is not None or ip:
+            cloned = self.pve.get_vm_config(self.node, vmid)
+            if guest is not None:
+                extra["smbios1"] = smbios_with_guest(cloned.get("smbios1"), guest)
+            if ip:
+                network = self.network
+                extra["ipconfig0"] = "ip=%s/%d,gw=%s" % (ip, network["prefix"], network["gateway"])
+                extra["nameserver"] = " ".join(network["dns"])
+                if not has_cloudinit_drive(cloned):
+                    extra["ide2"] = "%s:cloudinit" % self.storage
         self.pve.set_vm_config(
             self.node,
             vmid,
@@ -656,6 +756,7 @@ class Controller:
             description=description,
             cores=type_def["cores"],
             memory=type_def["memory_mb"],
+            **extra,
         )
 
         stage_cb(stage_offset + 1)
@@ -764,7 +865,8 @@ class Controller:
             alive[0].join(timeout=min(0.2, remaining))
 
     # ------------------------------------------------------------ API actions
-    def start_create(self, computer_id, type_id):
+    def start_create(self, computer_id, type_id, guest=None):
+        guest = check_guest(guest)
         if not isinstance(computer_id, str) or not COMPUTER_ID_RE.match(computer_id):
             raise ControllerError("Identificativo computer non valido (ammessi a-z, 0-9 e '-', max 31 caratteri).", 400)
         if not isinstance(type_id, str) or type_id not in self.types_by_id:
@@ -788,7 +890,8 @@ class Controller:
             # Confirm at least one free VMID exists before advancing to clone stage.
             self._pick_vmid(resources)
 
-            return self._clone_configure_start(computer_id, type_def, None, stage, stage_offset=1)
+            ip = self._pick_ip(computers)
+            return self._clone_configure_start(computer_id, type_def, None, stage, stage_offset=1, guest=guest, ip=ip)
 
         return self._start_job("create", computer_id, CREATE_STAGES, work, hold_create_lock=True)
 
@@ -807,7 +910,8 @@ class Controller:
 
         return self._start_job("destroy", computer_id, DESTROY_STAGES, work, hold_create_lock=False)
 
-    def start_reset(self, computer_id):
+    def start_reset(self, computer_id, guest=None):
+        guest = check_guest(guest)
         if not COMPUTER_ID_RE.match(computer_id):
             raise ControllerError("Identificativo computer non valido.", 400)
         comp = self.find_computer(computer_id)
@@ -823,6 +927,7 @@ class Controller:
             if current is None:
                 raise ControllerError("Computer '%s' non trovato." % computer_id, 404)
             old_vmid = current["vmid"]
+            old_ip = current.get("ip") or None
             type_def = self.types_by_id.get(current["type"])
             if type_def is None:
                 raise ControllerError("Tipo di computer '%s' non presente nel catalogo." % current["type"])
@@ -844,7 +949,9 @@ class Controller:
                     % (type_def["memory_mb"], max(0, usable_node_mb))
                 )
 
-            return self._clone_configure_start(computer_id, type_def, old_vmid, stage, stage_offset=2)
+            others = [c for c in self.list_computers() if c["id"] != computer_id]
+            ip = self._pick_ip(others, preferred=old_ip)
+            return self._clone_configure_start(computer_id, type_def, old_vmid, stage, stage_offset=2, guest=guest, ip=ip)
 
         return self._start_job("reset", computer_id, RESET_STAGES, work, hold_create_lock=True)
 
@@ -1072,7 +1179,7 @@ def _make_handler(controller):
                         raise ControllerError("Corpo JSON non valido.", 400) from None
                     if not isinstance(payload, dict):
                         raise ControllerError("Corpo JSON non valido.", 400)
-                    job_id = controller.start_create(payload.get("id"), payload.get("type"))
+                    job_id = controller.start_create(payload.get("id"), payload.get("type"), payload.get("guest"))
                     self._send_json(202, {"job": job_id})
                     return
                 match = COMP_ACTION_RE.match(path_only)
@@ -1082,7 +1189,13 @@ def _make_handler(controller):
                         self._send_json(200, controller.power_action(cid, action))
                         return
                     if action == "reset":
-                        job_id = controller.start_reset(cid)
+                        try:
+                            reset_body = json.loads(body.decode("utf-8")) if body else {}
+                        except (UnicodeDecodeError, ValueError):
+                            raise ControllerError("Corpo JSON non valido.", 400) from None
+                        if not isinstance(reset_body, dict):
+                            raise ControllerError("Corpo JSON non valido.", 400)
+                        job_id = controller.start_reset(cid, reset_body.get("guest"))
                         self._send_json(202, {"job": job_id})
                         return
                     if action == "vnc":

@@ -1,5 +1,6 @@
 """Tests for DES, PNG encoding, RFB client, and VM agent MCP handler. Evidence level: PASS (fixture)."""
 
+import asyncio
 import base64
 import json
 import os
@@ -335,6 +336,30 @@ class TestVmAgentMcp(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("desktop_id", props)
             self.assertFalse(tool["inputSchema"].get("additionalProperties", True))
 
+    async def test_large_screen_is_shown_in_a_frame_and_points_map_back(self):
+        server, agent, _ = await self._make_agent(width=2560, height=1600)
+        st, resp = await agent.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                       "params": {"name": "screenshot", "arguments": {}}})
+        dims = json.loads(resp["result"]["content"][1]["text"])
+        self.assertEqual(dims, {"width": 1280, "height": 800, "screen_width": 2560, "screen_height": 1600})
+        w, h, _ = decode_png_rgb(base64.b64decode(resp["result"]["content"][0]["data"]))
+        self.assertEqual((w, h), (1280, 800))
+        for name, args in (("click", {"x": 640, "y": 400}), ("move", {"x": 1279, "y": 799}), ("click", {"x": 0, "y": 0})):
+            st, resp = await agent.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": args}})
+            self.assertFalse(resp["result"].get("isError"), resp)
+        await asyncio.sleep(0.2)
+        points = [(x, y) for x, y, _ in server.pointer_events]
+        self.assertIn((1281, 801), points, "frame point (640, 400) is the centre of screen pixels 1280-1281")
+        self.assertIn((2559, 1599), points, "the last frame pixel maps to the last screen pixel")
+        self.assertIn((1, 1), points)
+
+    def test_frame_size_rules(self):
+        self.assertEqual(vmagent.frame_size(1920, 1080), (1280, 720))
+        self.assertEqual(vmagent.frame_size(1024, 768), (1024, 768), "never scaled up")
+        self.assertEqual(vmagent.frame_size(1280, 1024), (1000, 800))
+        self.assertEqual(vmagent.to_screen(0, 0, 1920, 1080), (0, 0))
+        self.assertEqual(vmagent.to_screen(1279, 719, 1920, 1080), (1919, 1079))
+
     async def test_all_ten_tools_end_to_end(self):
         server, agent, power_calls = await self._make_agent(width=16, height=12)
 
@@ -346,7 +371,7 @@ class TestVmAgentMcp(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(resp["result"].get("isError"), "unexpected tool error for %s: %r" % (name, resp))
             return resp["result"]
 
-        # 1. screenshot full & scaled
+        # 1. screenshot: a screen smaller than the frame limit is the frame itself
         res = await call(1, "screenshot")
         self.assertEqual(res["content"][0]["type"], "image")
         self.assertEqual(res["content"][0]["mimeType"], "image/png")
@@ -354,13 +379,7 @@ class TestVmAgentMcp(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((w, h), (16, 12))
         self.assertEqual(pixels, fake_rfb.make_pattern(16, 12))
         dims = json.loads(res["content"][1]["text"])
-        self.assertEqual(dims, {"width": 16, "height": 12})
-
-        res_half = await call(2, "screenshot", {"scale": 0.5})
-        w2, h2, pixels2 = decode_png_rgb(base64.b64decode(res_half["content"][0]["data"]))
-        self.assertEqual((w2, h2), (8, 6))
-        self.assertEqual(pixels2, png.downscale_rgb(16, 12, fake_rfb.make_pattern(16, 12), 2)[2])
-        self.assertEqual(json.loads(res_half["content"][1]["text"]), {"width": 8, "height": 6})
+        self.assertEqual(dims, {"width": 16, "height": 12, "screen_width": 16, "screen_height": 12})
 
         # 2-7. pointer and keyboard tools (reusing the same RFB connection)
         await call(3, "move", {"x": 4, "y": 5})
@@ -435,9 +454,7 @@ class TestVmAgentMcp(unittest.IsolatedAsyncioTestCase):
             ("wait", {"seconds": -1}),
             ("wait", {"seconds": True}),
             ("wait", {"seconds": float("nan")}),
-            ("screenshot", {"scale": 0}),
-            ("screenshot", {"scale": 1.5}),
-            ("screenshot", {"scale": True}),
+            ("screenshot", {"scale": 0.5}),
             ("status", {"extra": 1}),
             ("power", {"action": "destroy"}),
             ("power", {"action": "reset"}),

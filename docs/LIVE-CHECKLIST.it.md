@@ -75,6 +75,12 @@ Queste parti sono scritte e provate solo su simulatore o backend finto. Vanno os
    - Con la chiave agente: `screenshot`, `click`, `type` funzionano; un `computer_id` aggiunto viene rifiutato.
    - **Elimina**: la VM sparisce. Una VM creata a mano nello stesso intervallo di VMID non viene toccata.
    - Annotare i nomi dei privilegi che l'installer ha scartato (PVE 9 ne ha rinominati alcuni).
+9. Agente ospite e chiavi API (solo con un template che ha l'agente ospite, `docs/PLAN-AGENT-API.md`):
+   - Nel clone: `Get-CimInstance Win32_BIOS` (Windows) o `cat /sys/class/dmi/id/product_family` (Linux) mostra i valori `pal-guest`.
+   - Dopo il login la scheda del computer dice "Strumenti app attivi" entro un minuto.
+   - Con la chiave agente: `desktop` `status`, poi `snapshot --app <app> -i`, poi `click` su un ref; `shell` `whoami`.
+   - Da un desktop leggero, `curl http://<VM app>:8091/guest/v1/poll` non risponde (porta chiusa ai desktop).
+   - Una chiave API crea un computer con `pal-lab.py create`; una seconda chiave non lo vede; dopo la revoca la prima riceve 401.
 
 Se una di queste fallisce: `diagnose`, correzione nel repository, nuovo rilascio con commit e digest nuovi, nuova installazione.
 

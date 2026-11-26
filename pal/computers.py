@@ -21,6 +21,8 @@ from .errors import NotReady, ProvisionFailed
 from .state import owned_state, unlink_owned, write_owned
 
 CONTROLLER_PORT = 8790
+# Guest channel of the console in the app VM (docs/PLAN-AGENT-API.md 2.3). The VMs on the lab network poll it.
+GUEST_PORT = 8091
 SYS_USER = "pal-ctl"
 TOKEN_NAME = "lab"
 COMPUTER_TAG = "pal-computer"
@@ -310,7 +312,17 @@ def controller_config(inv, manifest, release, runner, tls_sha256):
         },
         "secret_file": os.path.join(dep_etc, "secret"),
         "version": release,
+        "network": _controller_network(inv),
     }
+
+
+def _controller_network(inv):
+    """Network block of the controller config when the inventory gives computers an address range."""
+    rng = inv["computers"].get("ip_range")
+    if not rng:
+        return None
+    net = inv["network"]
+    return {"ip_range": list(rng), "gateway": net["gateway"], "prefix": net["net"].prefixlen, "dns": list(net["dns"])}
 
 
 # ------------------------------------------------------------------ helpers

@@ -90,6 +90,7 @@ node_disk_gb = 10
 # max_memory_mb = 32768
 # max_disk_gb = 400
 # reserve_memory_mb = 4096        # RAM lasciata libera al nodo, in aggiunta a [reserve]
+# ip_range = ["10.77.0.100", "10.77.0.199"]  # facoltativo: indirizzi dati con cloud-init ai computer
 #
 # [[computer_type]]
 # id = "windows"                  # lettere minuscole, cifre, trattini

@@ -16,6 +16,7 @@ from aiohttp import WSMsgType, web
 
 from . import policy
 from .controller import Controller, ControllerError
+from .guest import GuestHub
 from .png import downscale_rgb, encode_rgb
 from .rfb import RfbClient, RfbError
 from .vmagent import VmAgent
@@ -30,6 +31,12 @@ COMPUTER_LIFECYCLE = {
     "destroy": "Cancella la VM, il suo disco e la sua chiave agente.",
 }
 OS_LABEL = {"linux": "Linux", "windows": "Windows", "android": "Android", "macos": "macOS"}
+
+
+def _thumbnail(width, height, rgb, scale):
+    """Card thumbnail: the screen scaled down by an integer factor, as PNG. Runs in a worker thread."""
+    width, height, rgb = downscale_rgb(width, height, rgb, scale)
+    return encode_rgb(width, height, rgb)
 
 
 def json_error(status, message):
@@ -65,10 +72,22 @@ class WsTransport:
 
 
 class ComputerService:
-    def __init__(self, gateway, url, secret):
+    def __init__(self, gateway, url, secret, guest_url=""):
         self.g = gateway
         self.ctl = Controller(url, secret)
         self.shots = {}
+        self.hub = GuestHub(gateway.store)
+        # Where the guest agents in the VMs reach the console (its second listener). Empty = no guest channel.
+        self.guest_url = guest_url
+
+    def _new_guest(self, computer_id):
+        """A fresh guest token for a computer, recorded before the VM receives it. None without a guest channel."""
+        if not self.guest_url:
+            return None
+        token = self.g.store.new_guest_token()
+        self.g.store.set_guest_token(computer_id, token)
+        self.hub.forget(computer_id)
+        return {"token": token, "url": self.guest_url}
 
     @property
     def enabled(self):
@@ -101,6 +120,8 @@ class ComputerService:
                 "cores": vm.get("cores"), "memory_mb": vm.get("memory_mb"), "disk_gb": vm.get("disk_gb"),
                 "template_vmid": kind.get("template_vmid"), "has_agent_key": bool(row.get("key_hash")),
                 "known": bool(row), "created_at": vm.get("created") or row.get("created"),
+                "app_tools": self.hub.online(computer_id), "guest": self.hub.info.get(computer_id, {}),
+                "owner_key": row.get("owner_key"),
             })
         return {"enabled": True, "ok": True, "error": "", "catalog": catalog, "quota": quota, "items": items,
                 "lifecycle": COMPUTER_LIFECYCLE}
@@ -110,11 +131,12 @@ class ComputerService:
                  "has_agent_key": bool(r["key_hash"]), "known": True} for cid, r in self.g.store.computers().items()]
 
     # ------------------------------------------------------------------- jobs
-    def _job(self, kind, computer_id, stages, runner, actor):
-        """Same job record as the desktop jobs, so the dashboard shows both the same way."""
+    def _job(self, kind, computer_id, stages, runner, actor, owner=None):
+        """Same job record as the desktop jobs, so the dashboard shows both the same way.
+        owner: the fleet key id that started it (the fleet API shows a job only to its owner)."""
         job_id = secrets.token_hex(8)
         job = {"id": job_id, "kind": kind, "desktop": computer_id, "state": "running", "stage": 0, "stages": list(stages),
-               "error": "", "result": {}, "started": time.time()}
+               "error": "", "result": {}, "started": time.time(), "owner": owner}
         self.g.jobs[job_id] = job
 
         async def run():
@@ -145,32 +167,38 @@ class ComputerService:
                 return remote.get("result") or {}
             await asyncio.sleep(2)
 
-    def create(self, computer_id, type_id, label, actor):
+    def create(self, computer_id, type_id, label, actor, owner=None):
         async def runner(job):
-            controller_job = await self.ctl.create(computer_id, type_id)
-            self.g.store.add_computer(computer_id, type_id, label)
+            self.g.store.add_computer(computer_id, type_id, label, owner_key=owner)
+            try:
+                controller_job = await self.ctl.create(computer_id, type_id, guest=self._new_guest(computer_id))
+            except ControllerError:
+                self.g.store.remove_computer(computer_id)
+                raise
             result = await self._follow(job, controller_job, ["Chiave dell'agente"])
             job["stage"] = len(job["stages"]) - 1
             key = self.g.store.new_computer_key(computer_id)
             return {"agent_key": key, "vmid": result.get("vmid")}
         stages = ["Controllo capacità", "Clonazione del template", "Controllo della rete", "Accensione", "Chiave dell'agente"]
-        return self._job("create", computer_id, stages, runner, actor)
+        return self._job("create", computer_id, stages, runner, actor, owner)
 
-    def reset(self, computer_id, actor):
+    def reset(self, computer_id, actor, owner=None):
         async def runner(job):
-            answer = await self.ctl.action(computer_id, "reset")
+            answer = await self.ctl.action(computer_id, "reset", {"guest": self._new_guest(computer_id)})
             await self._follow(job, answer["job"])
             self.shots.pop(computer_id, None)
             return {}
-        return self._job("reset", computer_id, ["Cancellazione della VM", "Clonazione del template", "Controllo della rete", "Accensione"], runner, actor)
+        return self._job("reset", computer_id, ["Cancellazione della VM", "Clonazione del template", "Controllo della rete", "Accensione"],
+                         runner, actor, owner)
 
-    def destroy(self, computer_id, actor):
+    def destroy(self, computer_id, actor, owner=None):
         async def runner(job):
             await self._follow(job, await self.ctl.destroy(computer_id))
+            self.hub.forget(computer_id)
             self.g.store.remove_computer(computer_id)
             self.shots.pop(computer_id, None)
             return {}
-        return self._job("destroy", computer_id, ["Spegnimento", "Cancellazione della VM e del disco"], runner, actor)
+        return self._job("destroy", computer_id, ["Spegnimento", "Cancellazione della VM e del disco"], runner, actor, owner)
 
     # ---------------------------------------------------------------- screen
     async def open_rfb(self, computer_id):
@@ -195,8 +223,7 @@ class ComputerService:
             width, height, rgb = await client.screenshot()
         finally:
             await client.close()
-        width, height, rgb = downscale_rgb(width, height, rgb, scale)
-        png = encode_rgb(width, height, rgb)
+        png = await asyncio.get_running_loop().run_in_executor(None, _thumbnail, width, height, rgb, scale)
         self.shots[computer_id] = (time.time(), png, scale)
         return png
 
@@ -215,7 +242,7 @@ class ComputerService:
                     return {"state": item.get("status"), "type": item.get("type"), "cores": item.get("cores"),
                             "memory_mb": item.get("memory_mb")}
             return {"state": "absent"}
-        return VmAgent(lambda: self.open_rfb(computer_id), power=power, status=status)
+        return VmAgent(lambda: self.open_rfb(computer_id), power=power, status=status, guest=self.hub.bind(computer_id))
 
 
 # ================================================================== handlers
@@ -241,30 +268,40 @@ def job_view(job):
     return {k: v for k, v in job.items() if k != "task"}
 
 
+async def check_create(s, body):
+    """Validate a create request (dashboard and fleet API). Returns (error_response, None) or (None, values)."""
+    if not s.enabled:
+        return json_error(404, "I computer su richiesta non sono attivi in questa installazione."), None
+    if not isinstance(body, dict):
+        return json_error(400, "Richiesta non valida."), None
+    computer_id = str(body.get("id", "")).strip().lower()
+    type_id, label = str(body.get("type", "")).strip(), str(body.get("label", "")).strip()[:60]
+    if not policy.DESKTOP_ID_RE.match(computer_id):
+        return json_error(400, "Nome non valido: usare lettere minuscole, cifre e trattini (massimo 31 caratteri)."), None
+    if s.g.store.computer(computer_id) or s.g.store.desktop(computer_id):
+        return json_error(409, "Esiste già un desktop o un computer con questo nome."), None
+    try:
+        types = {t["id"]: t for t in await s.ctl.catalog()}
+    except ControllerError as err:
+        return json_error(502, str(err)), None
+    kind = types.get(type_id)
+    if kind is None:
+        return json_error(400, "Tipo di computer sconosciuto."), None
+    if not kind.get("available"):
+        return json_error(409, kind.get("reason") or "Questo tipo di computer non è disponibile."), None
+    return None, (computer_id, type_id, label)
+
+
 async def api_create(request):
     s = svc(request)
-    if not s.enabled:
-        return json_error(404, "I computer su richiesta non sono attivi in questa installazione.")
     try:
         body = await request.json()
     except ValueError:
         return json_error(400, "Richiesta non valida.")
-    computer_id = str(body.get("id", "")).strip().lower()
-    type_id, label = str(body.get("type", "")).strip(), str(body.get("label", "")).strip()[:60]
-    if not policy.DESKTOP_ID_RE.match(computer_id):
-        return json_error(400, "Nome non valido: usare lettere minuscole, cifre e trattini (massimo 31 caratteri).")
-    if s.g.store.computer(computer_id) or s.g.store.desktop(computer_id):
-        return json_error(409, "Esiste già un desktop o un computer con questo nome.")
-    try:
-        types = {t["id"]: t for t in await s.ctl.catalog()}
-    except ControllerError as err:
-        return json_error(502, str(err))
-    kind = types.get(type_id)
-    if kind is None:
-        return json_error(400, "Tipo di computer sconosciuto.")
-    if not kind.get("available"):
-        return json_error(409, kind.get("reason") or "Questo tipo di computer non è disponibile.")
-    job = s.create(computer_id, type_id, label, request["session"]["username"])
+    error, values = await check_create(s, body)
+    if error is not None:
+        return error
+    job = s.create(*values, request["session"]["username"])
     return web.json_response(job_view(job), status=202)
 
 
@@ -384,8 +421,8 @@ async def handle_mcp(request, computer_id):
     return web.json_response(answer, status=status)
 
 
-def setup(app, gateway, url, secret):
-    service = ComputerService(gateway, url, secret)
+def setup(app, gateway, url, secret, guest_url=""):
+    service = ComputerService(gateway, url, secret, guest_url)
     app["computers"] = service
     r = app.router
     r.add_get("/lab/computer/{id}", page)

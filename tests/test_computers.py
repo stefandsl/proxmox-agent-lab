@@ -106,6 +106,21 @@ class ComputersLab(Lab):
 class InventoryComputers(unittest.TestCase):
     """Inventory loading and validation for [computers] and [[computer_type]]."""
 
+    def test_ip_range_is_checked_against_the_lab_network(self):
+        good = inventory.parse(_base_inventory(COMPUTERS_TOML.replace("reserve_memory_mb = 4096\n",
+                                                                       "reserve_memory_mb = 4096\nip_range = [\"10.77.0.100\", \"10.77.0.199\"]\n")))
+        self.assertEqual(good["computers"]["ip_range"], ["10.77.0.100", "10.77.0.199"])
+        self.assertIsNone(inventory.parse(_base_inventory(COMPUTERS_TOML))["computers"]["ip_range"])
+        for bad, words in ((["10.88.0.1", "10.88.0.9"], "dentro la rete del lab"),
+                           (["10.77.0.199", "10.77.0.100"], "primo <= ultimo"),
+                           (["10.77.0.5", "10.77.0.20"], "10.77.0.10"),
+                           (["10.77.0.1", "10.77.0.3"], "10.77.0.1"),
+                           (["x", "y"], "IPv4")):
+            text = COMPUTERS_TOML.replace("reserve_memory_mb = 4096\n", "reserve_memory_mb = 4096\nip_range = %s\n" % str(bad).replace("'", '"'))
+            with self.assertRaises(BadInput) as caught:
+                inventory.parse(_base_inventory(text))
+            self.assertIn(words, str(caught.exception) + str(getattr(caught.exception, "hint", "")), bad)
+
     def test_absent_section_disables_feature(self):
         inv = inventory.parse(_base_inventory(""))
         self.assertIsNone(inv["computers"])
@@ -418,6 +433,10 @@ class InstallComputers(unittest.TestCase):
         guest_env = state["guests"]["10.77.0.10"]["env"]
         self.assertIn("PAL_CONTROLLER_URL=http://10.77.0.1:8790\n", guest_env)
         self.assertIn("PAL_CONTROLLER_SECRET=%s\n" % shared_secret, guest_env)
+        self.assertIn("PAL_GUEST_URL=http://10.77.0.10:8091\n", guest_env)
+        self.assertIn("PAL_GUEST_PORT=8091\n", guest_env)
+        with open(cfg_path, "r", encoding="utf-8") as fh:
+            self.assertIsNone(json.load(fh)["network"], "no ip_range in the inventory: templates bring their own network")
 
         # Neither secret may appear in plan/install output, journal, manifest, or ops log.
         with open(os.path.join(lab.dir, "state", "lab", "journal.jsonl"), "r", encoding="utf-8") as fh:

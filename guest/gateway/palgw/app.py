@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import aiohttp
 from aiohttp import WSMsgType, web
 
-from . import computers, policy
+from . import computers, fleet, policy
 from .store import Store
 from .upstream import Upstream, UpstreamError
 
@@ -47,6 +47,8 @@ UPSTREAM_WS = ("/vnc/", "/rdp/", "/ws/")
 PUBLIC_EXACT = frozenset({"/lab/healthz", "/lab/login", "/lab/api/login"})
 PUBLIC_PREFIX = "/lab/static/"
 AGENT_PATHS = frozenset({"/mcp", "/mcp/"})
+# Fleet API and fleet MCP: bearer fleet key, no session (docs/PLAN-AGENT-API.md 2.2). Unknown /fleet paths are 404.
+FLEET_PREFIX = "/fleet/"
 WHILE_MUST_CHANGE = ("/lab/api/session", "/lab/api/password", "/lab/api/logout", "/lab/", "/lab")
 
 
@@ -68,6 +70,9 @@ class Config:
         # Computers on demand (docs/PLAN-COMPUTERS.md). Both empty = feature off.
         self.controller_url = env.get("PAL_CONTROLLER_URL", "")
         self.controller_secret = env.get("PAL_CONTROLLER_SECRET", "")
+        # Guest channel (docs/PLAN-AGENT-API.md 2.3): the address the VMs use, and the port of the second listener.
+        self.guest_url = env.get("PAL_GUEST_URL", "")
+        self.guest_port = int(env.get("PAL_GUEST_LISTEN_PORT", "8091"))
 
 
 def json_error(status, message, **extra):
@@ -340,6 +345,10 @@ async def guard(request, handler):
     if path.startswith(BLOCKED_PREFIXES):
         return json_error(403, "I link di condivisione pubblici sono disattivati nel lab.")
     if path in AGENT_PATHS:
+        return await handler(request)
+    if path.startswith(FLEET_PREFIX):
+        if request.match_info.route.resource is None or request.match_info.route.handler is proxy_http:
+            return json_error(404, "Not found.")
         return await handler(request)
     if path.startswith("/mcp"):
         return json_error(404, "Percorso non disponibile.")
@@ -786,7 +795,9 @@ def create_app(config=None):
     config = config or Config()
     app = web.Application(middlewares=[headers, guard], client_max_size=MAX_BODY)
     app["gateway"] = Gateway(config)
-    app["gateway"].computers = computers.setup(app, app["gateway"], config.controller_url, config.controller_secret)
+    app["gateway"].computers = computers.setup(app, app["gateway"], config.controller_url, config.controller_secret,
+                                               config.guest_url)
+    fleet.setup(app)
     r = app.router
     r.add_get("/lab/healthz", healthz)
     r.add_get("/lab/login", login_page)
@@ -813,11 +824,29 @@ def create_app(config=None):
     return app
 
 
+async def serve(config):
+    """The console on its port, and the guest channel on a second port when it is configured."""
+    from .guest import create_guest_app
+    app = create_app(config)
+    runners = [web.AppRunner(app, access_log=None)]
+    if config.guest_url and app["computers"].enabled:
+        runners.append(web.AppRunner(create_guest_app(app["computers"].hub), access_log=None))
+    ports = [config.listen_port, config.guest_port]
+    try:
+        for runner, port in zip(runners, ports):
+            await runner.setup()
+            await web.TCPSite(runner, "0.0.0.0", port).start()
+        await asyncio.Event().wait()
+    finally:
+        for runner in reversed(runners):
+            await runner.cleanup()
+
+
 def main():
     config = Config()
     if not config.token:
         raise SystemExit("SCREENBOX_API_TOKEN is not set")
-    web.run_app(create_app(config), host="0.0.0.0", port=config.listen_port, access_log=None)
+    asyncio.run(serve(config))
 
 
 if __name__ == "__main__":

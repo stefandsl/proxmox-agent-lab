@@ -337,6 +337,8 @@ def _computers(rd, data, vms, image):
             if t["template_vmid"] and lo <= t["template_vmid"] <= hi:
                 p.append("computers.vmid_range: l'intervallo %d..%d include il template %d del tipo '%s'" % (lo, hi, t["template_vmid"], t["id"]))
 
+    ip_range = _computer_ip_range(rd, p, data, vms)
+
     for t in types:
         if t["cores"] and isinstance(max_cores, int) and max_cores < t["cores"]:
             p.append("computers.max_cores: %d è minore del tipo '%s' (%d)" % (max_cores, t["id"], t["cores"]))
@@ -354,7 +356,38 @@ def _computers(rd, data, vms, image):
         "max_disk_gb": max_disk_gb,
         "reserve_memory_mb": reserve_memory_mb,
         "types": types,
+        "ip_range": ip_range,
     }
+
+
+def _computer_ip_range(rd, p, data, vms):
+    """Optional computers.ip_range = [first, last]: addresses the controller gives to new computers (cloud-init).
+    Inside the lab network, not the gateway, not an address of the inventory. None when absent."""
+    raw = rd.get("computers.ip_range", list, None, required=False)
+    if raw is None:
+        return None
+    try:
+        first, last = (ipaddress.ip_address(str(a)) for a in raw)
+    except ValueError:
+        p.append("computers.ip_range: servono due indirizzi IPv4 [primo, ultimo]")
+        return None
+    network = data.get("network", {})
+    try:
+        lab = ipaddress.ip_network(str(network.get("cidr", "")), strict=False)
+        gateway = ipaddress.ip_address(str(network.get("gateway", "")))
+    except ValueError:
+        return None  # the [network] section reports its own problem
+    if first.version != 4 or int(first) > int(last) or first not in lab or last not in lab:
+        p.append("computers.ip_range: l'intervallo deve stare dentro la rete del lab %s, con primo <= ultimo" % lab)
+        return None
+    taken = {str(gateway)} | {vm.get("ip") for vm in vms if vm.get("ip")}
+    for address in sorted(taken):
+        try:
+            if int(first) <= int(ipaddress.ip_address(address)) <= int(last):
+                p.append("computers.ip_range: l'intervallo include %s, già usato nel lab" % address)
+        except ValueError:
+            continue
+    return [str(first), str(last)]
 
 
 def load(path):

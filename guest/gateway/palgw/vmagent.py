@@ -3,6 +3,11 @@
 Protocol version: 2025-06-18 (JSON responses, no streaming). Every tool acts
 exclusively on the computer owned by the caller's agent key; no tool accepts a
 computer identifier.
+
+Screen tools share one coordinate frame: the screen scaled down to fit FRAME_MAX (never up).
+The screenshot is that frame, and every x/y a tool takes is a point of it. When the VM's guest
+agent is online, two more tools appear: `desktop` (agent-desktop, the accessibility tree) and
+`shell` (docs/PLAN-AGENT-API.md, sections 2.1 and 2.6).
 """
 
 import asyncio
@@ -18,6 +23,41 @@ MAX_TEXT_LEN = 4000
 MAX_KEY_COMBO_LEN = 200
 MAX_WAIT_SECONDS = 30.0
 MAX_SCROLL_STEPS = 100
+FRAME_MAX = (1280, 800)
+MAX_ARGS = 40
+MAX_ARG_LEN = 2000
+MAX_STDIN = 10000
+MAX_SHELL_LEN = 8000
+MAX_SHELL_SECONDS = 120
+DESKTOP_TIMEOUT_SECONDS = 90
+# agent-desktop 1.3.1 commands an agent may run in its VM. Left out on purpose: screenshot (writes a file in the
+# VM; use the screen tool), sandbox, mcp, session, trace, cursor-overlay, and the held key/button commands.
+DESKTOP_COMMANDS = (
+    "snapshot", "find", "get", "is",
+    "click", "double-click", "triple-click", "right-click", "type", "set-value", "clear", "focus", "select",
+    "toggle", "check", "uncheck", "expand", "collapse", "scroll", "scroll-to",
+    "press", "hover", "drag", "mouse-move", "mouse-click", "mouse-wheel",
+    "launch", "close-app", "list-windows", "list-displays", "list-apps", "focus-window", "resize-window",
+    "move-window", "minimize", "maximize", "restore", "list-surfaces", "open-system-surface",
+    "list-notifications", "dismiss-notification", "dismiss-all-notifications", "notification-action",
+    "clipboard-get", "clipboard-set", "clipboard-clear", "wait", "status", "permissions", "version", "batch", "skills",
+)
+DESKTOP_STDIN_COMMANDS = ("type", "set-value", "clipboard-set")
+FORBIDDEN_FLAGS = ("--screenshot", "--trace", "--trace-strict", "--debug")
+
+
+def frame_size(width, height):
+    """Size of the coordinate frame for a screen of width x height."""
+    factor = min(1.0, FRAME_MAX[0] / float(width), FRAME_MAX[1] / float(height))
+    return max(1, int(round(width * factor))), max(1, int(round(height * factor)))
+
+
+def to_screen(x, y, width, height):
+    """Map a point of the frame to the screen (the centre of the screen area the frame pixel covers)."""
+    fw, fh = frame_size(width, height)
+    sx = min(width - 1, int((x + 0.5) * width / fw))
+    sy = min(height - 1, int((y + 0.5) * height / fh))
+    return sx, sy
 
 ERR_INVALID_REQUEST = -32600
 ERR_METHOD_NOT_FOUND = -32601
@@ -26,23 +66,17 @@ ERR_INVALID_PARAMS = -32602
 TOOLS = (
     {
         "name": "screenshot",
-        "description": "Capture the computer screen as a PNG image.",
+        "description": ("Capture the screen as a PNG, scaled down to fit 1280x800. Every x/y of the other tools is a "
+                        "point of this image. The text part gives its width and height and the real screen size."),
         "inputSchema": {
             "type": "object",
-            "properties": {
-                "scale": {
-                    "type": "number",
-                    "description": "Optional downscale factor in (0, 1], for example 0.5 for half size.",
-                    "exclusiveMinimum": 0,
-                    "maximum": 1,
-                },
-            },
+            "properties": {},
             "additionalProperties": False,
         },
     },
     {
         "name": "click",
-        "description": "Click the mouse at screen coordinates (x, y).",
+        "description": "Click the mouse at (x, y) of the screenshot image.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -57,7 +91,7 @@ TOOLS = (
     },
     {
         "name": "move",
-        "description": "Move the mouse pointer to screen coordinates (x, y).",
+        "description": "Move the mouse pointer to (x, y) of the screenshot image.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -70,7 +104,7 @@ TOOLS = (
     },
     {
         "name": "drag",
-        "description": "Drag the mouse from (x1, y1) to (x2, y2) with the left button held.",
+        "description": "Drag with the left button held from (x1, y1) to (x2, y2) of the screenshot image.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -85,7 +119,7 @@ TOOLS = (
     },
     {
         "name": "scroll",
-        "description": "Scroll vertically at (x, y). Positive dy scrolls down, negative scrolls up.",
+        "description": "Scroll at (x, y) of the screenshot image. Positive dy scrolls down, negative up.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -156,7 +190,43 @@ TOOLS = (
     },
 )
 
+GUEST_TOOLS = (
+    {
+        "name": "desktop",
+        "description": ("Run agent-desktop in this computer's user session: read the accessibility tree and act on "
+                        "apps by element ref. Start with command 'skills' args ['get', 'desktop'], then 'snapshot' "
+                        "args ['--app', '<name>', '-i', '--compact'], then act on a ref such as 'click' args "
+                        "['@s1:e5']. Put text for type/set-value/clipboard-set in stdin. The answer is "
+                        "agent-desktop's JSON."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "enum": list(DESKTOP_COMMANDS)},
+                "args": {"type": "array", "items": {"type": "string", "maxLength": MAX_ARG_LEN}, "maxItems": MAX_ARGS},
+                "stdin": {"type": "string", "maxLength": MAX_STDIN},
+            },
+            "required": ["command"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "shell",
+        "description": ("Run one shell command as the logged-in user of this computer (bash on Linux, PowerShell on "
+                        "Windows) and return exit code, stdout and stderr. Output is capped at 1 MB."),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "minLength": 1, "maxLength": MAX_SHELL_LEN},
+                "timeout_s": {"type": "integer", "minimum": 1, "maximum": MAX_SHELL_SECONDS, "default": 60},
+            },
+            "required": ["command"],
+            "additionalProperties": False,
+        },
+    },
+)
+
 TOOL_NAMES = frozenset(tool["name"] for tool in TOOLS)
+GUEST_TOOL_NAMES = frozenset(tool["name"] for tool in GUEST_TOOLS)
 
 
 class _BadParams(Exception):
@@ -204,6 +274,20 @@ def _coord(args, name):
     return val
 
 
+def encode_frame(screen_w, screen_h, rgb):
+    """(width, height, PNG bytes) of the coordinate frame of one screen image."""
+    width, height = frame_size(screen_w, screen_h)
+    width, height, rgb = png.resize_rgb(screen_w, screen_h, rgb, width, height)
+    return width, height, png.encode_rgb(width, height, rgb)
+
+
+def _mapped(client, x, y):
+    """A point of the coordinate frame on this client's screen."""
+    if client.width <= 0 or client.height <= 0:
+        return x, y
+    return to_screen(x, y, client.width, client.height)
+
+
 def _format_callback_output(value, fallback="ok"):
     if value is None:
         return fallback
@@ -215,10 +299,13 @@ def _format_callback_output(value, fallback="ok"):
 class VmAgent:
     """MCP JSON-RPC dispatcher controlling a single VM computer over RFB."""
 
-    def __init__(self, open_client, status=None, power=None, server_version="1.0.0"):
+    def __init__(self, open_client, status=None, power=None, server_version="1.0.0", guest=None):
+        """guest: optional object with `online()` -> bool and async `run(kind, payload, timeout)` -> dict
+        {"exit", "stdout", "stderr"}; it reaches the guest agent of this computer only."""
         self._open_client = open_client
         self._status = status
         self._power = power
+        self._guest = guest
         self._server_version = server_version
         self._client = None
         self._lock = asyncio.Lock()
@@ -303,12 +390,12 @@ class VmAgent:
         if method == "ping":
             return _rpc_result(msg_id, {})
         if method == "tools/list":
-            return _rpc_result(msg_id, {"tools": [dict(t) for t in TOOLS]})
+            return _rpc_result(msg_id, {"tools": self.tool_list()})
         if method == "tools/call":
             if params is None:
                 return _rpc_error(msg_id, ERR_INVALID_PARAMS, "missing params")
             name = params.get("name")
-            if not isinstance(name, str) or name not in TOOL_NAMES:
+            if not isinstance(name, str) or name not in TOOL_NAMES | GUEST_TOOL_NAMES:
                 return _rpc_error(msg_id, ERR_INVALID_PARAMS, "unknown tool: %r" % (name,))
             arguments = params.get("arguments")
             if arguments is None:
@@ -322,7 +409,32 @@ class VmAgent:
             return _rpc_result(msg_id, result)
         return _rpc_error(msg_id, ERR_METHOD_NOT_FOUND, "unknown method: %s" % method)
 
+    def guest_online(self):
+        return self._guest is not None and bool(self._guest.online())
+
+    def tool_list(self):
+        """Screen tools always; the guest tools only while the guest agent of this computer is online."""
+        tools = [dict(t) for t in TOOLS]
+        if self.guest_online():
+            tools += [dict(t) for t in GUEST_TOOLS]
+        return tools
+
+    async def call_tool(self, name, args):
+        """Run one tool outside JSON-RPC (fleet API). Raises ValueError for bad arguments."""
+        if not isinstance(name, str) or name not in TOOL_NAMES | GUEST_TOOL_NAMES:
+            raise ValueError("unknown tool: %r" % (name,))
+        if not isinstance(args, dict):
+            raise ValueError("arguments must be an object")
+        try:
+            return await self._call_tool(name, args)
+        except _BadParams as err:
+            raise ValueError(str(err)) from None
+
     async def _call_tool(self, name, args):
+        if name == "desktop":
+            return await self._tool_desktop(args)
+        if name == "shell":
+            return await self._tool_shell(args)
         if name == "screenshot":
             return await self._tool_screenshot(args)
         if name == "click":
@@ -346,16 +458,12 @@ class VmAgent:
         raise _BadParams("unknown tool: %s" % name)
 
     async def _tool_screenshot(self, args):
-        _check_keys(args, (), ("scale",))
-        scale = args.get("scale")
-        if scale is not None:
-            if not _is_strict_number(scale) or scale <= 0 or scale > 1:
-                raise _BadParams("scale must be a number in (0, 1]")
+        _check_keys(args, ())
         try:
-            width, height, rgb = await self._with_rfb(lambda client: client.screenshot())
-            if scale is not None and scale != 1:
-                width, height, rgb = png.scale_rgb(width, height, rgb, scale)
-            encoded = png.encode_rgb(width, height, rgb)
+            screen_w, screen_h, rgb = await self._with_rfb(lambda client: client.screenshot())
+            # Scaling and compression take seconds on a large screen: never on the event loop.
+            width, height, encoded = await asyncio.get_running_loop().run_in_executor(
+                None, encode_frame, screen_w, screen_h, rgb)
         except (rfb.RfbError, OSError, ValueError) as err:
             return _tool_error("screenshot failed: %s" % err)
         return {
@@ -367,7 +475,8 @@ class VmAgent:
                 },
                 {
                     "type": "text",
-                    "text": json.dumps({"width": width, "height": height}),
+                    "text": json.dumps({"width": width, "height": height,
+                                        "screen_width": screen_w, "screen_height": screen_h}),
                 },
             ]
         }
@@ -384,9 +493,9 @@ class VmAgent:
             raise _BadParams("double must be a boolean")
         try:
             if double:
-                await self._with_rfb(lambda client: client.double_click(x, y, button=button))
+                await self._with_rfb(lambda client: client.double_click(*_mapped(client, x, y), button=button))
             else:
-                await self._with_rfb(lambda client: client.click(x, y, button=button))
+                await self._with_rfb(lambda client: client.click(*_mapped(client, x, y), button=button))
         except (rfb.RfbError, OSError) as err:
             return _tool_error("click failed: %s" % err)
         return _tool_ok()
@@ -396,7 +505,7 @@ class VmAgent:
         x = _coord(args, "x")
         y = _coord(args, "y")
         try:
-            await self._with_rfb(lambda client: client.move(x, y))
+            await self._with_rfb(lambda client: client.move(*_mapped(client, x, y)))
         except (rfb.RfbError, OSError) as err:
             return _tool_error("move failed: %s" % err)
         return _tool_ok()
@@ -408,7 +517,7 @@ class VmAgent:
         x2 = _coord(args, "x2")
         y2 = _coord(args, "y2")
         try:
-            await self._with_rfb(lambda client: client.drag(x1, y1, x2, y2))
+            await self._with_rfb(lambda client: client.drag(*_mapped(client, x1, y1), *_mapped(client, x2, y2)))
         except (rfb.RfbError, OSError) as err:
             return _tool_error("drag failed: %s" % err)
         return _tool_ok()
@@ -421,7 +530,7 @@ class VmAgent:
         if not _is_strict_int(dy) or abs(dy) > MAX_SCROLL_STEPS:
             raise _BadParams("dy must be an integer between -%d and %d" % (MAX_SCROLL_STEPS, MAX_SCROLL_STEPS))
         try:
-            await self._with_rfb(lambda client: client.scroll(x, y, dy))
+            await self._with_rfb(lambda client: client.scroll(*_mapped(client, x, y), dy))
         except (rfb.RfbError, OSError) as err:
             return _tool_error("scroll failed: %s" % err)
         return _tool_ok()
@@ -492,3 +601,76 @@ class VmAgent:
         except Exception as err:  # noqa: BLE001 - report tool failure cleanly to agent
             return _tool_error("power %s failed: %s" % (action, str(err) or type(err).__name__))
         return _tool_ok(_format_callback_output(info, fallback="ok: %s" % action))
+
+
+# ---------------------------------------------------------------- guest tools
+def _desktop_argv(args):
+    """Validate the `desktop` arguments and return (argv, stdin) for the guest agent."""
+    _check_keys(args, ("command",), ("args", "stdin"))
+    command = args["command"]
+    if not isinstance(command, str) or command not in DESKTOP_COMMANDS:
+        raise _BadParams("command must be one of the allowed agent-desktop commands")
+    extra = args.get("args", [])
+    if not isinstance(extra, list) or len(extra) > MAX_ARGS:
+        raise _BadParams("args must be a list of at most %d strings" % MAX_ARGS)
+    for item in extra:
+        if not isinstance(item, str) or len(item) > MAX_ARG_LEN:
+            raise _BadParams("each argument must be a string of at most %d characters" % MAX_ARG_LEN)
+        if "\x00" in item:
+            raise _BadParams("arguments must not contain NUL characters")
+        if any(item == flag or item.startswith(flag + "=") for flag in FORBIDDEN_FLAGS):
+            raise _BadParams("flag not allowed here: %s" % item.split("=", 1)[0])
+        if item == "--stdin":
+            raise _BadParams("pass text in the stdin field, not with --stdin")
+    stdin = args.get("stdin")
+    argv = [command] + list(extra)
+    if stdin is not None:
+        if not isinstance(stdin, str) or len(stdin) > MAX_STDIN:
+            raise _BadParams("stdin must be a string of at most %d characters" % MAX_STDIN)
+        if command not in DESKTOP_STDIN_COMMANDS:
+            raise _BadParams("stdin is only for %s" % ", ".join(DESKTOP_STDIN_COMMANDS))
+        argv.append("--stdin")
+    return argv, stdin
+
+
+def _guest_result(answer):
+    """MCP text result from a guest job answer; a non-zero exit is a tool error."""
+    exit_code = answer.get("exit")
+    stdout = answer.get("stdout") or ""
+    stderr = answer.get("stderr") or ""
+    if exit_code == 0:
+        return _tool_ok(stdout or "ok")
+    text = stdout or ""
+    if stderr:
+        text = (text + "\n" if text else "") + "stderr: " + stderr
+    return _tool_error("exit %s: %s" % (exit_code, text or "no output"))
+
+
+async def _run_guest(agent, kind, payload, timeout):
+    if not agent.guest_online():
+        return _tool_error("the guest agent of this computer is offline: only the screen tools work now")
+    try:
+        answer = await agent._guest.run(kind, payload, timeout)
+    except Exception as err:  # noqa: BLE001 - report tool failure cleanly to agent
+        return _tool_error("%s failed: %s" % (kind, str(err) or type(err).__name__))
+    return _guest_result(answer)
+
+
+async def _tool_desktop(self, args):
+    argv, stdin = _desktop_argv(args)
+    return await _run_guest(self, "desktop", {"argv": argv, "stdin": stdin}, DESKTOP_TIMEOUT_SECONDS)
+
+
+async def _tool_shell(self, args):
+    _check_keys(args, ("command",), ("timeout_s",))
+    command = args["command"]
+    if not isinstance(command, str) or not command or len(command) > MAX_SHELL_LEN:
+        raise _BadParams("command must be a non-empty string of at most %d characters" % MAX_SHELL_LEN)
+    timeout_s = args.get("timeout_s", 60)
+    if not _is_strict_int(timeout_s) or not 1 <= timeout_s <= MAX_SHELL_SECONDS:
+        raise _BadParams("timeout_s must be an integer between 1 and %d" % MAX_SHELL_SECONDS)
+    return await _run_guest(self, "shell", {"command": command, "timeout_s": timeout_s}, timeout_s + 15)
+
+
+VmAgent._tool_desktop = _tool_desktop
+VmAgent._tool_shell = _tool_shell
