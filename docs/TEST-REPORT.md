@@ -48,13 +48,13 @@ Statuses used, and nothing else:
 | Controller: guest identity in SMBIOS, IP range with cloud-init | PASS (fixture) | 13 tests (`tests/test_controller_guest.py`) |
 | Agent-desktop in real Windows and Ubuntu VMs, SMBIOS in clones, guest port through the firewall | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.9 |
 
-Release: version 0.1.8, commit `0ee7bb2399653981b8118b3097531706ac55892c`.
-Launcher SHA-256 `f48b7799bf0272fe564325b12510f0c9c1db75f0f661b05d61323e91b629180e`.
-Payload SHA-256 `f3555f8b6ef543bd825e4b61df7f3ebdcf8e0b9c00629e3e8f2f922daa2f793d` (70 files). Source: `releases/0.1.8/RELEASE.json`.
-0.1.8 carries the fixes of the third and last outside review round of the agent API (`docs/GAUNTLET-AGENT-API-3.md`).
-0.1.7 (commit `295a4cdb`), 0.1.6 (commit `ef2d577b`) and 0.1.5 (commit `9f58a57d`) are superseded: do not install them.
-Without `[computers]` in the inventory an install behaves like 0.1.4 (commit `b1111c49`), apart from the console's
-picker and the two-hop tunnel.
+Release: version 0.1.9, commit `04fde391bcdcdc8a73939b596e64e8b9909ae8e5`.
+Launcher SHA-256 `ffc279ec24cf9772c4e2c18eff99de8494cbf682238afb3259c61f41d1b9a7f7`.
+Payload SHA-256 `3078056256e54967e090d0c1440f1cb17e34ada6366f500675d19d54b1247a18` (70 files). Source: `releases/0.1.9/RELEASE.json`.
+0.1.9 is 0.1.8 for a public repository: the download needs no token (an optional one is still used when present), and
+the gateway image lock includes `typing_extensions`, which the first CI build showed missing (the image could not build).
+0.1.5 to 0.1.8 are superseded: do not install them. Without `[computers]` in the inventory an install behaves like
+0.1.4 (commit `b1111c49`), apart from the console's picker and the two-hop tunnel.
 Releases 0.1.0 (commit `f414462b`), 0.1.1 (commit `a7ec676e`) and 0.1.2 (commit `fce162f5`) are superseded: the outside
 review found blockers in each. Do not install them.
 
@@ -79,7 +79,7 @@ TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 
 ## 1. Private installation path - PASS (real services: GitHub API)
 
-Evidence: `docs/evidence/distribution-0.1.8.txt`. The GitHub side is real: private repository, real token, real HTTP
+Evidence: `docs/evidence/distribution-0.1.9.txt`. The GitHub side is real: public repository, real token and no token, real HTTP
 answers. The node is simulated. "Nothing executed" means two things were checked: no banner of the release program in
 the output, and the release folder was never created.
 

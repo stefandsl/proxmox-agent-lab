@@ -20,17 +20,16 @@ You need:
 - Internet access for the new VM (packages and images).
 
 <!-- BEGIN GENERATED COMMANDS -->
-Release **0.1.8**, commit `0ee7bb2399653981b8118b3097531706ac55892c`
+Release **0.1.9**, commit `04fde391bcdcdc8a73939b596e64e8b9909ae8e5`
 
-SHA-256 of `bootstrap.sh`: `f48b7799bf0272fe564325b12510f0c9c1db75f0f661b05d61323e91b629180e`
+SHA-256 of `bootstrap.sh`: `ffc279ec24cf9772c4e2c18eff99de8494cbf682238afb3259c61f41d1b9a7f7`
 
-Paste this in the root shell of the node. The first run asks for the token (hidden input). Then it downloads the
-launcher, checks its digest and starts the guided questions. Nothing is created before you approve the plan.
+Paste this in the root shell of the node. It downloads the launcher from this public repository (no token),
+checks its digest and starts the guided questions. Nothing is created before you approve the plan.
 
 ```bash
-[ -s /root/.config/pal/github.curlrc ] || { install -d -m 700 /root/.config/pal && ( umask 077; read -rsp 'Token GitHub di sola lettura: ' T && echo && printf 'header = "Authorization: Bearer %s"\n' "$T" > /root/.config/pal/github.curlrc ); } \
-  && curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --config /root/.config/pal/github.curlrc --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=0ee7bb2399653981b8118b3097531706ac55892c' && echo 'f48b7799bf0272fe564325b12510f0c9c1db75f0f661b05d61323e91b629180e  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
-  && /bin/bash -p /root/pal-bootstrap.sh --ref 0ee7bb2399653981b8118b3097531706ac55892c
+curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 $([ -s /root/.config/pal/github.curlrc ] && echo --config /root/.config/pal/github.curlrc) --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=04fde391bcdcdc8a73939b596e64e8b9909ae8e5' && echo 'ffc279ec24cf9772c4e2c18eff99de8494cbf682238afb3259c61f41d1b9a7f7  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
+  && /bin/bash -p /root/pal-bootstrap.sh --ref 04fde391bcdcdc8a73939b596e64e8b9909ae8e5
 ```
 <!-- END GENERATED COMMANDS -->
 

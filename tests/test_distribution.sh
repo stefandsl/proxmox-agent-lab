@@ -183,11 +183,11 @@ if [ "$rc" -eq 3 ] && ! ran_release_code "$T/10.log"; then ok "credential file w
 # 11. Static checks on the launcher: no redirect following with credentials, no token in arguments.
 # The launcher has one download call, inside fetch_private. That call must forbid redirects and must not
 # carry the "follow" option in its long or its short form.
-fetch_fn="$(sed -n '/^fetch_private() {$/,/^}$/p' "$T/good-bootstrap.sh")"
+fetch_fn="$(sed -n '/^fetch_release() {$/,/^}$/p' "$T/good-bootstrap.sh")"
 if [ "$(grep -c 'curl --' "$T/good-bootstrap.sh")" -eq 1 ] && printf '%s\n' "$fetch_fn" | grep -q 'curl --silent' \
   && printf '%s\n' "$fetch_fn" | grep -q -- '--max-redirs 0' && ! grep -q -- '--location' "$T/good-bootstrap.sh" \
   && ! printf '%s\n' "$fetch_fn" | grep -Eq -- '(^|[[:space:]])-[A-Za-z]*L([[:space:]]|$)'; then
-  ok "launcher never follows a redirect on an authenticated request"
+  ok "launcher never follows a redirect (with or without a token)"
 else
   ko "launcher may follow redirects"
 fi
