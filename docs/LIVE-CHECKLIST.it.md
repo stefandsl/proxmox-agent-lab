@@ -26,7 +26,7 @@ Da usare quando Stefan indica il nodo dedicato e apre la prova. Ogni passo dice 
 ## C. Installazione
 
 - [ ] Launcher scaricato e verificato (comando unico, oppure comando "Piano"; "Credenziale" solo se serve). Il digest risulta `OK`.
-- [ ] (Consigliato) Prova su nodo simulato: `mkdir -p /root/prova-lab && /bin/bash -p /root/pal-bootstrap.sh --ref 04fde391bcdcdc8a73939b596e64e8b9909ae8e5 --simulate /root/prova-lab`.
+- [ ] (Consigliato) Prova su nodo simulato: `mkdir -p /root/prova-lab && /bin/bash -p /root/pal-bootstrap.sh --ref a5b87a40def93e5f166fc6eee9dd325519e348dc --simulate /root/prova-lab`.
       Scrive solo dentro `/root/prova-lab`.
       Nota: è la prima volta che il launcher gira davvero come root su Linux. Se si ferma con codice 3 e nomina una
       cartella, non aggirare il controllo: annotare il messaggio e avvisare Stefan.
