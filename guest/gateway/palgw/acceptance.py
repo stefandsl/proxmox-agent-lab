@@ -168,8 +168,13 @@ def main():
         a, b = Agent(keys[desk_a]), Agent(keys[desk_b])
 
         # ---- agent.control, viewer.takeover, viewer.same_session ------------------------------
-        a.call("desktop_file", desktop_id=desk_a, action="upload", path="/home/screenbox/workspace/demo.html",
-               content_base64=base64.b64encode(PAGE.encode()).decode())
+        page_b64 = base64.b64encode(PAGE.encode()).decode()
+        _, _, upload_answer, _ = a.call("desktop_file", desktop_id=desk_a, action="upload", path="/home/screenbox/workspace/demo.html",
+                                        content_base64=page_b64)
+        upload_landed = a.shell(desk_a, "test -s /home/screenbox/workspace/demo.html && echo yes").strip() == "yes"
+        if not upload_landed:
+            # The page must be there for the control check; the upload result is reported in its detail.
+            a.shell(desk_a, "echo %s | base64 -d > /home/screenbox/workspace/demo.html" % page_b64)
         # Served over HTTP on the desktop's own loopback: the browser extension behind page_read does not run on
         # file:// pages (first real CI runs: "Extension command 'pageRead' timed out").
         a.shell(desk_a, "cd /home/screenbox/workspace && setsid nohup python3 -m http.server 8099 --bind 127.0.0.1 "
@@ -188,8 +193,9 @@ def main():
         shown, title = a.page(desk_a)
         # The submit handler sets the heading and the title together: both prove the form was really submitted.
         record("agent.control", ("RECEIVED " + MARKER) in shown and title == "done",
-               "page shows '%s', title '%s'%s" % (shown.strip()[:70], title[:20],
-                                                   "" if title == "done" else "; page_read answer: " + a.last_page_raw))
+               "page shows '%s', title '%s'%s%s" % (shown.strip()[:70], title[:20],
+                                                     "" if title == "done" else "; page_read answer: " + a.last_page_raw,
+                                                     "" if upload_landed else "; desktop_file upload did not land: " + " ".join(upload_answer.split())[:160]))
         record("viewer.takeover", human_status == 200 and (MARKER + HUMAN) in shown,
                "operator input HTTP %s; page shows the agent's text followed by the operator's text: %s" % (human_status, (MARKER + HUMAN) in shown))
         _, after, _ = admin.http("GET", "/lab/api/desktops/%s/screenshot" % desk_a, headers=cookie)
