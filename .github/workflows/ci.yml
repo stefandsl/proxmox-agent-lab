@@ -168,8 +168,12 @@ jobs:
           sudo bash /opt/pal/current/guest/health.sh all
           sudo bash /opt/pal/current/guest/firewall.sh --show | grep -q 'PAL-CONSOLE'
           # A resolver on a private address is reachable on port 53 only (and nothing else of that address is).
-          sudo iptables -S PAL-FWD | grep -q -- '-d 10.200.1.53/32 -p udp -m udp --dport 53 -j RETURN'
-          sudo iptables -S PAL-FWD | grep -q -- '-i docker0 -d 10.0.0.0/8 -j DROP'
+          # (iptables -S orders the fields its own way: match each part, not one fixed string.)
+          sudo iptables -S PAL-FWD | tee /tmp/pal-fwd.txt
+          grep -- '10.200.1.53/32' /tmp/pal-fwd.txt | grep -- 'docker0' | grep -- '-p udp' | grep -q -- '--dport 53 -j RETURN'
+          grep -- '10.200.1.53/32' /tmp/pal-fwd.txt | grep -- 'pal-desk' | grep -- '-p tcp' | grep -q -- '--dport 53 -j RETURN'
+          grep -- '-d 10.0.0.0/8' /tmp/pal-fwd.txt | grep -- 'docker0' | grep -q -- '-j DROP'
+          ! grep -- '10.200.1.53/32' /tmp/pal-fwd.txt | grep -v -- '--dport 53'
       - name: Browser run (login, create a desktop from the frontend, open it)
         run: |
           pip install --quiet playwright==1.49.1
