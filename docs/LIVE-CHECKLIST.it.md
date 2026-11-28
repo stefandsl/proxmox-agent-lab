@@ -41,7 +41,7 @@ Da usare quando Stefan indica il nodo dedicato e apre la prova. Ogni passo dice 
       login con la password iniziale, cambio password riuscito.
 - [ ] Dalla dashboard: **Nuovo computer**, tipo *Desktop Linux leggero*, nome `desk-2`: i passi avanzano, la chiave agente appare una volta.
 - [ ] **Apri** `desk-2`: si vede lo schermo e si può usare il mouse.
-- [ ] `acceptance` dal nodo: `PAL_ACCEPT_RESULT pass=9 fail=0` e `Esito: tutte le prove superate.`
+- [ ] `acceptance` dal nodo: `PAL_ACCEPT_RESULT pass=10 fail=0` e `Esito: tutte le prove superate.`
 - [ ] `desk-2`: scrivere un file in `~/workspace`, **Arresta**, **Avvia**: il file c'è ancora.
 - [ ] Due desktop in esecuzione insieme.
 - [ ] `status` con codice 0.

@@ -22,12 +22,15 @@ def main():
     root = sys.argv[1]
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "patches.json"), encoding="utf-8") as fh:
         patches = json.load(fh)["patches"]
-    for patch in patches:
+    for index, patch in enumerate(patches):
         path = os.path.join(root, patch["file"])
         with open(path, "rb") as fh:
             data = fh.read()
         now = digest(data)
-        if now == patch["sha256_after"]:
+        # Several patches may change one file, in order. A file already at the result of this patch, or of a later
+        # patch of the same file, has this one applied (a second setup run sees the final digest).
+        done = {p["sha256_after"] for p in patches[index:] if p["file"] == patch["file"]}
+        if now in done:
             print("PATCH %s already applied" % patch["id"])
             continue
         if now != patch["sha256_before"]:

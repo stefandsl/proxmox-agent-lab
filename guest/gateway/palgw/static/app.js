@@ -500,7 +500,7 @@
     $("dlg-create").close();
     if (job.result && job.result.agent_key) {
       state.keyTarget = { kind: kind, id: id };
-      $("key-error").textContent = "";
+      $("key-error").textContent = job.result.warning || "";
       showKey(state.keyTarget, job.result.agent_key);
       $("dlg-key").showModal();
     }

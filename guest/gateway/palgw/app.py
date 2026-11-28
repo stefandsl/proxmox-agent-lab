@@ -232,14 +232,17 @@ class Gateway:
         stage(2)
         key = await self.ensure_identity(desktop_id, label)
         stage(3)
-        if not await self.wait_ready(desktop_id):
-            raise UpstreamError("Il desktop è stato creato ma lo schermo non risponde ancora. Riprovare tra un minuto.")
+        result = {"agent_key": key} if key else {}
+        # The desktop exists and agents can use it: a screen that is still slow (busy host) is a warning, not a
+        # failed create. A failed create here used to hide the agent key (first CI browser run).
+        if not await self.wait_ready(desktop_id, seconds=300):
+            result["warning"] = "Lo schermo del desktop non risponde ancora: riprovare ad aprirlo tra un minuto."
         try:
             await self.up.shell(desktop_id, "mkdir -p /home/screenbox/workspace", 20)
         except UpstreamError:
             pass
         self.store.mark_baseline(desktop_id)
-        return {"agent_key": key} if key else {}
+        return result
 
     async def do_export(self, desktop_id, note=""):
         size = await self.up.shell(desktop_id, "du -sm /home/screenbox/workspace 2>/dev/null | cut -f1", 30)

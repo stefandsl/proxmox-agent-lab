@@ -168,7 +168,7 @@ Sul nodo (i comandi qui sotto contengono già il commit di questo rilascio):
 ```
 
 `acceptance` crea due desktop usa e getta, li prova e li elimina. Dura pochi minuti. Va bene solo se compaiono **tutte e due** le righe
-`PAL_ACCEPT_RESULT pass=9 fail=0` e `Esito: tutte le prove superate.` (codice di uscita 0).
+`PAL_ACCEPT_RESULT pass=10 fail=0` e `Esito: tutte le prove superate.` (codice di uscita 0).
 
 Dove sono i log:
 

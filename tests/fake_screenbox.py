@@ -314,6 +314,9 @@ class Fake:
             return "desktops\n---\n%s\n---\ndb-hidden" % did
         if command == "echo $DESKTOP_ID":
             return did
+        m = re.match(r"test -s (\S+) && echo yes$", command)
+        if m:
+            return "yes" if self._read(d, m.group(1)) else ""
         command = command.replace(" 2>&1", "")
         for part in [p.strip() for p in re.split(r"&&|;", command) if p.strip()]:
             m = re.match(r"mkdir -p (\S+)$", part)

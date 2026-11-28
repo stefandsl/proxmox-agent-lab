@@ -717,7 +717,7 @@ class AcceptanceScript(Base):
         for name in ("agent.control", "viewer.takeover", "viewer.same_session", "concurrency", "persistence.stop", "isolation.scope",
                      "isolation.network", "isolation.volume", "reset.clean"):
             self.assertIn("PAL_ACCEPT %s PASS" % name, text)
-        self.assertIn("PAL_ACCEPT_RESULT pass=9 fail=0", text)
+        self.assertIn("PAL_ACCEPT_RESULT pass=10 fail=0", text)
         self.assertEqual(self.stack.fake.desktops, {}, "no leftover desktop")
         self.assertEqual(self.stack.gateway.store.exports(), [], "no leftover export")
 

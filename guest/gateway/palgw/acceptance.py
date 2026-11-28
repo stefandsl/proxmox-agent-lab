@@ -5,6 +5,7 @@ It goes through the real listener of the console, as an operator and as two
 scoped agents. It creates two disposable desktops, checks them and removes them.
 
 Checks:
+  files.upload         a file uploaded with the agent's desktop_file tool lands in the workspace
   agent.control        the agent opens a local page, types a marker with real key events, submits it
   viewer.same_session  the operator's view of that desktop changed; the screen stream delivers data
   viewer.takeover      text typed by the operator through the dashboard lands in the page the agent is using
@@ -172,6 +173,7 @@ def main():
         _, _, upload_answer, _ = a.call("desktop_file", desktop_id=desk_a, action="upload", path="/home/screenbox/workspace/demo.html",
                                         content_base64=page_b64)
         upload_landed = a.shell(desk_a, "test -s /home/screenbox/workspace/demo.html && echo yes").strip() == "yes"
+        record("files.upload", upload_landed, "desktop_file upload into the workspace: %s" % " ".join(upload_answer.split())[:160])
         if not upload_landed:
             # The page must be there for the control check; the upload result is reported in its detail.
             a.shell(desk_a, "echo %s | base64 -d > /home/screenbox/workspace/demo.html" % page_b64)

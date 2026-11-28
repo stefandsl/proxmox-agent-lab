@@ -21,6 +21,16 @@
       "new": "    (\"POST\",   r\"/v[\\d.]+/volumes/create\"),\n    # proxmox-agent-lab patch 0002: delete-data may remove a desktop's own home volume, and nothing else.\n    (\"DELETE\", r\"/v[\\d.]+/volumes/screenbox-[a-z0-9][a-z0-9-]{0,62}-home\"),\n",
       "why": "The backend's delete-data removes a desktop's home volume with 'docker volume rm', through this proxy, and ignores the result. The proxy allows no DELETE on volumes, so the home volume always stayed: a reset kept the old files, and a new desktop with the same name would get the files of the old one. Only volumes named screenbox-<desktop id>-home may be deleted; the shared data volume and any other volume stay protected.",
       "evidence": "First acceptance run on real Docker (CI, 28/11): reset.clean found the marker file after the reset. Source at commit 4ed01c4c: manager.py delete_data() runs 'docker volume rm -f screenbox-<id>-home'; docker/proxy/docker-proxy.py ALLOWED has GET and POST for volumes and no DELETE. The image is built from docker/docker-proxy.py (build context docker/, COPY docker-proxy.py); the older copy at docker/proxy/docker-proxy.py is not used. CI showed the proxy answering 'Blocked: DELETE /v1.48/volumes/...' while the patch sat in the unused copy."
+    },
+    {
+      "id": "0003-docker-proxy-allows-archive-stat",
+      "file": "docker/docker-proxy.py",
+      "sha256_before": "456644654d52c5e4f537156ac92cd1c65d39976f0ffc2b5593e9c8afab0bf823",
+      "sha256_after": "8c5a2ef1738efd4fe0a6f648244f3a89258c9dd9ed202de9e856b85ac1a496e4",
+      "old": "    (\"GET\",    r\"/v[\\d.]+/containers/[^/]+/archive\"),\n",
+      "new": "    (\"GET\",    r\"/v[\\d.]+/containers/[^/]+/archive\"),\n    # proxmox-agent-lab patch 0003: docker cp first checks the target with HEAD (a stat, weaker than the GET above).\n    (\"HEAD\",   r\"/v[\\d.]+/containers/[^/]+/archive\"),\n",
+      "why": "The agent tool desktop_file upload runs 'docker cp - <container>:<dir>' through this proxy. The Docker CLI first asks HEAD /containers/<id>/archive to stat the target; the proxy allowed only GET and PUT there, so every upload failed with uploaded=false. HEAD returns only the metadata of a path, less than the GET that is already allowed.",
+      "evidence": "First acceptance run with upload reporting (CI, 28/11): desktop_file upload answered {\"uploaded\": false}. Source at commit 4ed01c4c: manager.py file_upload() uses 'docker cp -'; docker/docker-proxy.py ALLOWED has GET and PUT for containers/<id>/archive, no HEAD; the handler maps do_HEAD to the same filter."
     }
   ]
 }

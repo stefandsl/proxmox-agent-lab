@@ -168,4 +168,4 @@ The second step writes the commit and the digests into this file, the Italian gu
 
 The repository is public, but it has **no license yet**: you may read the code, and reuse needs the owner's
 permission until a license file is added. Third-party components keep their own licenses.
-Screenbox is AGPL-3.0: see [NOTICE.md](NOTICE.md) for how it is used and for the two patches that the installer applies.
+Screenbox is AGPL-3.0: see [NOTICE.md](NOTICE.md) for how it is used and for the three patches that the installer applies.

@@ -198,9 +198,17 @@ class Upstream:
         return bool(result.get("isError")), text
 
     async def shell(self, desktop_id, command, timeout=60):
+        """Standard output of a command in a desktop. The backend answers with a JSON envelope
+        {"exit_code", "stdout", "stderr"} (seen on real Docker); a plain text answer is returned as it is."""
         is_error, text = await self.mcp_call("desktop_shell", {"desktop_id": desktop_id, "command": command, "timeout": timeout}, timeout + 30)
         if is_error:
             raise UpstreamError(text[:300] or "comando fallito")
+        try:
+            envelope = json.loads(text)
+        except ValueError:
+            return text
+        if isinstance(envelope, dict) and "stdout" in envelope:
+            return str(envelope.get("stdout") or "")
         return text
 
     async def download(self, desktop_id, path):
