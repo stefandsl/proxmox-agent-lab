@@ -109,6 +109,16 @@ class Guided(unittest.TestCase):
         self.assertEqual(self.read(self.lab.sim.interfaces_path), self.original_interfaces)
         self.assertFalse(os.path.exists(self.lab.sim.sbin_dir))
 
+    def test_a_rehearsal_writes_the_image_cache_inside_the_simulation_folder(self):
+        # The guided inventory keeps the default cache /var/lib/proxmox-agent-lab/cache. In simulation it must land
+        # below the simulation folder (the first CI run on Linux found it written for real).
+        self.lab.edit(stock_node)
+        code, text, _ = self.guided(True, True, True)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(inventory.load(self.lab.inventory)["storage"]["image_cache"], "/var/lib/proxmox-agent-lab/cache")
+        cache = os.path.join(self.lab.sim.node_root, "var", "lib", "proxmox-agent-lab", "cache")
+        self.assertTrue(os.listdir(cache), "the image and the upstream source are cached inside the simulation")
+
     def test_cancel_at_the_first_question_changes_nothing(self):
         code, text, _ = self.guided(False)
         self.assertEqual(code, 0, text)

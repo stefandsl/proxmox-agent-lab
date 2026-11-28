@@ -201,7 +201,7 @@ class Installer:
             self._note("immagine", "template %d" % self.inv["image"]["template_vmid"], "riusata")
             return None
         spec = self.inv["image"] or self.lock["cloud_image"]
-        cache = self.inv["storage"]["image_cache"]
+        cache = self.pve.r.node_path(self.inv["storage"]["image_cache"])
         os.makedirs(cache, mode=0o755, exist_ok=True)
         dest = os.path.join(cache, os.path.basename(spec["url"]))
         if os.path.isfile(dest) and file_digest(dest, "sha512") == spec["sha512"]:
@@ -222,7 +222,7 @@ class Installer:
 
     def _acquire_upstream(self):
         spec = self.lock["screenbox"]
-        cache = self.inv["storage"]["image_cache"]
+        cache = self.pve.r.node_path(self.inv["storage"]["image_cache"])
         os.makedirs(cache, mode=0o755, exist_ok=True)
         dest = os.path.join(cache, "screenbox-%s.tar.gz" % spec["commit"][:12])
         if os.path.isfile(dest):

@@ -98,6 +98,7 @@ class SimRunner:
         self.controller_etc_dir = os.path.join(directory, "etc", "pal-controller")
         self.controller_opt_dir = os.path.join(directory, "opt", "proxmox-agent-lab", "controller")
         self.pve_cert_path = os.path.join(directory, "etc", "pve", "local", "pve-ssl.pem")
+        self.node_root = os.path.join(directory, "node-root")
         os.makedirs(directory, exist_ok=True)
         if not os.path.isfile(self.state_path):
             self._save(default_state())
@@ -146,6 +147,17 @@ class SimRunner:
                 self._save(state)
                 return fault
         return None
+
+    def node_path(self, path):
+        """A path of the simulated node. Every node path lands below the simulation folder, so a rehearsal writes
+        nothing else (the image cache default /var/lib/proxmox-agent-lab/cache was written for real before; found by
+        the first CI run on Linux). A path already inside the simulation folder is kept."""
+        try:
+            if os.path.commonpath([os.path.abspath(path), os.path.abspath(self.dir)]) == os.path.abspath(self.dir):
+                return path
+        except ValueError:
+            pass  # another drive (Windows): not inside the simulation folder
+        return os.path.join(self.node_root, *[p for p in path.replace("\\", "/").split("/") if p and not p.endswith(":")])
 
     # ------------------------------------------------------------------ run
     def run(self, argv, input_text=None, timeout=120):

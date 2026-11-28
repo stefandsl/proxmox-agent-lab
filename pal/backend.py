@@ -177,6 +177,10 @@ class Pve:
     def answers_ping(self, ip):
         return self.r.run(["ping", "-c", "1", "-W", "1", ip], timeout=5).ok
 
+    def node_path(self, path):
+        """A path on the node, as this runner reaches it. On a real node: the path itself."""
+        return path
+
     def storage_path(self, volid):
         res = self.r.run(["pvesm", "path", volid])
         if not res.ok:
