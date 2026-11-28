@@ -142,6 +142,23 @@ systemctl enable pal-firewall.service pal-stack.service >/dev/null 2>&1
 # Rules before anything is published. This also holds on the very first run.
 bash "$HERE/firewall.sh"
 
+# Package mirrors and name resolution fail now and then (two of the first five CI runs lost DNS inside a build).
+# A failed build is tried again twice. Before each retry the log shows the name servers a container on the default
+# bridge sees, and whether it resolves the Debian mirror, so a repeated failure can be traced.
+build_with_retry() {
+  local attempt
+  for attempt in 1 2 3; do
+    if dc "$@"; then
+      return 0
+    fi
+    [ "$attempt" -lt 3 ] || break
+    log "Build failed (attempt $attempt of 3). Name resolution seen by a container:"
+    docker run --rm --entrypoint /bin/sh debian:bookworm-slim -c 'cat /etc/resolv.conf; getent hosts deb.debian.org || echo "deb.debian.org: no answer"' 2>&1 | sed 's/^/  /' || true
+    sleep $((attempt * 20))
+  done
+  fail "image build failed three times"
+}
+
 # ---- 7. build and start, only when something changed -----------------------------------------
 # The guest certificate is part of it: a new pair must reach the running console (review round 2, finding 6).
 fingerprint="$( (cat "$COMPOSE_FILE" "$PAL_ETC/stack.env" "$HERE/patches/patches.json"; printf 'guest-tls %s\n' "$GUEST_TLS_SHA"; find "$HERE/gateway" -type f -print0 | sort -z | xargs -0 sha256sum) | sha256sum | cut -d' ' -f1)"
@@ -154,11 +171,11 @@ else
   [ "$FIRST_RUN" -eq 1 ] && RESULT="created"
   if ! docker image inspect "screenbox:c-${PAL_SCREENBOX_COMMIT:0:12}" >/dev/null 2>&1; then
     log "Building the desktop image (several minutes on the first run)"
-    dc --profile build build desktop-image
+    build_with_retry --profile build build desktop-image
     docker tag screenbox:latest "screenbox:c-${PAL_SCREENBOX_COMMIT:0:12}"
   fi
   log "Building service images"
-  dc build socket-proxy mcp dashboard gateway
+  build_with_retry build socket-proxy mcp dashboard gateway
   log "Starting the stack"
   dc up -d --remove-orphans
   printf '%s\n' "$fingerprint" >"$PAL_VAR/stack.fingerprint"
