@@ -66,6 +66,7 @@ class Agent:
     def __init__(self, key):
         self.key = key
         self.session = None
+        self.last_page_raw = ""
         self._post("initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "pal-acceptance", "version": "1"}})
         self._post("notifications/initialized", None, notify=True)
 
@@ -117,6 +118,7 @@ class Agent:
         used: the desktop browser's policy refuses it ("Evaluating a string as JavaScript violates ...")."""
         status, is_error, text, _ = self.call("desktop_chrome", desktop_id=desktop, action="page_read")
         page = _json_object(text) if status == 200 and not is_error else {}
+        self.last_page_raw = "HTTP %s error=%s %s" % (status, is_error, text[:200])
         return str(page.get("text", "")), str(page.get("title", ""))
 
 
@@ -182,7 +184,8 @@ def main():
         shown, title = a.page(desk_a)
         # The submit handler sets the heading and the title together: both prove the form was really submitted.
         record("agent.control", ("RECEIVED " + MARKER) in shown and title == "done",
-               "page shows '%s', title '%s'" % (shown.strip()[:70], title[:20]))
+               "page shows '%s', title '%s'%s" % (shown.strip()[:70], title[:20],
+                                                   "" if title == "done" else "; page_read answer: " + a.last_page_raw))
         record("viewer.takeover", human_status == 200 and (MARKER + HUMAN) in shown,
                "operator input HTTP %s; page shows the agent's text followed by the operator's text: %s" % (human_status, (MARKER + HUMAN) in shown))
         _, after, _ = admin.http("GET", "/lab/api/desktops/%s/screenshot" % desk_a, headers=cookie)

@@ -140,6 +140,14 @@ jobs:
           test "$before" = "$(sudo sha256sum /etc/pal/secrets.env | cut -d' ' -f1)"
       - name: Acceptance (agent control, viewer, persistence, isolation, reset)
         run: sudo bash /opt/pal/current/guest/acceptance.sh | tee /tmp/acceptance.log
+      - name: Volumes and proxy decisions (always, for diagnosis)
+        if: always()
+        run: |
+          sudo docker volume ls --format '{{.Name}}' | sort
+          echo "--- socket-proxy, volume requests and refusals"
+          sudo docker logs pal-socket-proxy-1 2>&1 | grep -i -E 'volume|denied|403|blocked' | tail -40 || true
+          echo "--- backend, volume and delete messages"
+          sudo docker logs pal-mcp-1 2>&1 | grep -i -E 'volume|delete|removed' | tail -40 || true
       - name: Console port is open only to the allowed sources
         run: |
           set -euo pipefail
