@@ -1,0 +1,10 @@
+{
+  "built_from_commit": "f158abd1ad8e3bcaec029e59e0846c785dabc73e",
+  "launcher_path": "bootstrap.sh",
+  "launcher_sha256": "4d17a4ba7fcddb51a7aaa5ff2eb6ba1d090b25460eb22137d5e0f8cf91e9a56e",
+  "payload_bytes": 195799,
+  "payload_files": 70,
+  "payload_path": "releases/0.1.11/pal-payload.tar.gz",
+  "payload_sha256": "cb56faddc4dd418f4e04edc3ce1428695a7c33912cf2c88ab25695c04654fe8c",
+  "version": "0.1.11"
+}
