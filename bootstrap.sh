@@ -37,9 +37,9 @@ if [ "$EUID" -eq 0 ]; then
 fi
 
 # ---- stamped by release/build_release.py - do not edit by hand --------------
-PAL_VERSION="0.1.8"
-PAL_PAYLOAD_SHA256="f3555f8b6ef543bd825e4b61df7f3ebdcf8e0b9c00629e3e8f2f922daa2f793d"
-PAL_PAYLOAD_PATH="releases/0.1.8/pal-payload.tar.gz"
+PAL_VERSION="0.1.9"
+PAL_PAYLOAD_SHA256="3078056256e54967e090d0c1440f1cb17e34ada6366f500675d19d54b1247a18"
+PAL_PAYLOAD_PATH="releases/0.1.9/pal-payload.tar.gz"
 # ------------------------------------------------------------------------------
 PAL_OWNER_REPO="stefandsl/proxmox-agent-lab"
 PAL_API="https://api.github.com"
