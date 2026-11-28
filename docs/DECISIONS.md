@@ -27,9 +27,10 @@ Evidence labels: **observed** (read or run directly), **derived** (computed from
 | G4 | Unassigned desktops are usable by every agent. | observed: `access.py` | Console assigns each desktop to its own agent and repairs the invariant every 10 seconds. |
 | G5 | Public share links give stream access by URL token, without login. | observed: `dashboard/server.py` lines 61-67 | Console refuses `/s/`, `/share-vnc/` and the share API. |
 | G6 | The admin token is accepted in the query string. | observed: `auth_middleware.py` | Console refuses credentials in the URL on `/mcp`. Upstream ports are not published. |
+| G7 | A desktop's home volume is never deleted: the Docker API proxy allows no `DELETE` on volumes, and `delete_data()` ignores the failure. A reset keeps the old files; a new desktop with the same name gets them. | observed on real Docker (CI acceptance `reset.clean`, 28/11); `manager.py` `delete_data()`; `docker-proxy.py` `ALLOWED` | `guest/patches/0002`: the proxy may delete `screenbox-<id>-home` volumes only. Checked by `reset.clean`. |
 
-None of G1-G3 could be run locally (no Docker on the development PC). They rest on source evidence and are the first
-things the real-services job and the live run must confirm. G1 deserves a private report to the upstream author.
+G1-G3 rest on source evidence and the CI acceptance on real Docker (public repository since 28/11); G7 was found there.
+The live run must confirm them on the node. G1 deserves a private report to the upstream author.
 
 ## D3. The engine is Python (standard library), the launcher is Bash
 

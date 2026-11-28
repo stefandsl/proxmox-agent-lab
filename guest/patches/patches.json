@@ -11,6 +11,16 @@
       "why": "Upstream 0.16.1 mounts the whole shared data volume read-write into every desktop. The desktop user has the same uid as the MCP server, so a shell in desktop A can read the snapshots and logs of desktop B and edit screenbox.db (agent keys, assignments). The lab requires that an agent scoped to A cannot reach B. A desktop only needs its own dossier (profile.json, recordings), so it now gets only that folder, at the same path.",
       "evidence": "Source reading at commit 4ed01c4c: manager.py create() mounts data_volume at /data/screenbox; globals.py puts screenbox.db in config.base_dir; docker/mcp/Dockerfile and docker/Dockerfile both use uid 1000. Runtime check: guest/acceptance, test 'isolation.shared_volume'.",
       "needs": "Docker Engine 26.0 or later (volume-subpath)."
+    },
+    {
+      "id": "0002-docker-proxy-allows-deleting-home-volumes",
+      "file": "docker/proxy/docker-proxy.py",
+      "sha256_before": "f90985653c1d113d82e19e2241a1438880e7c2a84afa3b3079cb5f815a511880",
+      "sha256_after": "4a083094d742cffa6b1787d871ecfba69f4b7436486dd9fef844c27e4c40e729",
+      "old": "    (\"POST\",   r\"/v[\\d.]+/volumes/create\"),\n",
+      "new": "    (\"POST\",   r\"/v[\\d.]+/volumes/create\"),\n    # proxmox-agent-lab patch 0002: delete-data may remove a desktop's own home volume, and nothing else.\n    (\"DELETE\", r\"/v[\\d.]+/volumes/screenbox-[a-z0-9][a-z0-9-]{0,62}-home\"),\n",
+      "why": "The backend's delete-data removes a desktop's home volume with 'docker volume rm', through this proxy, and ignores the result. The proxy allows no DELETE on volumes, so the home volume always stayed: a reset kept the old files, and a new desktop with the same name would get the files of the old one. Only volumes named screenbox-<desktop id>-home may be deleted; the shared data volume and any other volume stay protected.",
+      "evidence": "First acceptance run on real Docker (CI, 28/11): reset.clean found the marker file after the reset. Source at commit 4ed01c4c: manager.py delete_data() runs 'docker volume rm -f screenbox-<id>-home'; docker/proxy/docker-proxy.py ALLOWED has GET and POST for volumes and no DELETE."
     }
   ]
 }

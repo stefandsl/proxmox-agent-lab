@@ -36,7 +36,10 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>pal demo</titl
 <body style="background:#ffffff;font:28px sans-serif">
 <h1 id="t">before</h1>
 <form onsubmit="document.body.style.background='#00c853';document.getElementById('t').textContent='RECEIVED '+document.getElementById('i').value;document.title='done';return false">
-<input id="i" autofocus style="font-size:28px"><button id="b">Send</button></form></body></html>"""
+<input id="i" autofocus style="position:fixed;left:0;top:0;width:100%;height:100%;font-size:28px;background:transparent">
+<button id="b" hidden>Send</button></form></body></html>"""
+# The input covers the whole page: a real mouse click anywhere on the page gives it the keyboard focus. Upstream's
+# desktop_chrome click is a DOM click, which leaves the focus in the address bar (first real CI run).
 RESULTS = []
 # Minimal arguments that make each scoped tool do something observable.
 TOOL_ARGS = {
@@ -99,10 +102,11 @@ class Agent:
             return status, True, json.dumps(message["error"]), content
         return status, bool(result.get("isError")), text, content
 
-    def shell(self, desktop, command):
+    def shell(self, desktop, command, timeout=None):
         """Standard output of a command in the desktop ("" when the call fails). The backend answers with a JSON
         envelope {"exit_code", "stdout", "stderr"}; plain text is accepted too (first real CI run)."""
-        status, is_error, text, _ = self.call("desktop_shell", desktop_id=desktop, command=command)
+        extra = {"timeout": timeout} if timeout else {}
+        status, is_error, text, _ = self.call("desktop_shell", desktop_id=desktop, command=command, **extra)
         if status != 200 or is_error:
             return ""
         envelope = _json_object(text)
@@ -167,7 +171,8 @@ def main():
         a.call("desktop_chrome", desktop_id=desk_a, action="navigate", url="file:///home/screenbox/workspace/demo.html")
         time.sleep(3)
         _, before, _ = admin.http("GET", "/lab/api/desktops/%s/screenshot" % desk_a, headers=cookie)
-        a.call("desktop_chrome", desktop_id=desk_a, action="click", selector="#i")
+        a.call("desktop_click", desktop_id=desk_a, x=640, y=480)
+        time.sleep(1)
         a.call("desktop_type", desktop_id=desk_a, text=MARKER)
         # The operator types into the same desktop through the dashboard, as a person taking control would.
         human_status, human_raw, _ = admin.http("POST", "/api/input", {"id": desk_a, "action": "type", "text": HUMAN}, cookie)
@@ -248,7 +253,8 @@ def main():
             count = len(probe.split())
             script = ("for t in %s; do h=${t%%:*}; p=${t##*:}; if timeout 3 bash -c \"exec 3<>/dev/tcp/$h/$p\" 2>/dev/null; "
                       "then echo \"OPEN $t\"; else echo \"closed $t\"; fi; done" % probe)
-            out = a.shell(desk_a, script)
+            # About 20 probes of up to 3 s each: longer than the shell tool's default of 30 s.
+            out = a.shell(desk_a, script, timeout=150)
             opened = [line for line in out.splitlines() if line.startswith("OPEN")]
             checked = len([line for line in out.splitlines() if line.startswith(("OPEN", "closed"))])
             internet = a.shell(desk_a, "timeout 6 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null && echo up || echo down").strip()
