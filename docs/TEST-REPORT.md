@@ -62,12 +62,10 @@ review found blockers in each. Do not install them.
 The last set was changed without a further review. The console findings are confirmed closed. The launcher and
 file-handling changes of 0.1.3 are tested by the builder only. The code is reviewed, not proven.
 
-**Why real services are pending.** Two independent ways to run Docker were closed when this was written.
-(1) GitHub Actions does not start jobs on private repositories of this account: *"recent account payments have failed
-or your spending limit needs to be increased"*. (2) WSL on the development PC hangs when a distribution starts, so
-there is no local Docker. No other Docker-capable runner was reachable without spending money or publishing code.
-The same two facts keep three Linux-only checks pending (symbolic links, the launcher run by root).
-One action by the owner unblocks it: fix Actions billing, then `gh workflow run ci`.
+**Real services since 28/11.** The repository is public, so GitHub Actions runs on every push: all suites and lint
+on Linux, the launcher as root, and the real stack (pinned Screenbox and the lab console) on Docker with the
+health checks, the acceptance test, the firewall checks and a browser run. The first runs found defects that no
+fixture could: section 13. Linux-only checks that were pending (symbolic links, the launcher run by root) now run.
 
 Commands to repeat everything that passed:
 
@@ -314,3 +312,31 @@ on Windows with Python standing in for bash.
   Nothing is destroyed: every delete re-checks ownership. Keep the computer VMID range free of other VMs.
 - The simulator once wrote test data to `G:\var\lib\proxmox-agent-lab` on the development PC (path bug, fixed).
   The folder holds only simulated data and can be deleted.
+
+## 13. Continuous integration on Linux and real Docker (since 28/11) - PASS (real services: CI)
+
+Workflow `.github/workflows/ci.yml`, GitHub-hosted Ubuntu 24.04 runners. Job `fixture`: ShellCheck 0.11.0, pyflakes,
+every test suite, the launcher as root (download test with the Actions token), Compose validation, payload
+determinism. Job `real-services`: the pinned upstream verified by tree digest, the guest setup on the runner's Docker,
+health, a second setup that changes nothing, the acceptance test (10 checks), console exposure from two network
+namespaces, listening sockets, a Docker restart, a browser run.
+
+What the first runs found, each fixed and kept as a check:
+
+| Found | Cause | Fix |
+|---|---|---|
+| Console image did not build | `typing_extensions` missing from the hash lock (aiohttp needs it on Python 3.12) | lock regenerated with it |
+| Simulation wrote outside its folder | the image cache path was used as is in a rehearsal | node paths map below the simulation folder |
+| Health check refused (HTTP 400) | the backend needs an MCP session; the check sent a bare request | `initialize` first, as a client does |
+| Viewer "container IP not found" | the dashboard reached the backend by a name that resolved to its desktop-network address, which the firewall drops | control-only alias `mcp-control` |
+| Builds and desktops lost DNS on some runners | the VM's resolver was on a private address (10.0.0.2), which the firewall drops | port 53 open to the configured and the VM's own resolvers |
+| Root launcher refused the Actions token | token format check too narrow (the token has `-` and `.`) | wider safe character set |
+| A failing acceptance step passed | the step piped into `tee` without `pipefail` | bash with `pipefail` for every step |
+| Shell output misread | the backend answers `desktop_shell` with a JSON envelope | console and acceptance read `stdout` |
+| Agent page checks failed | script evaluation is refused, and the extension does not run on `file://` | `page_read` on a page served over local HTTP; a real click for focus |
+| Reset kept old files; a new desktop could inherit them | the Docker API proxy refused deleting home volumes | upstream patch `0002` (gap G7) |
+| Agent file upload never worked | `docker cp` needs `HEAD` on the archive path, refused by the proxy; then the proxy dropped the chunked archive and Docker still answered success | upstream patches `0003` and `0004` (gap G8) |
+| Create dialog froze | one failed poll ended the follow loop | polls retried for two minutes |
+| A slow screen failed the create and hid the agent key | 120 s readiness limit | 5 minutes, then a warning instead of a failure |
+
+The fake backend now answers in the same shapes as the real one (shell envelope, `page_read`, refused `eval`).
