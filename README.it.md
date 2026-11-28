@@ -373,3 +373,8 @@ indirizzo libero di quell'intervallo con cloud-init (Linux: cloud-init, Windows:
 - Un file che l'installer non ha scritto non viene mai sovrascritto né cancellato (snippet cloud-init, script di rete,
   `/etc/network/interfaces` modificato da altri). In quel caso l'installer si ferma e dice quale file controllare.
 - Limiti noti e prove ancora da fare sul nodo reale: `docs/TEST-REPORT.md`.
+
+## 14. Licenza
+
+GNU AGPL-3.0 (file `LICENSE`), come Screenbox. Chi offre ad altri, in rete, una copia modificata del lab deve offrire
+anche il suo codice sorgente. I componenti di terzi mantengono le loro licenze (`NOTICE.md`).

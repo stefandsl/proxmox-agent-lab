@@ -23,7 +23,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OWNER_REPO = "stefandsl/proxmox-agent-lab"
 FIXED_MTIME = 1767225600  # 2026-01-01T00:00:00Z, so equal inputs give equal bytes
 PAYLOAD_ROOTS = ("pal/", "guest/", "lock/")
-PAYLOAD_FILES = ("VERSION", "NOTICE.md", "inventory.example.toml")
+PAYLOAD_FILES = ("VERSION", "LICENSE", "NOTICE.md", "inventory.example.toml")
 TEXT_SUFFIXES = (".py", ".sh", ".yml", ".yaml", ".json", ".toml", ".md", ".txt", ".html", ".css", ".js", ".lock", ".service", ".conf")
 BEGIN, END = "<!-- BEGIN GENERATED COMMANDS -->", "<!-- END GENERATED COMMANDS -->"
 
@@ -69,7 +69,7 @@ def build_payload(dest):
             path = os.path.join(REPO, rel)
             with open(path, "rb") as fh:
                 data = fh.read()
-            if rel.endswith(TEXT_SUFFIXES) and b"\r\n" in data:
+            if (rel.endswith(TEXT_SUFFIXES) or rel == "LICENSE") and b"\r\n" in data:
                 sys.exit("CRLF line endings in %s. Convert to LF before a release." % rel)
             info = tarfile.TarInfo(rel)
             info.size = len(data)

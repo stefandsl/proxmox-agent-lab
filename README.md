@@ -166,6 +166,7 @@ The second step writes the commit and the digests into this file, the Italian gu
 
 ## License
 
-The repository is public, but it has **no license yet**: you may read the code, and reuse needs the owner's
-permission until a license file is added. Third-party components keep their own licenses.
+[GNU AGPL-3.0](LICENSE). It matches Screenbox, which the lab installs and patches (`guest/patches/`): if you run a
+changed copy for other people over a network, you must offer them its source. Third-party components keep their own
+licenses ([NOTICE.md](NOTICE.md)).
 Screenbox is AGPL-3.0: see [NOTICE.md](NOTICE.md) for how it is used and for the four patches that the installer applies.

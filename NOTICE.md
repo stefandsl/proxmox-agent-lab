@@ -1,6 +1,6 @@
 # Notices
 
-This repository holds original integration code for a private lab. It is not open source.
+This repository holds original integration code for a private lab, under the GNU AGPL-3.0 (`LICENSE`).
 It installs and talks to the third-party components below. Their licenses stay with them.
 
 ## Components used and how
