@@ -20,16 +20,16 @@ You need:
 - Internet access for the new VM (packages and images).
 
 <!-- BEGIN GENERATED COMMANDS -->
-Release **0.1.10**, commit `a5b87a40def93e5f166fc6eee9dd325519e348dc`
+Release **0.1.11**, commit `05f9c3f68db227f265bb02809471b66e0c5d9a4a`
 
-SHA-256 of `bootstrap.sh`: `c030f02ad37e48af0724d4345ffb390af75f8c2d588539320b7070738ac08ce3`
+SHA-256 of `bootstrap.sh`: `4d17a4ba7fcddb51a7aaa5ff2eb6ba1d090b25460eb22137d5e0f8cf91e9a56e`
 
 Paste this in the root shell of the node. It downloads the launcher from this public repository (no token),
 checks its digest and starts the guided questions. Nothing is created before you approve the plan.
 
 ```bash
-curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 $([ -s /root/.config/pal/github.curlrc ] && echo --config /root/.config/pal/github.curlrc) --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=a5b87a40def93e5f166fc6eee9dd325519e348dc' && echo 'c030f02ad37e48af0724d4345ffb390af75f8c2d588539320b7070738ac08ce3  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
-  && /bin/bash -p /root/pal-bootstrap.sh --ref a5b87a40def93e5f166fc6eee9dd325519e348dc
+curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 $([ -s /root/.config/pal/github.curlrc ] && echo --config /root/.config/pal/github.curlrc) --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=05f9c3f68db227f265bb02809471b66e0c5d9a4a' && echo '4d17a4ba7fcddb51a7aaa5ff2eb6ba1d090b25460eb22137d5e0f8cf91e9a56e  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
+  && /bin/bash -p /root/pal-bootstrap.sh --ref 05f9c3f68db227f265bb02809471b66e0c5d9a4a
 ```
 <!-- END GENERATED COMMANDS -->
 
