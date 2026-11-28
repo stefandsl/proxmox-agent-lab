@@ -2,9 +2,12 @@ name: ci
 # fixture:        lint, engine, guided mode and console tests on a simulated node and a fake backend.
 # real-services:  the real stack (pinned Screenbox + lab console) on the runner's Docker, then the
 #                 deterministic acceptance test, the firewall checks and a browser run.
-# Manual start only, until GitHub Actions can run on this private repository again
-# (account billing). Start it with:  gh workflow run ci
+# The repository is public, so Actions runs at no cost: on every push to main, on pull requests, or by hand
+# (gh workflow run ci).
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,16 +27,25 @@ jobs:
         with:
           python-version: "3.12"
       - name: ShellCheck
-        run: shellcheck -x -S style bootstrap.sh guest/*.sh tests/test_distribution.sh
+        run: shellcheck -x -S style bootstrap.sh guest/*.sh guest-tools/linux/*.sh tests/test_distribution.sh
       - name: Console dependencies (hash-locked)
         run: "pip install --require-hashes --only-binary=:all: -r guest/gateway/requirements.lock"
-      - name: Engine, guided mode and console tests
-        run: python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway
+      - name: Pyflakes
+        run: |
+          pip install --quiet pyflakes==3.2.0
+          python -m pyflakes pal guest/gateway tests release guest-tools
+      - name: Dashboard script syntax
+        run: node --check guest/gateway/palgw/static/app.js
+      - name: Every test suite (engine, guided mode, console, controller, computers, agent API)
+        run: >-
+          python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway
+          tests.test_computers tests.test_controller tests.test_controller_guest tests.test_rfb tests.test_computers_console
+          tests.test_computers_chain tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow
       - name: Engine also runs on the oldest supported Python (Proxmox VE 8 ships 3.11)
         run: |
           sudo apt-get -qq install -y python3.11 >/dev/null 2>&1 || echo "python3.11 not available on this runner: skipped"
           if command -v python3.11 >/dev/null; then python3.11 -m unittest tests.test_engine tests.test_guided; fi
-      - name: Launcher as root on Linux (private download, folder checks, symbolic links)
+      - name: Launcher as root on Linux (authenticated download, folder checks, symbolic links)
         env:
           READ_TOKEN: ${{ github.token }}
         run: |
