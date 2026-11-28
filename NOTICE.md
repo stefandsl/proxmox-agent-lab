@@ -7,7 +7,7 @@ It installs and talks to the third-party components below. Their licenses stay w
 
 | Component | Revision | License | How it is used | Copied into this repository |
 |---|---|---|---|---|
-| [Screenbox](https://github.com/dklymentiev/screenbox) | 0.16.1, commit `4ed01c4cda3e65f5d49515e6a1522dfda36fd36a` | AGPL-3.0 | Desktop runtime, MCP server, upstream dashboard. Downloaded at install time, verified against `lock/upstream.lock.json`, built inside the application VM. Two patches are applied before the build, both in `guest/patches/patches.json`: `0001` (one line of `src/screenbox/manager.py`) and `0002` (one rule added to `docker/proxy/docker-proxy.py`). | No. The patch text is in this repository |
+| [Screenbox](https://github.com/dklymentiev/screenbox) | 0.16.1, commit `4ed01c4cda3e65f5d49515e6a1522dfda36fd36a` | AGPL-3.0 | Desktop runtime, MCP server, upstream dashboard. Downloaded at install time, verified against `lock/upstream.lock.json`, built inside the application VM. Two patches are applied before the build, both in `guest/patches/patches.json`: `0001` (one line of `src/screenbox/manager.py`) and `0002` (one rule added to `docker/docker-proxy.py`). | No. The patch text is in this repository |
 | noVNC (inside the Screenbox dashboard) | as shipped in the Screenbox revision | MPL-2.0 | Browser VNC client served by the upstream dashboard. | No |
 | pako (inside noVNC) | as shipped | MIT and zlib | Used by noVNC. | No |
 | [noVNC](https://github.com/novnc/noVNC) for the screen of VM computers | 1.7.0, commit `63107bd06d9e1f6136ff21aeda8cd62cbf0d433e` | MPL-2.0 (pako inside: MIT and zlib) | Browser VNC client of the lab console. Downloaded when the console image is built, checked by SHA-256 `06dac239be3973ed79a00e357a68aab996e6ed2fd496ee2cc6e6a34020344ac9`, used unmodified. Its `LICENSE.txt` ships with it. | No |
@@ -21,7 +21,7 @@ It installs and talks to the third-party components below. Their licenses stay w
 
 - The lab runs Screenbox at the pinned commit **with two patches**. The source is public at that commit.
   `0001` changes one line of `src/screenbox/manager.py`: a desktop mounts only its own folder of the data volume,
-  not the whole volume. `0002` adds one rule to `docker/proxy/docker-proxy.py`: the backend may delete a desktop's own
+  not the whole volume. `0002` adds one rule to `docker/docker-proxy.py`: the backend may delete a desktop's own
   home volume (`screenbox-<id>-home`), so a reset or a removal really clears it. The exact text, the reason and the
   digests before and after are in `guest/patches/patches.json`. The patches are AGPL-3.0, like the files they change.
 - That file is part of every installation: in the application VM it is at `/opt/pal/current/guest/patches/patches.json`.

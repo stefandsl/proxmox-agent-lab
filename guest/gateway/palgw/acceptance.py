@@ -170,7 +170,11 @@ def main():
         # ---- agent.control, viewer.takeover, viewer.same_session ------------------------------
         a.call("desktop_file", desktop_id=desk_a, action="upload", path="/home/screenbox/workspace/demo.html",
                content_base64=base64.b64encode(PAGE.encode()).decode())
-        a.call("desktop_chrome", desktop_id=desk_a, action="navigate", url="file:///home/screenbox/workspace/demo.html")
+        # Served over HTTP on the desktop's own loopback: the browser extension behind page_read does not run on
+        # file:// pages (first real CI runs: "Extension command 'pageRead' timed out").
+        a.shell(desk_a, "cd /home/screenbox/workspace && setsid nohup python3 -m http.server 8099 --bind 127.0.0.1 "
+                        ">/dev/null 2>&1 < /dev/null & sleep 1; echo started")
+        a.call("desktop_chrome", desktop_id=desk_a, action="navigate", url="http://127.0.0.1:8099/demo.html")
         time.sleep(3)
         _, before, _ = admin.http("GET", "/lab/api/desktops/%s/screenshot" % desk_a, headers=cookie)
         a.call("desktop_click", desktop_id=desk_a, x=640, y=480)

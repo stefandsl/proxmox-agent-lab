@@ -241,8 +241,10 @@ class Fake:
             if action == "navigate":
                 url = args.get("url", "")
                 d["typed"] = ""
-                if url.startswith("file://"):
-                    exists = self._read(d, url[7:]) is not None
+                # A page served by a local HTTP server in the workspace (as the acceptance test does) or a file URL.
+                local = "/home/screenbox/workspace/" + url.split("/", 3)[3] if url.startswith("http://127.0.0.1:8099/") else None
+                if url.startswith("file://") or local:
+                    exists = self._read(d, local or url[7:]) is not None
                     d["page"] = {"url": url, "title": "Demo" if exists else "File not found", "text": "before" if exists else "ERR_FILE_NOT_FOUND",
                                  "bg": "#ffffff" if exists else "#444444", "doc_title": "pal demo" if exists else ""}
                 else:

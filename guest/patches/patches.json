@@ -14,13 +14,13 @@
     },
     {
       "id": "0002-docker-proxy-allows-deleting-home-volumes",
-      "file": "docker/proxy/docker-proxy.py",
-      "sha256_before": "f90985653c1d113d82e19e2241a1438880e7c2a84afa3b3079cb5f815a511880",
-      "sha256_after": "4a083094d742cffa6b1787d871ecfba69f4b7436486dd9fef844c27e4c40e729",
+      "file": "docker/docker-proxy.py",
+      "sha256_before": "75fa91e710d261d4b6f7f06d2cf782576029f0b4c1465c8447ad0dce067a1a19",
+      "sha256_after": "456644654d52c5e4f537156ac92cd1c65d39976f0ffc2b5593e9c8afab0bf823",
       "old": "    (\"POST\",   r\"/v[\\d.]+/volumes/create\"),\n",
       "new": "    (\"POST\",   r\"/v[\\d.]+/volumes/create\"),\n    # proxmox-agent-lab patch 0002: delete-data may remove a desktop's own home volume, and nothing else.\n    (\"DELETE\", r\"/v[\\d.]+/volumes/screenbox-[a-z0-9][a-z0-9-]{0,62}-home\"),\n",
       "why": "The backend's delete-data removes a desktop's home volume with 'docker volume rm', through this proxy, and ignores the result. The proxy allows no DELETE on volumes, so the home volume always stayed: a reset kept the old files, and a new desktop with the same name would get the files of the old one. Only volumes named screenbox-<desktop id>-home may be deleted; the shared data volume and any other volume stay protected.",
-      "evidence": "First acceptance run on real Docker (CI, 28/11): reset.clean found the marker file after the reset. Source at commit 4ed01c4c: manager.py delete_data() runs 'docker volume rm -f screenbox-<id>-home'; docker/proxy/docker-proxy.py ALLOWED has GET and POST for volumes and no DELETE."
+      "evidence": "First acceptance run on real Docker (CI, 28/11): reset.clean found the marker file after the reset. Source at commit 4ed01c4c: manager.py delete_data() runs 'docker volume rm -f screenbox-<id>-home'; docker/proxy/docker-proxy.py ALLOWED has GET and POST for volumes and no DELETE. The image is built from docker/docker-proxy.py (build context docker/, COPY docker-proxy.py); the older copy at docker/proxy/docker-proxy.py is not used. CI showed the proxy answering 'Blocked: DELETE /v1.48/volumes/...' while the patch sat in the unused copy."
     }
   ]
 }
