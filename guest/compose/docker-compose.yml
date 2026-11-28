@@ -10,12 +10,9 @@ name: pal
 services:
   desktop-image:
     # Builds the desktop image that the backend starts for every desktop. Never runs as a service.
-    # Build steps use the host network: our firewall governs the container bridges, and a build must not
-    # depend on it (two of the first four CI runs lost DNS inside the build).
     build:
       context: ../../upstream/docker
       dockerfile: Dockerfile
-      network: host
     image: screenbox:latest
     entrypoint: ["true"]
     network_mode: none
@@ -25,7 +22,6 @@ services:
     build:
       context: ../../upstream/docker
       dockerfile: proxy/Dockerfile
-      network: host
     image: pal/screenbox-docker-proxy:${PAL_SCREENBOX_TAG:?missing}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
@@ -42,7 +38,6 @@ services:
     build:
       context: ../../upstream
       dockerfile: docker/mcp/Dockerfile
-      network: host
     image: pal/screenbox-mcp:${PAL_SCREENBOX_TAG:?missing}
     depends_on:
       - socket-proxy
@@ -76,7 +71,6 @@ services:
     build:
       context: ../../upstream/dashboard
       dockerfile: Dockerfile
-      network: host
     image: pal/screenbox-dashboard:${PAL_SCREENBOX_TAG:?missing}
     depends_on:
       - mcp
@@ -104,7 +98,6 @@ services:
   gateway:
     build:
       context: ../gateway
-      network: host
     image: pal/gateway:${PAL_RELEASE_TAG:?missing}
     depends_on:
       - mcp
