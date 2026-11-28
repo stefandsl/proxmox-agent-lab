@@ -73,12 +73,24 @@ trap 'rm -f "$RULES"' EXIT
   echo "-A PAL-FWD -i docker0 -o $DESK_IF -j DROP"
   echo "-A PAL-FWD -i $DESK_IF -o docker0 -j DROP"
 
-  # ---- 4. desktops never reach private networks, except the configured DNS servers on port 53 only:
-  #         image builds and desktops need name resolution, and a resolver may sit on a private address
-  #         (for example the router of the LAN).
+  # ---- 4. desktops never reach private networks, except the DNS servers on port 53 only: image builds and
+  #         desktops need name resolution, and a resolver may sit on a private address (the router of the LAN,
+  #         or a cloud resolver such as 10.0.0.2, which cost two CI runs). The servers are the configured ones
+  #         plus the ones this VM really uses (Docker gives containers the same, without the loopback ones).
   IFS=',' read -r -a RESOLVERS <<<"${PAL_DNS:-}"
+  for file in /run/systemd/resolve/resolv.conf /etc/resolv.conf; do
+    [ -r "$file" ] || continue
+    while read -r key value _; do
+      [ "$key" = "nameserver" ] && RESOLVERS+=("$value")
+    done <"$file"
+  done
+  declare -A SEEN=()
   for dns in "${RESOLVERS[@]}"; do
-    [ -n "$dns" ] || continue
+    # IPv4 only (the rules are iptables), never a loopback address, each once.
+    [[ "$dns" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || continue
+    case "$dns" in 127.*) continue ;; esac
+    [ -z "${SEEN[$dns]:-}" ] || continue
+    SEEN[$dns]=1
     for proto in udp tcp; do
       echo "-A PAL-FWD -i docker0 -d $dns/32 -p $proto --dport 53 -j RETURN"
       echo "-A PAL-FWD -i $DESK_IF -s $DESK_RANGE -d $dns/32 -p $proto --dport 53 -j RETURN"

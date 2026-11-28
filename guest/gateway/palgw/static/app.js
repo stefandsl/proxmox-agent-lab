@@ -42,6 +42,7 @@
     if (!response.ok) {
       const error = new Error(data.error || ("Errore " + response.status));
       error.data = data;
+      error.status = response.status;
       throw error;
     }
     return data;
@@ -351,14 +352,42 @@
     }));
   }
 
+  // Follow a job until it ends. A creation takes minutes on a busy host: a poll that fails (network, 5xx) is
+  // tried again for up to two minutes, with a note in the dialog, instead of leaving the steps frozen.
+  // A job the console no longer knows (404) ends the follow with a clear error.
   async function follow(job, list, onUpdate) {
+    let failingSince = 0;
     for (;;) {
       renderSteps(list, job);
       if (onUpdate) onUpdate(job);
       if (job.state !== "running") return job;
       await new Promise(function (resolve) { setTimeout(resolve, 1500); });
-      job = await api("GET", "/lab/api/jobs/" + job.id);
+      try {
+        job = await api("GET", "/lab/api/jobs/" + job.id);
+        failingSince = 0;
+        setFollowNote(list, "");
+      } catch (err) {
+        if (err.status === 404) {
+          return Object.assign({}, job, { state: "failed", error: "L'operazione non è più nota alla console: ricaricare la pagina." });
+        }
+        failingSince = failingSince || Date.now();
+        if (Date.now() - failingSince > 120000) {
+          return Object.assign({}, job, { state: "failed", error: "La console non risponde da due minuti: " + err.message });
+        }
+        setFollowNote(list, "Collegamento interrotto, riprovo ...");
+      }
     }
+  }
+
+  function setFollowNote(list, text) {
+    let note = list.parentNode.querySelector(".follow-note");
+    if (!note) {
+      note = document.createElement("p");
+      note.className = "follow-note muted";
+      list.parentNode.insertBefore(note, list.nextSibling);
+    }
+    note.textContent = text;
+    note.hidden = !text;
   }
 
   function nounOf(target) { return target.kind === "computer" ? "Computer " : "Desktop "; }
