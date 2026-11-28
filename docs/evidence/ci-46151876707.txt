@@ -1,0 +1,66 @@
+# CI run 46151876707 on commit 49c592be1ce07c3b32d60024c4b93de7807853f2 (GitHub-hosted ubuntu-24.04). Lines copied from the job logs.
+# https://github.com/stefandsl/proxmox-agent-lab/actions/runs/46151876707
+real-services | upstream verified: 4ed01c4cda3e65f5d49515e6a1522dfda36fd36a 261 files
+real-services | PAL_SECRETS=generated
+real-services | PAL_SETUP_RESULT=created
+real-services | PAL_HEALTH backend ok desktops=1
+real-services | PAL_HEALTH agent ok scoped key accepted for desk-1, wrong key refused, other desktop refused
+real-services | PAL_HEALTH frontend ok login page served, anonymous refused, session works
+real-services | PAL_HEALTH desktop ok screen 19226 bytes, agent command executed
+real-services | PAL_HEALTH viewer ok viewer page served, screen stream delivers data (12 bytes in the first frame)
+real-services | PAL_SECRETS=kept
+real-services | PAL_SETUP_RESULT=unchanged
+real-services | PAL_ACCEPT files.upload PASS desktop_file upload into the workspace: { "uploaded": true, "path": "/home/screenbox/workspace/demo.html", "size": 518 }
+real-services | PAL_ACCEPT agent.control PASS page shows 'RECEIVED pal-324705eb91-oped0d', title 'done'
+real-services | PAL_ACCEPT viewer.takeover PASS operator input HTTP 200; page shows the agent's text followed by the operator's text: True
+real-services | PAL_ACCEPT viewer.same_session PASS operator view changed (26010 -> 41029 bytes), differs from the other desktop, stream frame 12 bytes (HTTP/1.1 101 Switchi)
+real-services | PAL_ACCEPT concurrency PASS both desktops run and answer: acc-a-f76f6, acc-b-f76f6
+real-services | PAL_ACCEPT persistence.stop PASS state while stopped: stopped, file after start: pal-324705eb91, the submitted page (RAM) is gone: True
+real-services | PAL_ACCEPT isolation.scope PASS agent B refused on desktop A for 21 calls (every scoped tool, lifecycle actions, overview)
+real-services | PAL_ACCEPT isolation.network PASS 19 TCP probes from inside desktop A (10.200.1.1:22 10.200.1.1:8006 172.17.0.1:22 172.17.0.4:3389 172.17.0.4:5900 172.17.0.4:8765 172.17.0.4:9222 172.18.0.2:2375 172.18.0.3:8080 172.18.0.4:16000 172.18.0.5:8080 172.19.0.2:8080 172.30.0.10:8080 172.30.0.11:16000 172.30.0.130:3389 172.30.0.130:5900 172.30.0.130:8765 172.30.0.130:9222 172.30.0.1:22), open: none; outbound Internet up, expected up
+real-services | PAL_ACCEPT isolation.volume PASS inside desktop A the data volume shows: desktops --- acc-a-f76f6 --- db-hidden 
+real-services | PAL_ACCEPT reset.clean PASS job done, marker after reset: absent, exports kept: 1, same key works: True
+real-services | PAL_ACCEPT_RESULT pass=10 fail=0
+real-services | allowed source 10.200.1.2: reached the console
+real-services | other source 10.200.2.2: refused
+real-services | PAL_HEALTH backend ok desktops=1
+real-services | PAL_HEALTH agent ok scoped key accepted for desk-1, wrong key refused, other desktop refused
+real-services | PAL_HEALTH frontend ok login page served, anonymous refused, session works
+real-services | PAL_HEALTH desktop ok screen 19218 bytes, agent command executed
+real-services | PAL_HEALTH viewer ok viewer page served, screen stream delivers data (12 bytes in the first frame)
+real-services | PAL_HEALTH backend ok desktops=1
+real-services | PAL_HEALTH agent ok scoped key accepted for desk-1, wrong key refused, other desktop refused
+real-services | PAL_HEALTH frontend ok login page served, anonymous refused, session works
+real-services | PAL_HEALTH desktop ok screen 19218 bytes, agent command executed
+real-services | PAL_HEALTH viewer ok viewer page served, screen stream delivers data (12 bytes in the first frame)
+real-services | PAL_UI PASS desktop ui-b13c65 created from the frontend, opened, painted {'w': 1280, 'h': 800, 'lit': 1568}, removed
+fixture | Ran 285 tests in 452.336s
+fixture | OK (skipped=1)
+fixture | PASS  published plan command with the optional token: download, digest verified, plan printed
+fixture | PASS  downloaded launcher digest equals the published digest
+fixture | PASS  launcher verified the payload digest before unpacking
+fixture | PASS  second run reuses the verified release
+fixture | PASS  no token: anonymous download from the public repository, digests verified, plan printed
+fixture | PASS  wrong token: download refused (rc=22), no file kept, nothing executed
+fixture | PASS  wrong digest: sha256sum refused the launcher (rc=1), no banner printed and no release folder created
+fixture | PASS  HTTP error: no body saved (rc=22), nothing executed
+fixture | PASS  launcher, wrong token: exit 3, no release unpacked
+fixture | PASS  launcher, missing payload: exit 3 (HTTP 404), nothing executed
+fixture | PASS  local bundle, corrupt bytes: exit 8, nothing unpacked or executed
+fixture | PASS  local bundle, intact: verified and executed without a credential
+fixture | PASS  credential file with extra curl options: refused (exit 3)
+fixture | PASS  launcher never follows a redirect (with or without a token)
+fixture | PASS  token found in no log and in no file produced by the test (credential file excluded)
+fixture | PASS  hostile launch folder: planted Python modules were not imported, the verified release ran
+fixture | PASS  tampered program files beside the cached archive were not run
+fixture | PASS  the per-run program folder is removed when the installer ends
+fixture | PASS  launcher: fixed interpreter, install folder and credential path outside simulation
+fixture | PASS  launcher: the copy that is hashed is the copy that is unpacked
+fixture | PASS  launcher: privileged restart first, PATH fixed before the options, no command substitution before that
+fixture | PASS  hostile environment: exported functions are not used and no external program is needed for the help text
+fixture | PASS  old run folders: the launcher's own old folder is removed; a new one, an unmarked one and other folders stay
+fixture | PASS  folder check: owner, group and other write, sticky, file and missing folder (10 cases, stubbed owner and mode)
+fixture | PASS  folder check: a symbolic link on the way is refused
+fixture | PASS  root branch: rehearsal under /root works; under /tmp and through a symbolic link it is refused (exit 3)
+fixture | RESULT pass=26 fail=0 skip=0
+fixture | payload sha256 4ed4a674085670d95230665e91336a5196e1c75831677baae134b7698e0a23a5
