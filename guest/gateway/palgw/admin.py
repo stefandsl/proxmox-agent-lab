@@ -139,14 +139,42 @@ def cmd_ensure_desktop(args):
     return 0
 
 
+def _rpc_message(raw):
+    """The last JSON-RPC message of an answer (plain JSON or server-sent events)."""
+    text = raw.decode("utf-8", "replace")
+    message = None
+    for line in text.splitlines():
+        candidate = line[5:].strip() if line.startswith("data:") else line.strip()
+        if candidate.startswith("{"):
+            try:
+                message = json.loads(candidate)
+            except ValueError:
+                continue
+    return message
+
+
 def _mcp(method, params, key, timeout=90):
-    body = {"jsonrpc": "2.0", "id": 1, "method": method}
-    if params is not None:
-        body["params"] = params
+    """One MCP request as a real client sends it: initialize, take the session id, notifications/initialized,
+    then the request. The backend answers 400 to a request outside a session (first CI run on real services).
+    An answer other than 200 to initialize (for example 401 for a wrong key) is returned as it is."""
     headers = {"Accept": "application/json, text/event-stream"}
     if key:
         headers["X-API-Key"] = key
+    init = {"jsonrpc": "2.0", "id": 0, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "pal-health", "version": "1"}}}
+    status, raw, hdrs = http("POST", "/mcp", init, headers, timeout)
+    if status != 200:
+        return status, _rpc_message(raw), hdrs
+    session = next((v for k, v in hdrs.items() if k.lower() == "mcp-session-id"), None)
+    if session:
+        headers["Mcp-Session-Id"] = session
+    http("POST", "/mcp", {"jsonrpc": "2.0", "method": "notifications/initialized"}, headers, timeout)
+    body = {"jsonrpc": "2.0", "id": 1, "method": method}
+    if params is not None:
+        body["params"] = params
     status, raw, hdrs = http("POST", "/mcp", body, headers, timeout)
+    if session:
+        http("DELETE", "/mcp", None, headers, 15)
     text = raw.decode("utf-8", "replace")
     message = None
     for line in text.splitlines():

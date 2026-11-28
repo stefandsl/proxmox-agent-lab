@@ -54,7 +54,10 @@ services:
       SCREENBOX_REQUIRE_AUTH: "true"
       DOCKER_HOST: tcp://socket-proxy:2375
     networks:
-      control: {}
+      # "mcp" alone can resolve to the desktop-network address, where the firewall drops dashboard -> backend
+      # (first CI run on real services: "container IP not found"). Peers use the control-only name.
+      control:
+        aliases: [mcp-control]
       desktops:
         ipv4_address: 172.30.0.10
     restart: unless-stopped
@@ -80,7 +83,7 @@ services:
       SCREENBOX_DESKTOPS_DIR: /data/screenbox/desktops
       SCREENBOX_DOCKER_NETWORK: pal_desktops
       SCREENBOX_API_TOKEN: ${SCREENBOX_API_TOKEN:?missing}
-      SCREENBOX_MCP_API_URL: http://mcp:8080
+      SCREENBOX_MCP_API_URL: http://mcp-control:8080
     networks:
       control: {}
       desktops:
@@ -106,7 +109,7 @@ services:
       - /etc/pal/guest-tls:/etc/pal/guest-tls:ro
     environment:
       PAL_DATA: /data/pal
-      PAL_UPSTREAM_API: http://mcp:8080
+      PAL_UPSTREAM_API: http://mcp-control:8080
       PAL_UPSTREAM_DASH: http://dashboard:16000
       PAL_UPSTREAM_DATA: /data/screenbox
       PAL_INVENTORY: /etc/pal/inventory.json

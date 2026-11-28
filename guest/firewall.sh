@@ -73,7 +73,17 @@ trap 'rm -f "$RULES"' EXIT
   echo "-A PAL-FWD -i docker0 -o $DESK_IF -j DROP"
   echo "-A PAL-FWD -i $DESK_IF -o docker0 -j DROP"
 
-  # ---- 4. desktops never reach private networks
+  # ---- 4. desktops never reach private networks, except the configured DNS servers on port 53 only:
+  #         image builds and desktops need name resolution, and a resolver may sit on a private address
+  #         (for example the router of the LAN).
+  IFS=',' read -r -a RESOLVERS <<<"${PAL_DNS:-}"
+  for dns in "${RESOLVERS[@]}"; do
+    [ -n "$dns" ] || continue
+    for proto in udp tcp; do
+      echo "-A PAL-FWD -i docker0 -d $dns/32 -p $proto --dport 53 -j RETURN"
+      echo "-A PAL-FWD -i $DESK_IF -s $DESK_RANGE -d $dns/32 -p $proto --dport 53 -j RETURN"
+    done
+  done
   for net in $PAL_LAB_CIDR $PRIVATE_NETS; do
     echo "-A PAL-FWD -i docker0 -d $net -j DROP"
     echo "-A PAL-FWD -i $DESK_IF -s $DESK_RANGE -d $net -j DROP"

@@ -54,6 +54,8 @@ jobs:
         run: |
           umask 077
           printf '%s' "$READ_TOKEN" > "$RUNNER_TEMP/read-token"
+          # Shape of the token only (length, characters other than letters, digits and _), never its value.
+          echo "token length $(wc -c < "$RUNNER_TEMP/read-token"), other characters: $(tr -d 'A-Za-z0-9_' < "$RUNNER_TEMP/read-token" | fold -w1 | sort -u | tr -d '\n')"
           sudo env TOKEN_FILE="$RUNNER_TEMP/read-token" bash tests/test_distribution.sh
           rm -f "$RUNNER_TEMP/read-token"
       - name: Compose file is valid
@@ -116,6 +118,7 @@ jobs:
           PAL_DESKTOP_EGRESS=internet
           PAL_LAB_CIDR=10.200.0.0/16
           PAL_LAB_GATEWAY=10.200.1.1
+          PAL_DNS=1.1.1.1,10.200.1.53
           PAL_SCREENBOX_COMMIT=${COMMIT}
           EOF
           echo '{"deployment": "ci", "node": "ci-runner", "vms": [{"vmid": 9100, "name": "ci-runner", "role": "app", "ip": "'"$IP"'", "resource_type": "proxmox-vm"}]}' | sudo tee /etc/pal/inventory.json >/dev/null
@@ -164,6 +167,9 @@ jobs:
           for i in $(seq 1 30); do sudo bash /opt/pal/current/guest/health.sh all && break; sleep 10; done
           sudo bash /opt/pal/current/guest/health.sh all
           sudo bash /opt/pal/current/guest/firewall.sh --show | grep -q 'PAL-CONSOLE'
+          # A resolver on a private address is reachable on port 53 only (and nothing else of that address is).
+          sudo iptables -S PAL-FWD | grep -q -- '-d 10.200.1.53/32 -p udp -m udp --dport 53 -j RETURN'
+          sudo iptables -S PAL-FWD | grep -q -- '-i docker0 -d 10.0.0.0/8 -j DROP'
       - name: Browser run (login, create a desktop from the frontend, open it)
         run: |
           pip install --quiet playwright==1.49.1

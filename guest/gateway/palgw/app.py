@@ -58,7 +58,7 @@ class Config:
     def __init__(self, env=None):
         env = env or os.environ
         self.data_dir = env.get("PAL_DATA", "/data/pal")
-        self.api_url = env.get("PAL_UPSTREAM_API", "http://mcp:8080")
+        self.api_url = env.get("PAL_UPSTREAM_API", "http://mcp-control:8080")
         self.dash_url = env.get("PAL_UPSTREAM_DASH", "http://dashboard:16000")
         self.token = env.get("SCREENBOX_API_TOKEN", "")
         self.inventory_path = env.get("PAL_INVENTORY", "/etc/pal/inventory.json")

@@ -106,7 +106,7 @@ class Agent:
 
 def upstream(path):
     """Admin read of the backend, used only to learn the addresses to probe."""
-    url = os.environ.get("PAL_UPSTREAM_API", "http://mcp:8080") + path
+    url = os.environ.get("PAL_UPSTREAM_API", "http://mcp-control:8080") + path
     req = urllib.request.Request(url, headers={"Authorization": "Bearer " + os.environ["SCREENBOX_API_TOKEN"]})
     with urllib.request.urlopen(req, timeout=20) as resp:
         return json.loads(resp.read())

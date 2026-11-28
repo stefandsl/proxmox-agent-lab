@@ -234,7 +234,7 @@ check_auth_file() {
       ;;
   esac
   # The file is passed to curl as a config file. Accept one header line and nothing else.
-  if [ "$(grep -c . "$AUTH_FILE")" -ne 1 ] || ! grep -Eq '^header = "Authorization: Bearer [A-Za-z0-9_]{20,255}"$' "$AUTH_FILE"; then
+  if [ "$(grep -c . "$AUTH_FILE")" -ne 1 ] || ! grep -Eq '^header = "Authorization: Bearer [A-Za-z0-9_.=+/-]{20,4096}"$' "$AUTH_FILE"; then
     die "$EXIT_PERMISSION" "$AUTH_FILE non ha il formato atteso. Ricrearlo con il comando 'Credenziale' di README.it.md (capitolo 3)."
   fi
 }

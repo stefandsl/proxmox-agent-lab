@@ -503,6 +503,7 @@ class Installer:
             "PAL_DESKTOP_EGRESS": desk["egress"],
             "PAL_LAB_CIDR": self.inv["network"]["cidr"],
             "PAL_LAB_GATEWAY": self.inv["network"]["gateway"],
+            "PAL_DNS": ",".join(self.inv["network"]["dns"]),
             "PAL_SCREENBOX_COMMIT": self.lock["screenbox"]["commit"],
             "PAL_SCREENBOX_TREE_SHA256": self.lock["screenbox"]["tree_sha256"],
         }
