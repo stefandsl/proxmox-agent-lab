@@ -148,6 +148,11 @@ jobs:
           sudo docker logs pal-socket-proxy-1 2>&1 | grep -i -E 'volume|denied|403|blocked' | tail -40 || true
           echo "--- backend, volume and delete messages"
           sudo docker logs pal-mcp-1 2>&1 | grep -i -E 'volume|delete|removed' | tail -40 || true
+          echo "--- the backend's own volume removal, on a scratch volume, with its error text"
+          sudo docker volume create screenbox-cidiag-home >/dev/null
+          sudo docker exec pal-mcp-1 docker volume rm -f screenbox-cidiag-home; echo "rc=$?"
+          sudo docker exec pal-mcp-1 sh -c 'echo DOCKER_HOST=$DOCKER_HOST; docker version --format "client {{.Client.Version}} api {{.Client.APIVersion}}"' || true
+          sudo docker volume ls --format '{{.Name}}' | grep cidiag || echo "scratch volume removed"
       - name: Console port is open only to the allowed sources
         run: |
           set -euo pipefail

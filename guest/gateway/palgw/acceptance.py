@@ -118,7 +118,7 @@ class Agent:
         used: the desktop browser's policy refuses it ("Evaluating a string as JavaScript violates ...")."""
         status, is_error, text, _ = self.call("desktop_chrome", desktop_id=desktop, action="page_read")
         page = _json_object(text) if status == 200 and not is_error else {}
-        self.last_page_raw = "HTTP %s error=%s %s" % (status, is_error, text[:200])
+        self.last_page_raw = "HTTP %s error=%s %s" % (status, is_error, " ".join(text.split())[:300])
         return str(page.get("text", "")), str(page.get("title", ""))
 
 
