@@ -14,6 +14,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PINS = [
     ("aiohttp", "3.14.5"), ("aiohappyeyeballs", "2.7.1"), ("aiosignal", "1.4.0"), ("attrs", "26.1.0"),
     ("frozenlist", "1.8.0"), ("idna", "3.20"), ("multidict", "7.2.1"), ("propcache", "0.5.4"), ("yarl", "1.25.1"),
+    # aiohttp needs it on Python 3.12 (found by the first CI build of the gateway image).
+    ("typing_extensions", "4.16.0"),
 ]
 
 

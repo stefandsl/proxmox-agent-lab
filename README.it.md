@@ -26,8 +26,9 @@ Ogni desktop ha **una sola chiave agente**. Con quella chiave un agente vede e u
 Servono:
 
 1. Il nodo Proxmox VE **dedicato al lab**, versione 8.1 o successiva (anche 9.x), con accesso root alla shell.
-2. Un **token GitHub di sola lettura** per questo repository (lo fornisce Stefan). Tipo: fine-grained, solo il repository
-   `stefandsl/proxmox-agent-lab`, permesso `Contents: Read-only`.
+2. Niente da GitHub: il repository è pubblico, il download non chiede token. Facoltativo: un token di sola lettura
+   (fine-grained, solo `stefandsl/proxmox-agent-lab`, `Contents: Read-only`) se il repository tornasse privato o se
+   dallo stesso indirizzo partono più di 60 download l'ora. Si crea con il comando "Credenziale" qui sotto.
 3. Il **digest SHA-256** di `bootstrap.sh` del rilascio (è scritto qui sotto, nel blocco dei comandi).
 4. Uscita verso Internet per la VM (pacchetti e immagini). Se il nodo non ha ancora una rete isolata per il lab,
    l'installer può crearla: vedere il capitolo 9.
@@ -77,7 +78,7 @@ curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --co
 
 ### Cosa succede con il comando unico
 
-1. Chiede il token (solo la prima volta). I caratteri non si vedono mentre si digita.
+1. Se esiste il token facoltativo (`/root/.config/pal/github.curlrc`) lo usa; altrimenti scarica senza credenziali.
 2. Scarica `bootstrap.sh` e ne controlla il digest. Se il digest non corrisponde, **non esegue nulla**.
 3. Chiede: *Procedere?* poi *Usare le impostazioni predefinite?*
    - **Sì**: usa i valori letti dal nodo (primo VMID libero, storage con più spazio, rete del lab).

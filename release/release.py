@@ -121,8 +121,10 @@ def cmd_build(_args):
 
 def operator_commands(ref, launcher_sha):
     url = "https://api.github.com/repos/%s/contents/bootstrap.sh?ref=%s" % (OWNER_REPO, ref)
+    # The repository is public: the download needs no token. When the optional credential file exists it is used
+    # (a private fork, or many installs from one address).
     fetch = ("curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 "
-             "--config /root/.config/pal/github.curlrc "
+             "$([ -s /root/.config/pal/github.curlrc ] && echo --config /root/.config/pal/github.curlrc) "
              "--header 'Accept: application/vnd.github.raw+json' "
              "--output /root/pal-bootstrap.sh '%s' "
              "&& echo '%s  /root/pal-bootstrap.sh' | sha256sum --check --strict -" % (url, launcher_sha))
@@ -132,7 +134,7 @@ def operator_commands(ref, launcher_sha):
                   "&& printf 'header = \"Authorization: Bearer %s\"\\n' \"$T\" > /root/.config/pal/github.curlrc )")
     return {
         "credential": credential,
-        "guided": "[ -s /root/.config/pal/github.curlrc ] || { %s; } \\\n  && %s \\\n  && %s" % (credential, fetch, run),
+        "guided": "%s \\\n  && %s" % (fetch, run),
         "plan": "%s \\\n  && %s plan" % (fetch, run),
         "install": "%s \\\n  && %s install --plan-id ID_DEL_PIANO --yes" % (fetch, run),
         "run_prefix": run,
@@ -170,14 +172,14 @@ def cmd_commands(args):
         "",
         "### Comando unico (modalità guidata)",
         "",
-        "Incollare nella shell root del nodo. La prima volta chiede il token (digitazione nascosta), poi scarica il launcher,",
-        "ne verifica il digest e avvia le domande guidate.",
+        "Incollare nella shell root del nodo. Scarica il launcher dal repository pubblico, ne verifica il digest e avvia",
+        "le domande guidate. Nessun token richiesto.",
         "",
         "```bash", cmds["guided"], "```",
         "",
         "### Comandi separati (senza domande, con inventario già pronto)",
         "",
-        "Credenziale, una sola volta:",
+        "Credenziale, facoltativa (repository privato, oppure più di 60 download l'ora dallo stesso indirizzo):",
         "",
         "```bash", cmds["credential"], "```",
         "",
@@ -216,8 +218,8 @@ def cmd_commands(args):
                         "",
                         "SHA-256 of `bootstrap.sh`: `%s`" % launcher,
                         "",
-                        "Paste this in the root shell of the node. The first run asks for the token (hidden input). Then it downloads the",
-                        "launcher, checks its digest and starts the guided questions. Nothing is created before you approve the plan.",
+                        "Paste this in the root shell of the node. It downloads the launcher from this public repository (no token),",
+                        "checks its digest and starts the guided questions. Nothing is created before you approve the plan.",
                         "",
                         "```bash", cmds["guided"], "```",
                         END,

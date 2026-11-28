@@ -1,6 +1,6 @@
 # proxmox-agent-lab
 
-Private installer for an agent desktop lab on a dedicated Proxmox VE node.
+Installer for an agent desktop lab on a dedicated Proxmox VE node.
 
 One command, pasted in the root shell of the node, creates a VM with Docker, a desktop runtime and a dashboard.
 From the dashboard an operator creates Linux desktops with a browser. Each desktop has one agent key.
@@ -16,7 +16,7 @@ Operator guide, in Italian: **[README.it.md](README.it.md)**. Start there if you
 You need:
 
 - a Proxmox VE node that is used only for the lab, version 8.1 or later (9.x too), with root shell access;
-- a read-only GitHub token for this repository (fine-grained, `Contents: Read-only`);
+- nothing from GitHub: the repository is public, so no token is needed (an optional one helps above 60 downloads an hour);
 - Internet access for the new VM (packages and images).
 
 <!-- BEGIN GENERATED COMMANDS -->
@@ -36,8 +36,9 @@ launcher, checks its digest and starts the guided questions. Nothing is created 
 
 What the command does:
 
-1. It asks for the token once and stores it in a file that only root can read. The token is never a command argument.
-2. It downloads `bootstrap.sh` at the pinned commit and checks its SHA-256. If the digest is wrong, nothing runs.
+1. It downloads `bootstrap.sh` at the pinned commit and checks its SHA-256. If the digest is wrong, nothing runs.
+2. If `/root/.config/pal/github.curlrc` exists (the optional read-only token, made with the "Credenziale" command of the
+   Italian guide), both downloads use it. A token is never a command argument.
 3. The launcher downloads the release payload, checks its digest, and starts the installer.
 4. The installer asks "use the default settings?". The defaults come from the node: first free VMID, storage with most space, lab network.
 5. It shows the plan. Up to this point no VM exists and the network of the node is unchanged.
@@ -115,7 +116,7 @@ The test report uses these words and no others:
 | Status | Meaning | Today |
 |---|---|---|
 | PASS (fixture) | real project code against the simulated node or the fake backend | installer engine, guided mode, lab console |
-| PASS (real services) | run against a real outside service | private download path against the GitHub API |
+| PASS (real services) | run against a real outside service | download path against the GitHub API, with and without a token; the CI runs |
 | PASS (live PVE) | run on the real node | **nothing yet** |
 | PENDING | written, never executed | the real Docker stack, the launcher as root on Linux, everything on the node |
 
@@ -134,20 +135,23 @@ Treat the code as reviewed, not as proven.
 | `lock/` | pinned upstream revisions and digests |
 | `release/` | builds the deterministic payload and writes the operator commands into the guides |
 | `releases/` | the payload and the record of the current release |
-| `tests/` | fixture tests, the fake backend, the private download test |
+| `tests/` | fixture tests, the fake backend, the download test against GitHub |
 | `guest-tools/` | the guest agent and its installers for Windows and Linux computer templates |
 | `docs/` | decisions, test report, live checklist, review records, evidence |
 
 ## Development
 
 ```bash
-python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway
-shellcheck -x -S style bootstrap.sh guest/*.sh tests/test_distribution.sh
+python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway tests.test_computers \
+  tests.test_controller tests.test_controller_guest tests.test_rfb tests.test_computers_console tests.test_computers_chain \
+  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow
+shellcheck -x -S style bootstrap.sh guest/*.sh guest-tools/linux/*.sh tests/test_distribution.sh
 TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 ```
 
-The console tests need the packages of `guest/gateway/requirements.lock`.
-The CI workflow starts by hand only (`gh workflow run ci`), because GitHub Actions is not active for this account's private repositories at the moment.
+The console tests need the packages of `guest/gateway/requirements.lock`. ShellCheck is 0.11.0.
+CI (`.github/workflows/ci.yml`) runs on every push to `main` and on pull requests: all suites and lint, the launcher
+as root on Linux, and the real stack on Docker with the acceptance test and a browser run.
 
 A release is two steps: `python release/release.py build`, commit and push, then `python release/release.py commands --ref <commit>`.
 The second step writes the commit and the digests into this file, the Italian guide and the checklist. Do not edit those blocks by hand.
@@ -163,5 +167,6 @@ The second step writes the commit and the digests into this file, the Italian gu
 
 ## License
 
-This repository is private and is not open source. Third-party components keep their own licenses.
+The repository is public, but it has **no license yet**: you may read the code, and reuse needs the owner's
+permission until a license file is added. Third-party components keep their own licenses.
 Screenbox is AGPL-3.0: see [NOTICE.md](NOTICE.md) for how it is used and for the one patch that the installer applies.

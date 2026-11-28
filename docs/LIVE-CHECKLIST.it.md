@@ -7,14 +7,14 @@ Da usare quando Stefan indica il nodo dedicato e apre la prova. Ogni passo dice 
 | # | Dato | Note |
 |---|---|---|
 | 1 | Nodo dedicato: nome host e accesso root | il nome deve coincidere con `hostname` sul nodo |
-| 2 | Token GitHub di sola lettura | fine-grained, solo `stefandsl/proxmox-agent-lab`, `Contents: Read-only` |
+| 2 | Token GitHub di sola lettura | **facoltativo** (repository pubblico): solo se servono più di 60 download l'ora |
 | 3 | Rete del lab | un bridge isolato già pronto, **oppure** il permesso di farlo creare all'installer (`managed = true`) |
 | 4 | Storage per i dischi VM e spazio disponibile | la modalità guidata propone quello con più spazio |
 | 5 | Risorse da dedicare | RAM e core per la VM applicazione, numero di desktop contemporanei |
 | 6 | Via di accesso dell'operatore | tunnel SSH aperto dal computer dell'operatore verso il nodo (predefinito), oppure rete VPN da aggiungere alle sorgenti permesse |
 | 7 | Chiave pubblica SSH dell'operatore | facoltativa |
 | 8 | Template Windows preparato e licenziato | solo per il profilo desktop completo |
-| 9 | Sblocco di GitHub Actions sul repository privato | facoltativo ma utile: permette la prova con servizi reali prima del nodo |
+| 9 | GitHub Actions | fatto: il repository è pubblico e la CI gira a ogni push (servizi reali su Docker) |
 
 ## B. Prima di toccare il nodo (sola lettura)
 
@@ -25,7 +25,7 @@ Da usare quando Stefan indica il nodo dedicato e apre la prova. Ogni passo dice 
 
 ## C. Installazione
 
-- [ ] Launcher scaricato e verificato (comando "Credenziale", poi comando "Piano" oppure comando unico). Il digest risulta `OK`.
+- [ ] Launcher scaricato e verificato (comando unico, oppure comando "Piano"; "Credenziale" solo se serve). Il digest risulta `OK`.
 - [ ] (Consigliato) Prova su nodo simulato: `mkdir -p /root/prova-lab && /bin/bash -p /root/pal-bootstrap.sh --ref 0ee7bb2399653981b8118b3097531706ac55892c --simulate /root/prova-lab`.
       Scrive solo dentro `/root/prova-lab`.
       Nota: è la prima volta che il launcher gira davvero come root su Linux. Se si ferma con codice 3 e nomina una

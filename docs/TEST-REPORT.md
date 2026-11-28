@@ -25,7 +25,7 @@ Statuses used, and nothing else:
 | Computers on demand: dashboard, picker, card, screen page in a browser (dark, light, 375 px) | PASS (fixture) | by hand, dev stack with fakes |
 | Computers on demand: outside review (Gemini, round 1) | 2 findings: 1 real blocker fixed, 1 not a defect | `docs/GAUNTLET-COMPUTERS-1.md` |
 | Computers on demand: outside review (Gemini, round 2, other model) | fix of round 1 confirmed, 0 new blockers | `docs/GAUNTLET-COMPUTERS-2.md` |
-| Private download path against the real private repository | PASS (real services: GitHub API) | 23 checks. 2 more are **PENDING**: they need Linux and root |
+| Download path against the real repository (public since 28/11; with the optional token and without) | PASS (real services: GitHub API) | 23 checks. 2 more are **PENDING**: they need Linux and root |
 | Shell lint (ShellCheck 0.11.0, style level) | PASS (real tool) | 10 scripts and 1 generated script, 0 findings |
 | Compose file (`docker compose config`) | PASS (real tool, no daemon) | 1 file |
 | Outside review, round 1 (different vendor) | 37 findings: 35 fixed, 1 accepted as a limit, 1 not a defect | `docs/GAUNTLET-ROUND-1.md` |

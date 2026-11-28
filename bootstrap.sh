@@ -2,7 +2,7 @@
 # proxmox-agent-lab launcher.
 #
 # Runs on the dedicated Proxmox VE node. It checks the node, obtains the
-# release payload from the private repository (or from a local bundle),
+# release payload from the repository (or from a local bundle),
 # verifies its SHA-256 against the digest stamped below, and only then starts
 # the installer. Operator guide: README.it.md.
 #
@@ -54,6 +54,10 @@ BUNDLE=""
 # Fixed on a real node. The environment cannot change them: a variable inherited from another user must
 # never choose the interpreter, the install folder or the credential file of a root installer.
 AUTH_FILE="/root/.config/pal/github.curlrc"
+# The repository is public: without a credential file the download is anonymous. A file named with --auth-file
+# must exist; the default file is used when it is there (private fork, or more than 60 downloads an hour).
+AUTH_EXPLICIT=0
+USE_AUTH=0
 INSTALL_ROOT="/opt/proxmox-agent-lab"
 PYTHON="/usr/bin/python3"
 SIMULATE=""
@@ -88,9 +92,9 @@ usage() {
     "  verify        scarica e verifica il rilascio, poi si ferma" \
     "" \
     "Opzioni:" \
-    "  --ref <commit>       commit completo (40 cifre) del rilascio nel repository privato" \
+    "  --ref <commit>       commit completo (40 cifre) del rilascio nel repository" \
     "  --bundle <file>      usa un payload locale invece di scaricarlo (stessa verifica SHA-256)" \
-    "  --auth-file <file>   credenziale GitHub di sola lettura (predefinito /root/.config/pal/github.curlrc)" \
+    "  --auth-file <file>   credenziale GitHub di sola lettura, facoltativa (predefinito /root/.config/pal/github.curlrc, se esiste)" \
     "  --inventory <file>   inventario del lab (predefinito /root/pal-inventory.toml)" \
     "  --simulate <dir>     prova su un nodo simulato: non tocca Proxmox" \
     "  -h, --help           questo aiuto"
@@ -143,7 +147,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --ref) [ "$#" -ge 2 ] || die "$EXIT_BAD_INPUT" "--ref richiede un valore."; REF="$2"; shift 2 ;;
     --bundle) [ "$#" -ge 2 ] || die "$EXIT_BAD_INPUT" "--bundle richiede un file."; BUNDLE="$2"; shift 2 ;;
-    --auth-file) [ "$#" -ge 2 ] || die "$EXIT_BAD_INPUT" "--auth-file richiede un file."; AUTH_FILE="$2"; shift 2 ;;
+    --auth-file) [ "$#" -ge 2 ] || die "$EXIT_BAD_INPUT" "--auth-file richiede un file."; AUTH_FILE="$2"; AUTH_EXPLICIT=1; shift 2 ;;
     --simulate) [ "$#" -ge 2 ] || die "$EXIT_BAD_INPUT" "--simulate richiede una cartella."; SIMULATE="$2"; shift 2 ;;
     --inventory) [ "$#" -ge 2 ] || die "$EXIT_BAD_INPUT" "--inventory richiede un file."; ENGINE_ARGS+=("--inventory" "$2"); shift 2 ;;
     -h | --help) usage; exit 0 ;;
@@ -235,12 +239,14 @@ check_auth_file() {
   fi
 }
 
-fetch_private() {
+fetch_release() {
   # $1 = path in the repository, $2 = destination file.
-  # No redirect is followed, so the credential never reaches another host.
+  # No redirect is followed, so a credential never reaches another host.
   local url="${PAL_API}/repos/${PAL_OWNER_REPO}/contents/$1?ref=${REF}" code
+  local auth=()
+  [ "$USE_AUTH" -eq 0 ] || auth=(--config "$AUTH_FILE")
   code="$(curl --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 --connect-timeout 20 --max-time 600 \
-    --config "$AUTH_FILE" \
+    "${auth[@]}" \
     --header 'Accept: application/vnd.github.raw+json' --header 'X-GitHub-Api-Version: 2022-11-28' \
     --output "$2.part" --write-out '%{http_code}' "$url")" || {
     rm -f "$2.part"
@@ -248,10 +254,17 @@ fetch_private() {
   }
   if [ "$code" != "200" ]; then
     rm -f "$2.part"
+    if [ "$USE_AUTH" -eq 1 ]; then
+      case "$code" in
+        401) die "$EXIT_PERMISSION" "GitHub ha rifiutato la credenziale (HTTP 401). Il token è errato o scaduto." ;;
+        403) die "$EXIT_PERMISSION" "Accesso negato da GitHub (HTTP 403). Il token non ha il permesso 'Contents: read' su ${PAL_OWNER_REPO}." ;;
+        404) die "$EXIT_PERMISSION" "Non trovato (HTTP 404): token senza accesso a ${PAL_OWNER_REPO}, oppure commit o file inesistente." ;;
+        *) die "$EXIT_INTEGRITY" "Risposta inattesa da GitHub (HTTP $code)." ;;
+      esac
+    fi
     case "$code" in
-      401) die "$EXIT_PERMISSION" "GitHub ha rifiutato la credenziale (HTTP 401). Il token è errato o scaduto." ;;
-      403) die "$EXIT_PERMISSION" "Accesso negato da GitHub (HTTP 403). Il token non ha il permesso 'Contents: read' su ${PAL_OWNER_REPO}." ;;
-      404) die "$EXIT_PERMISSION" "Non trovato (HTTP 404): token senza accesso a ${PAL_OWNER_REPO}, oppure commit o file inesistente." ;;
+      403 | 429) die "$EXIT_PERMISSION" "GitHub ha rifiutato il download anonimo (HTTP $code), di solito per il limite di 60 richieste l'ora. Riprovare più tardi, oppure creare la credenziale facoltativa (README.it.md, capitolo 3)." ;;
+      404) die "$EXIT_PERMISSION" "Non trovato (HTTP 404): commit o file inesistente, oppure repository non pubblico (in quel caso serve la credenziale, README.it.md capitolo 3)." ;;
       *) die "$EXIT_INTEGRITY" "Risposta inattesa da GitHub (HTTP $code)." ;;
     esac
   fi
@@ -289,9 +302,15 @@ else
     cp "$BUNDLE" "$WORK/payload.tar.gz"
     say "Payload dal bundle locale: $BUNDLE"
   else
-    check_auth_file
-    say "Scarico il rilascio ${PAL_VERSION} (commit ${REF:0:12}) dal repository privato ..."
-    fetch_private "$PAL_PAYLOAD_PATH" "$WORK/payload.tar.gz"
+    # A credential that is there is always checked and used: a bad one stops here, it is never skipped.
+    if [ "$AUTH_EXPLICIT" -eq 1 ] || [ -e "$AUTH_FILE" ] || [ -L "$AUTH_FILE" ]; then
+      check_auth_file
+      USE_AUTH=1
+      say "Scarico il rilascio ${PAL_VERSION} (commit ${REF:0:12}) con la credenziale ..."
+    else
+      say "Scarico il rilascio ${PAL_VERSION} (commit ${REF:0:12}) dal repository pubblico ..."
+    fi
+    fetch_release "$PAL_PAYLOAD_PATH" "$WORK/payload.tar.gz"
   fi
   verify_sha256 "$WORK/payload.tar.gz" "$PAL_PAYLOAD_SHA256"
   say "Payload verificato (sha256 ${PAL_PAYLOAD_SHA256:0:16}...)."

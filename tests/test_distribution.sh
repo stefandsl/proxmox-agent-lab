@@ -35,9 +35,11 @@ PLAN_CMD="$(field plan)"
 write_auth() { (umask 077 && printf 'header = "Authorization: Bearer %s"\n' "$1" >"$T/root/.config/pal/github.curlrc"); }
 # The published command uses /root. The test maps /root to an empty directory and adds the simulator.
 published() {
-  local cmd="$1" sim="${2:-sim}"
+  # $3 = anon: run as an operator without a credential (no --auth-file; the default file does not exist).
+  local cmd="$1" sim="${2:-sim}" auth="--auth-file $T/root/.config/pal/github.curlrc "
+  [ "${3:-}" != anon ] || auth=""
   cmd="${cmd//\/root/$T/root}"
-  cmd="${cmd// plan/ --auth-file $T/root/.config/pal/github.curlrc --simulate $T/$sim --inventory $T/inventory.toml plan}"
+  cmd="${cmd// plan/ ${auth}--simulate $T/$sim --inventory $T/inventory.toml plan}"
   printf '%s' "$cmd"
 }
 # Release code ran if it printed one of its banners OR left its folder behind. The launcher creates
@@ -74,7 +76,7 @@ write_auth "$(cat "$TOKEN_FILE")"
 bash -c "$(published "$PLAN_CMD")" >"$T/1.log" 2>&1
 rc=$?
 if [ "$rc" -eq 0 ] && grep -q 'Piano di installazione' "$T/1.log" && grep -q 'SIMULAZIONE' "$T/1.log"; then
-  ok "published plan command: authenticated download, digest verified, plan printed"
+  ok "published plan command with the optional token: download, digest verified, plan printed"
 else
   ko "published plan command (rc=$rc)"; sed -E 's/(Bearer )[A-Za-z0-9_]+/\1<redacted>/' "$T/1.log" | tail -15
 fi
@@ -87,7 +89,17 @@ cp "$T/root/pal-bootstrap.sh" "$T/good-bootstrap.sh"
 bash -c "$(published "$PLAN_CMD")" >"$T/2.log" 2>&1
 if grep -q 'già presente e verificato' "$T/2.log"; then ok "second run reuses the verified release"; else ko "release not reused"; fi
 
-# 3. Wrong token: nothing is executed.
+# 2b. Public repository: the same published command with no credential file downloads anonymously.
+rm -rf "$T/root/pal-bootstrap.sh" "$T/root/.config/pal/github.curlrc"
+bash -c "$(published "$PLAN_CMD" sim2b anon)" >"$T/2b.log" 2>&1
+rc=$?
+if [ "$rc" -eq 0 ] && grep -q 'dal repository pubblico' "$T/2b.log" && grep -q 'Payload verificato' "$T/2b.log"; then
+  ok "no token: anonymous download from the public repository, digests verified, plan printed"
+else
+  ko "anonymous download (rc=$rc)"; tail -8 "$T/2b.log"
+fi
+
+# 3. Wrong token: nothing is executed. A token that is there is used, never skipped for the anonymous path.
 rm -rf "$T/root/pal-bootstrap.sh"
 write_auth "ghp_0000000000000000000000000000000000000000"
 bash -c "$(published "$PLAN_CMD" sim3)" >"$T/3.log" 2>&1
