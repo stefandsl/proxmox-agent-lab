@@ -173,7 +173,7 @@ def main():
         _, _, upload_answer, _ = a.call("desktop_file", desktop_id=desk_a, action="upload", path="/home/screenbox/workspace/demo.html",
                                         content_base64=page_b64)
         upload_landed = a.shell(desk_a, "test -s /home/screenbox/workspace/demo.html && echo yes").strip() == "yes"
-        seen = "" if upload_landed else a.shell(desk_a, "ls -la /home/screenbox/workspace 2>&1 | head -8; echo FOUND:; find / -xdev -name demo.html 2>/dev/null | head -5", timeout=60)
+        seen = "" if upload_landed else a.shell(desk_a, "ls -la /home/screenbox/workspace 2>&1 | head -8; echo FOUND:; find / -name demo.html -not -path \"/proc/*\" 2>/dev/null | head -5", timeout=60)
         record("files.upload", upload_landed, "desktop_file upload into the workspace: %s%s" % (
             " ".join(upload_answer.split())[:160], "" if upload_landed else "; the desktop sees: " + " | ".join(seen.splitlines())[:600]))
         if not upload_landed:
