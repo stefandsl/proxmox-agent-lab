@@ -100,8 +100,28 @@ class Agent:
         return status, bool(result.get("isError")), text, content
 
     def shell(self, desktop, command):
+        """Standard output of a command in the desktop ("" when the call fails). The backend answers with a JSON
+        envelope {"exit_code", "stdout", "stderr"}; plain text is accepted too (first real CI run)."""
         status, is_error, text, _ = self.call("desktop_shell", desktop_id=desktop, command=command)
-        return "" if (status != 200 or is_error) else text
+        if status != 200 or is_error:
+            return ""
+        envelope = _json_object(text)
+        return envelope.get("stdout", "") if "stdout" in envelope else text
+
+    def page(self, desktop):
+        """Text and title of the page in the desktop's browser (desktop_chrome page_read). Script evaluation is not
+        used: the desktop browser's policy refuses it ("Evaluating a string as JavaScript violates ...")."""
+        status, is_error, text, _ = self.call("desktop_chrome", desktop_id=desktop, action="page_read")
+        page = _json_object(text) if status == 200 and not is_error else {}
+        return str(page.get("text", "")), str(page.get("title", ""))
+
+
+def _json_object(text):
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def upstream(path):
@@ -154,9 +174,10 @@ def main():
         time.sleep(1)
         a.call("desktop_key", desktop_id=desk_a, keys="Return")
         time.sleep(2)
-        _, _, shown, _ = a.call("desktop_chrome", desktop_id=desk_a, action="eval", script="document.getElementById('t').textContent")
-        _, _, colour, _ = a.call("desktop_chrome", desktop_id=desk_a, action="eval", script="getComputedStyle(document.body).backgroundColor")
-        record("agent.control", ("RECEIVED " + MARKER) in shown and "200, 83" in colour, "page shows '%s', background %s" % (shown.strip()[:70], colour.strip()[:40]))
+        shown, title = a.page(desk_a)
+        # The submit handler sets the heading and the title together: both prove the form was really submitted.
+        record("agent.control", ("RECEIVED " + MARKER) in shown and title == "done",
+               "page shows '%s', title '%s'" % (shown.strip()[:70], title[:20]))
         record("viewer.takeover", human_status == 200 and (MARKER + HUMAN) in shown,
                "operator input HTTP %s; page shows the agent's text followed by the operator's text: %s" % (human_status, (MARKER + HUMAN) in shown))
         _, after, _ = admin.http("GET", "/lab/api/desktops/%s/screenshot" % desk_a, headers=cookie)
@@ -184,7 +205,7 @@ def main():
             if back.strip():
                 break
             time.sleep(3)
-        _, _, title, _ = a.call("desktop_chrome", desktop_id=desk_a, action="eval", script="document.title")
+        _, title = a.page(desk_a)
         record("persistence.stop", stopped == "stopped" and not dead and back.strip() == MARKER and "done" not in title,
                "state while stopped: %s, file after start: %s, the submitted page (RAM) is gone: %s" % (stopped, back.strip(), "done" not in title))
 

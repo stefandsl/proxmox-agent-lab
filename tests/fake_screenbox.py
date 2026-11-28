@@ -229,7 +229,9 @@ class Fake:
         if d["state"] != "running":
             return "Desktop '%s' is not running (state: %s)" % (did, d["state"]), True, []
         if name == "desktop_shell":
-            return self._shell(d, args.get("command", ""), did), False, []
+            # Same envelope as the real backend (first real CI run): JSON with exit_code, stdout, stderr.
+            out = self._shell(d, args.get("command", ""), did)
+            return json.dumps({"exit_code": 0, "stdout": out + "\n" if out else "", "stderr": ""}), False, []
         if name == "desktop_file":
             return self._file(d, args), False, []
         if name == "desktop_screenshot":
@@ -247,14 +249,13 @@ class Fake:
                     d["page"] = {"url": url, "title": url, "text": "", "bg": "#dddddd"}
                 return json.dumps({"navigated": True, "url": url}), False, []
             if action == "eval":
-                script = args.get("script", "")
-                if "backgroundColor" in script:
-                    bg = d["page"]["bg"]
-                    return "rgb(%d, %d, %d)" % tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5)), False, []
-                if "document.title" in script:
-                    return d["page"].get("doc_title", ""), False, []
-                return d["page"]["text"], False, []
-            if action in ("page_read", "page_map", "page_info"):
+                # The real desktop browser refuses script evaluation (its policy), as seen in the first real CI run.
+                return json.dumps({"error": "Evaluating a string as JavaScript violates the following Content Security Policy"}), False, []
+            if action == "page_read":
+                # Shape of the real answer: the document title, the page text, the address.
+                return json.dumps({"chars": len(d["page"]["text"]), "selector": "body", "text": d["page"]["text"],
+                                   "title": d["page"].get("doc_title", ""), "url": d["page"]["url"]}), False, []
+            if action in ("page_map", "page_info"):
                 return json.dumps({"u": d["page"]["url"], "t": d["page"]["title"], "text": d["page"]["text"]}), False, []
             return json.dumps({"ok": True}), False, []
         if name == "desktop_type":

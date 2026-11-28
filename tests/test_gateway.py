@@ -105,6 +105,11 @@ class Browser:
         raise AssertionError("job did not finish: %r" % data)
 
 
+def stdout_of(text):
+    """Standard output from a desktop_shell answer: the backend sends a JSON envelope {exit_code, stdout, stderr}."""
+    return json.loads(text)["stdout"].rstrip("\n")
+
+
 class Stack:
     def __init__(self, max_desktops=3):
         os.makedirs(os.path.join(REPO, "tmp"), exist_ok=True)
@@ -340,8 +345,8 @@ class Lifecycle(Base):
         self.assertEqual(browser.json("GET", "/lab/api/overview")[1]["desktops"][0]["state"], "stopped")
         self.assertTrue(agent.call("desktop_shell", {"desktop_id": "desk-1", "command": "cat ~/workspace/m.txt"})[0], "a stopped desktop takes no commands")
         self.assertEqual(browser.json("POST", "/lab/api/desktops/desk-1/start", {})[0], 200)
-        self.assertEqual(agent.call("desktop_shell", {"desktop_id": "desk-1", "command": "cat ~/workspace/m.txt"})[1], "marker-42")
-        self.assertEqual(agent.call("desktop_shell", {"desktop_id": "desk-1", "command": "cat /tmp/scratch.txt"})[1], "ram-only",
+        self.assertEqual(stdout_of(agent.call("desktop_shell", {"desktop_id": "desk-1", "command": "cat ~/workspace/m.txt"})[1]), "marker-42")
+        self.assertEqual(stdout_of(agent.call("desktop_shell", {"desktop_id": "desk-1", "command": "cat /tmp/scratch.txt"})[1]), "ram-only",
                          "the container file system is disk too: it survives a stop")
 
     def test_export_then_reset_to_clean_baseline_keeps_the_export_and_the_key(self):
@@ -423,7 +428,7 @@ class AgentScope(Base):
         self.assertIn("forbidden", ctx.exception.body)
 
     def test_agent_controls_its_own_desktop(self):
-        self.assertEqual(self.a.call("desktop_shell", {"desktop_id": "desk-a", "command": "id -un"})[1], "screenbox")
+        self.assertEqual(stdout_of(self.a.call("desktop_shell", {"desktop_id": "desk-a", "command": "id -un"})[1]), "screenbox")
         self.assertEqual(self.a.call("desktop_screenshot", {"desktop_id": "desk-a"})[2][1]["type"], "image")
 
     def test_agent_cannot_reach_another_desktop_by_any_tool(self):
@@ -643,7 +648,7 @@ class RestartKeepsStateAndAccess(Base):
         status, overview = browser.json("GET", "/lab/api/overview")
         self.assertEqual(status, 200, "the operator session survives a restart")
         self.assertEqual([(d["id"], d["scoped"], d["has_agent_key"]) for d in overview["desktops"]], [("desk-1", True, True)])
-        self.assertEqual(self.stack.agent(key).call("desktop_shell", {"desktop_id": "desk-1", "command": "cat ~/workspace/p.txt"})[1], "persisted")
+        self.assertEqual(stdout_of(self.stack.agent(key).call("desktop_shell", {"desktop_id": "desk-1", "command": "cat ~/workspace/p.txt"})[1]), "persisted")
         self.assertEqual(Browser(self.stack.base).login(PASSWORD_NEW)[0], 200)
 
     def test_backend_down_is_reported_not_hidden(self):
