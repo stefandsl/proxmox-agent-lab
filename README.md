@@ -72,6 +72,8 @@ You write a task; a Claude model (Anthropic API, with your own key) looks at the
 that computer while you watch. You can stop it at any moment. The chat works on Proxmox VM computers, not on container desktops.
 Screenshots and chat text leave the lab for the Anthropic API; the key stays in the application VM and no browser receives it.
 Status: fixture-tested against a fake model API; the page ran on the real node; no run with a real model yet.
+**Resize.** **Ridimensiona** changes CPU, RAM and disk of a computer. A Linux computer changes while it runs, with no restart
+(checked on the real node with Ubuntu 24.04); other systems take CPU and RAM at the next power cycle. A disk only grows.
 
 ## Agents, scripts and the CLI
 
@@ -153,7 +155,7 @@ Treat the code as reviewed, not as proven.
 ```bash
 python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway tests.test_computers \
   tests.test_controller tests.test_controller_guest tests.test_rfb tests.test_computers_console tests.test_computers_chain \
-  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs tests.test_chat
+  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs tests.test_chat tests.test_resize
 shellcheck -x -S style bootstrap.sh guest/*.sh guest-tools/linux/*.sh tests/test_distribution.sh
 TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 ```

@@ -39,6 +39,8 @@ class FakeController:
         self.fail_next_create = ""
         self.next_vmid = 9300
         self.guests = {}  # computer id -> the guest record {"token", "url"} the controller received
+        self.waiting = {}  # computer id -> sizes that wait for the next start
+        self.resizes = []  # (computer id, sizes) of every accepted resize
 
     # ---- signature, written independently of palgw.controller.sign ----------------------------------
     def verify(self, request, body):
@@ -63,6 +65,8 @@ class FakeController:
         used = self.used()
         answer = {k: {"used": used[k], "max": self.limits[k]} for k in self.limits}
         answer["node_free_memory_mb"] = 65536
+        answer["max_cores_per_computer"] = 8
+        answer["memory_step_mb"] = 1024
         return answer
 
     def start_job(self, steps, result=None, error=""):
@@ -158,6 +162,8 @@ def create_app(secret):
             return web.json_response({"error": "Computer non trovato."}, status=404)
         name = request.match_info["action"]
         if name in ("start", "stop"):
+            if name == "start" and computer["status"] != "running":
+                computer.update(fake.waiting.pop(computer["id"], {}))
             computer["status"] = "running" if name == "start" else "stopped"
             return web.json_response({"ok": True})
         if name == "reset":
@@ -166,6 +172,32 @@ def create_app(secret):
             if isinstance(body, dict) and body.get("guest") is not None:
                 fake.guests[computer["id"]] = body["guest"]
             return web.json_response({"job": fake.start_job([None, None, None, lambda: computer.update(status="running")])}, status=202)
+        if name == "resize":
+            # The rules of the real controller in small: Linux changes while it runs, the rest at the next start,
+            # a disk only grows, the quota holds.
+            sizes = json.loads(await request.read() or b"{}")
+            was = {k: computer[k] for k in ("cores", "memory_mb", "disk_gb")}
+            if sizes.get("disk_gb", was["disk_gb"]) < was["disk_gb"]:
+                return web.json_response({"error": "Il disco si può solo allargare (ora %d GB): ridurlo cancellerebbe dati." % was["disk_gb"]}, status=400)
+            used = fake.used()
+            for key in sizes:
+                if used[key] - was[key] + sizes[key] > fake.limits[key]:
+                    return web.json_response({"error": "Quota insufficiente per %s." % key}, status=409)
+            running = computer["status"] == "running"
+            live = {t["id"]: t["os"] for t in fake.types}.get(computer["type"]) == "linux" or not running
+            applied = {}
+            for key, val in sizes.items():
+                if val == was[key]:
+                    applied[key] = "same"
+                elif key == "disk_gb" or live:
+                    applied[key] = "live"
+                    computer[key] = val
+                else:
+                    applied[key] = "restart"
+                    fake.waiting.setdefault(computer["id"], {})[key] = val
+            fake.resizes.append((computer["id"], sizes))
+            return web.json_response(dict({k: sizes.get(k, was[k]) for k in was}, ok=True, id=computer["id"], running=running,
+                                          was=was, applied=applied, restart_needed="restart" in applied.values()))
         if name == "vnc":
             session = secrets.token_hex(8)
             fake.vnc_sessions[session] = (computer["id"], time.time())

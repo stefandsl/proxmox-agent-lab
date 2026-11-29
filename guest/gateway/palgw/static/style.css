@@ -215,7 +215,7 @@ dialog::backdrop { background: var(--backdrop); }
 .fields { display: grid; gap: 14px; }
 label { display: grid; gap: 6px; font-weight: 500; font-size: 14px; }
 label .hint { font-weight: 400; color: var(--muted); font-size: var(--text-sm); }
-input[type="text"], input[type="password"], select, textarea {
+input[type="text"], input[type="password"], input[type="number"], select, textarea {
   font: inherit; padding: 8px 12px; border-radius: var(--radius-control); border: 1px solid var(--line-2);
   background: var(--surface-3); color: var(--text); width: 100%; min-height: 38px;
 }
@@ -224,6 +224,9 @@ input:disabled, select:disabled, textarea:disabled { opacity: 0.55; cursor: not-
 label.check { display: flex; align-items: flex-start; gap: 10px; font-weight: 400; }
 label.check input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--accent); }
 .field-error { color: var(--danger); font-size: var(--text-sm); min-height: 1lh; }
+.resize-result { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.resize-result li { padding-left: 12px; border-left: 2px solid var(--ok); }
+.resize-result li.wait { border-left-color: var(--warn); }
 
 ol.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 ol.steps li { display: flex; gap: 10px; align-items: center; color: var(--muted); }
@@ -295,7 +298,7 @@ fieldset.types legend { font-weight: 500; margin-bottom: 6px; padding: 0; }
 /* The buttons go to a second row when the middle column is narrow (1024 px window: they slid under the chat). */
 .ws-stage-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 14px; background: var(--bg); border-bottom: 1px solid var(--line); min-width: 0; min-height: 53px; }
 .ws-name { font-size: var(--text-base); font-weight: 600; white-space: nowrap; }
-.ws-kind { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-kind { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-screen { position: relative; min-height: 0; overflow: hidden; display: grid; }
 .ws-screen iframe { width: 100%; height: 100%; border: 0; background: var(--screen); }
 .ws-placeholder { place-self: center; color: var(--screen-ink); font-size: 14px; padding: 0 24px; text-align: center; }
@@ -349,7 +352,7 @@ fieldset.types legend { font-weight: 500; margin-bottom: 6px; padding: 0; }
   details.legend dl { grid-template-columns: 1fr; gap: 2px 0; }
   details.legend dd { margin-bottom: 8px; }
   /* 16px in fields: a phone does not zoom the page on focus. */
-  input[type="text"], input[type="password"], select, textarea { font-size: 16px; }
+  input[type="text"], input[type="password"], input[type="number"], select, textarea { font-size: 16px; }
   /* Viewer pages: the bar wraps; the status line stays visible because it says whether the screen is live. */
   .viewer .topbar { flex-wrap: wrap; row-gap: 8px; }
   .viewer .topbar .brand { flex: 1 1 100%; min-width: 0; }

@@ -24,7 +24,7 @@ COMPUTER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
 DEPLOYMENT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,40}$")
 NET_KEY_RE = re.compile(r"^net\d+$")
 JOB_PATH_RE = re.compile(r"^/v1/jobs/([a-f0-9]{16,64})$")
-COMP_ACTION_RE = re.compile(r"^/v1/computers/([^/]+)/(start|stop|reset|vnc)$")
+COMP_ACTION_RE = re.compile(r"^/v1/computers/([^/]+)/(start|stop|reset|vnc|resize)$")
 COMP_VNC_WS_RE = re.compile(r"^/v1/computers/([^/]+)/vnc/([A-Za-z0-9_-]{16,128})$")
 COMP_ITEM_RE = re.compile(r"^/v1/computers/([^/]+)$")
 
@@ -32,6 +32,14 @@ ALLOWED_OS = frozenset({"linux", "windows", "android", "macos"})
 COMPUTER_TAG = "pal-computer"
 MAX_BODY_BYTES = 1024 * 1024
 JOB_RETENTION_SECONDS = 1800.0
+# Resize while the computer runs (measured on Proxmox VE 9.3 with an Ubuntu 24.04 guest): Proxmox changes the number
+# of virtual CPUs ("vcpus") up to the "cores" the VM was started with, and adds or removes memory, only when the VM
+# was started with these hotplug classes and with NUMA. A Linux guest follows; other systems get the plain values and
+# a change waits for the next start.
+LIVE_HOTPLUG = ("network", "disk", "usb", "cpu", "memory")
+DEFAULT_HOTPLUG = ("network", "disk", "usb")
+MEMORY_STEP_MB = 1024
+DISK_KEY_RE = re.compile(r"^(scsi|virtio|sata|ide)\d+$")
 
 CREATE_STAGES = [
     "Verifica capacità",
@@ -422,6 +430,35 @@ def _rewrite_net_bridge(value, bridge):
     return ",".join(out)
 
 
+def _hotplug_set(value):
+    """The hotplug classes of a VM config value. Proxmox: no value or 1 is the default set, 0 is none."""
+    text = str(value).strip() if value is not None else "1"
+    if text == "1":
+        return set(DEFAULT_HOTPLUG)
+    if text == "0":
+        return set()
+    return {part.strip() for part in text.split(",") if part.strip()}
+
+
+def _boot_disk(cfg):
+    """The config key of the disk the VM starts from (never a CD drive), or None."""
+    order = str(cfg.get("boot") or "")
+    names = order.split("order=", 1)[1].split(";") if "order=" in order else []
+    if cfg.get("bootdisk"):
+        names.append(str(cfg["bootdisk"]))
+    for name in names:
+        name = name.strip()
+        if DISK_KEY_RE.match(name) and name in cfg and "media=cdrom" not in str(cfg[name]):
+            return name
+    return None
+
+
+def _node_cpus(node_status):
+    info = node_status.get("cpuinfo") if isinstance(node_status, dict) else None
+    cpus = info.get("cpus") if isinstance(info, dict) else None
+    return int(cpus) if _is_int(cpus) and cpus > 0 else 0
+
+
 def _extract_free_memory_mb(node_status):
     mem = node_status.get("memory") if isinstance(node_status, dict) else None
     if not isinstance(mem, dict):
@@ -575,7 +612,7 @@ class Controller:
         meta = _parse_description(cfg.get("description", ""))
         type_id = meta.get("type", "")
         type_def = self.types_by_id.get(type_id, {})
-        cores = int(res.get("maxcpu") or cfg.get("cores") or type_def.get("cores") or 0)
+        cores = int(res.get("maxcpu") or cfg.get("vcpus") or cfg.get("cores") or type_def.get("cores") or 0)
         maxmem = int(res.get("maxmem") or 0)
         memory_mb = (maxmem // (1024 * 1024)) if maxmem > 0 else int(cfg.get("memory") or type_def.get("memory_mb") or 0)
         maxdisk = int(res.get("maxdisk") or 0)
@@ -672,6 +709,8 @@ class Controller:
         status = self.pve.node_status(self.node)
         node_free_mb = _extract_free_memory_mb(status)
         return {
+            "max_cores_per_computer": self._max_cores(status),
+            "memory_step_mb": MEMORY_STEP_MB,
             "computers": {"used": len(computers), "max": self.quota_limits["computers"]},
             "cores": {"used": sum(c["cores"] for c in computers), "max": self.quota_limits["cores"]},
             "memory_mb": {"used": sum(c["memory_mb"] for c in computers), "max": self.quota_limits["memory_mb"]},
@@ -681,6 +720,148 @@ class Controller:
         }
 
     # ------------------------------------------------------------ operations
+    def _max_cores(self, node_status):
+        """The most cores one computer can have: the quota, and never more than the CPUs of the node."""
+        cpus = _node_cpus(node_status)
+        limit = int(self.quota_limits["cores"])
+        return max(1, min(limit, cpus) if cpus else limit)
+
+    def _live_sizes(self, type_def, cfg, cores, memory_mb, top):
+        """The config values for a size. A Linux computer gets the layout that Proxmox can change while it runs."""
+        if type_def.get("os") != "linux":
+            return {"cores": cores, "memory": memory_mb}
+        hotplug = _hotplug_set(cfg.get("hotplug")) | {"cpu"}
+        if memory_mb % MEMORY_STEP_MB == 0:
+            hotplug.add("memory")
+        ordered = [name for name in LIVE_HOTPLUG if name in hotplug] + sorted(hotplug - set(LIVE_HOTPLUG))
+        return {
+            "hotplug": ",".join(ordered),
+            "numa": 1,
+            "cores": max(top, cores),
+            "vcpus": cores,
+            "memory": memory_mb,
+        }
+
+    def resize(self, computer_id, cores=None, memory_mb=None, disk_gb=None):
+        """Change CPU, memory and disk of a computer. Says for each one whether it is in effect now or waits for a restart."""
+        if not isinstance(computer_id, str) or not COMPUTER_ID_RE.match(computer_id):
+            raise ControllerError("Identificativo computer non valido.", 400)
+        wanted = {}
+        for key, val in (("cores", cores), ("memory_mb", memory_mb), ("disk_gb", disk_gb)):
+            if val is None:
+                continue
+            if not _is_int(val) or val <= 0:
+                raise ControllerError("Valore non valido per %s: serve un numero intero positivo." % key, 400)
+            wanted[key] = val
+        if not wanted:
+            raise ControllerError("Nessuna dimensione indicata.", 400)
+        # The quota is read and then used: no create or reset may run in between.
+        if not self._create_lock.acquire(blocking=False):
+            raise ControllerError("Una creazione o un reset è in corso: riprovare tra poco.", 409)
+        try:
+            with self._computer_lock(computer_id):
+                return self._resize_locked(computer_id, wanted)
+        finally:
+            self._create_lock.release()
+
+    def _resize_locked(self, computer_id, wanted):
+        computers = self.list_computers()
+        comp = next((c for c in computers if c["id"] == computer_id), None)
+        if comp is None:
+            raise ControllerError("Computer '%s' non trovato." % computer_id, 404)
+        vmid = comp["vmid"]
+        ok, _, _ = self.verify_ownership(vmid, expected_computer_id=computer_id)
+        if not ok:
+            raise ControllerError("Computer '%s' non trovato." % computer_id, 404)
+        cfg = self.pve.get_vm_config(self.node, vmid)
+        running = self.pve.vm_status(self.node, vmid).get("status") == "running"
+        node_status = self.pve.node_status(self.node)
+        top = self._max_cores(node_status)
+        new = {key: wanted.get(key, comp[key]) for key in ("cores", "memory_mb", "disk_gb")}
+
+        if "cores" in wanted and new["cores"] > top:
+            raise ControllerError("Troppi core: il massimo per un computer su questo nodo è %d." % top, 400)
+        if "memory_mb" in wanted and new["memory_mb"] % MEMORY_STEP_MB:
+            raise ControllerError("La RAM si indica in GB interi (multipli di %d MB)." % MEMORY_STEP_MB, 400)
+        if "disk_gb" in wanted and new["disk_gb"] < comp["disk_gb"]:
+            raise ControllerError(
+                "Il disco si può solo allargare (ora %d GB): ridurlo cancellerebbe dati." % comp["disk_gb"], 400
+            )
+        others = [c for c in computers if c["id"] != computer_id]
+        for key, what, unit in (("cores", "CPU", "core"), ("memory_mb", "memoria RAM", "MB"), ("disk_gb", "disco", "GB")):
+            if key in wanted and new[key] > comp[key]:
+                free = self.quota_limits[key] - sum(c[key] for c in others)
+                if new[key] > free:
+                    raise ControllerError(
+                        "Quota %s insufficiente: richiesti %d %s, disponibili per questo computer %d su %d."
+                        % (what, new[key], unit, max(0, free), self.quota_limits[key]), 409
+                    )
+        grow_mb = new["memory_mb"] - comp["memory_mb"]
+        if running and grow_mb > 0:
+            usable = _extract_free_memory_mb(node_status) - self.reserve_memory_mb
+            if grow_mb > usable:
+                raise ControllerError(
+                    "Memoria libera insufficiente sul nodo: servono altri %d MB, disponibili %d MB (riserva nodo %d MB)."
+                    % (grow_mb, max(0, usable), self.reserve_memory_mb), 409
+                )
+
+        applied = {}
+        if "disk_gb" in wanted:
+            if new["disk_gb"] > comp["disk_gb"]:
+                disk = _boot_disk(cfg)
+                if disk is None:
+                    raise ControllerError("Disco di avvio del computer non riconosciuto: nessuna modifica fatta.", 409)
+                try:
+                    upid = self.pve.resize_disk(self.node, vmid, disk, new["disk_gb"])
+                    if isinstance(upid, str) and upid.startswith("UPID:"):
+                        self.pve.wait_task(self.node, upid)
+                except PveError as err:
+                    raise ControllerError("Proxmox ha rifiutato il nuovo disco: %s" % err, 502) from None
+                applied["disk_gb"] = "live"
+            else:
+                applied["disk_gb"] = "same"
+
+        if "cores" in wanted or "memory_mb" in wanted:
+            type_def = self.types_by_id.get(comp["type"], {})
+            sizes = self._live_sizes(type_def, cfg, new["cores"], new["memory_mb"], top)
+            live_layout = "vcpus" in sizes
+            if not live_layout and cfg.get("vcpus") is not None:
+                sizes["delete"] = "vcpus"
+            if "cores" not in wanted and not live_layout:
+                sizes.pop("cores")
+            if "memory_mb" not in wanted:
+                sizes.pop("memory")
+            refused = None
+            try:
+                # Every value is sent, also one equal to the running value: Proxmox then drops an older waiting change.
+                self.pve.set_vm_config(self.node, vmid, **sizes)
+            except PveError as err:
+                refused = err
+            waiting = {}
+            if running:
+                waiting = {
+                    str(item.get("key")): item for item in self.pve.pending(self.node, vmid)
+                    if isinstance(item, dict) and ("pending" in item or item.get("delete"))
+                }
+            # Proxmox answers with an error when a change cannot go in while the VM runs, and keeps it for the next
+            # start. That is a result to report. An error that left nothing waiting is a refusal.
+            if refused is not None and not waiting:
+                done = " Il disco è già stato allargato." if applied.get("disk_gb") == "live" else ""
+                raise ControllerError("Proxmox ha rifiutato la modifica: %s.%s" % (refused, done), 502)
+            if "cores" in wanted:
+                held = "vcpus" in waiting if live_layout else ("cores" in waiting or "vcpus" in waiting)
+                applied["cores"] = "restart" if held else ("same" if new["cores"] == comp["cores"] else "live")
+            if "memory_mb" in wanted:
+                applied["memory_mb"] = "restart" if "memory" in waiting else (
+                    "same" if new["memory_mb"] == comp["memory_mb"] else "live")
+
+        return {
+            "ok": True, "id": computer_id, "vmid": vmid, "running": running,
+            "was": {key: comp[key] for key in ("cores", "memory_mb", "disk_gb")},
+            "cores": new["cores"], "memory_mb": new["memory_mb"], "disk_gb": new["disk_gb"],
+            "applied": applied, "restart_needed": "restart" in applied.values(),
+        }
+
     def _check_capacity(self, type_def, computers, node_free_mb):
         used_computers = len(computers)
         used_cores = sum(c["cores"] for c in computers)
@@ -810,14 +991,16 @@ class Controller:
                 extra["nameserver"] = " ".join(network["dns"])
                 if not has_cloudinit_drive(cloned):
                     extra["ide2"] = "%s:cloudinit" % self.storage
+        if guest is None and not ip:
+            cloned = self.pve.get_vm_config(self.node, vmid)
+        top = max(self._max_cores(self.pve.node_status(self.node)), type_def["cores"])
         self.pve.set_vm_config(
             self.node,
             vmid,
             name=vm_name,
             tags=tags,
             description=description,
-            cores=type_def["cores"],
-            memory=type_def["memory_mb"],
+            **self._live_sizes(type_def, cloned, type_def["cores"], type_def["memory_mb"], top),
             **extra,
         )
 
@@ -1289,6 +1472,16 @@ def _make_handler(controller):
                         return
                     if action == "vnc":
                         self._send_json(200, controller.create_vnc_session(cid))
+                        return
+                    if action == "resize":
+                        try:
+                            sizes = json.loads(body.decode("utf-8")) if body else {}
+                        except (UnicodeDecodeError, ValueError):
+                            raise ControllerError("Corpo JSON non valido.", 400) from None
+                        if not isinstance(sizes, dict):
+                            raise ControllerError("Corpo JSON non valido.", 400)
+                        self._send_json(200, controller.resize(
+                            cid, sizes.get("cores"), sizes.get("memory_mb"), sizes.get("disk_gb")))
                         return
                 self._send_json(404, {"error": "Risorsa non trovata."})
                 return

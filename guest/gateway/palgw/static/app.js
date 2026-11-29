@@ -144,6 +144,9 @@
       running ? el("button", { type: "button", text: "Spegni", title: life.stop, onclick: function () { simpleComputer(c.id, "stop", this); } }) : null,
       stopped ? el("button", { type: "button", class: "strong grow", text: "Accendi", title: life.start, onclick: function () { simpleComputer(c.id, "start", this); } }) : null,
       c.known ? el("button", { type: "button", text: "Accesso agente", onclick: function () { openKey({ kind: "computer", id: c.id, has_agent_key: c.has_agent_key }); } }) : null,
+      (running || stopped) && c.cores ? el("button", { type: "button", text: "Ridimensiona", title: "Cambia CPU, RAM e disco di questo computer", onclick: function () {
+        window.palResize.open({ computer: c, quota: state.overview.computers.quota, csrf: state.csrf, done: refresh });
+      } }) : null,
       c.known ? el("button", { type: "button", class: "danger", text: "Reset", title: life.reset, onclick: function () { openConfirm("reset", { id: c.id, state: c.state }, "computer"); } }) : null,
       c.known ? el("button", { type: "button", class: "danger", text: "Elimina", title: life.destroy, onclick: function () { openConfirm("destroy", { id: c.id, state: c.state }, "computer"); } }) : null,
     ]);

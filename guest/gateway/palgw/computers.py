@@ -37,6 +37,17 @@ COMPUTER_LIFECYCLE = {
     "destroy": "Cancella la VM, il suo disco e la sua chiave agente.",
 }
 OS_LABEL = {"linux": "Linux", "windows": "Windows", "android": "Android", "macos": "macOS"}
+RESIZE_KEYS = ("cores", "memory_mb", "disk_gb")
+# What a Linux guest must do after a change made while it runs. Run through the lab's guest agent, as the desktop user
+# with sudo and no password prompt. Without the agent or without that sudo the answer says what is left to do by hand.
+GUEST_AFTER_RESIZE = {
+    "cores": ('for c in /sys/devices/system/cpu/cpu[0-9]*/online; do [ "$(cat "$c")" = 1 ] || '
+              'echo 1 | sudo -n tee "$c" >/dev/null || exit 1; done'),
+    "disk_gb": ('R=$(findmnt -no SOURCE /) && N=$(basename "$R") && D=$(lsblk -no PKNAME "$R") && '
+                'P=$(cat "/sys/class/block/$N/partition") && { sudo -n growpart "/dev/$D" "$P" || true; } && '
+                'case $(findmnt -no FSTYPE /) in ext*) sudo -n resize2fs "$R";; xfs) sudo -n xfs_growfs /;; '
+                'btrfs) sudo -n btrfs filesystem resize max /;; *) exit 1;; esac'),
+}
 
 
 def certificate_pin(path):
@@ -250,6 +261,29 @@ class ComputerService:
             self.hub.forget(computer_id)
             self.g.store.remove_computer(computer_id)
 
+    async def resize(self, computer_id, sizes, os_kind):
+        """Ask the controller for the new size, then let a Linux guest take a live change into use. The answer carries
+        "guest": for cores and disk, "done", "manual" (the guest did not do it) or absent (nothing for the guest to do)."""
+        async with self.g.lock_for("computer:" + computer_id):
+            answer = await self.ctl.action(computer_id, "resize", sizes)
+        self.shots.pop(computer_id, None)
+        guest = {}
+        for key, command in GUEST_AFTER_RESIZE.items():
+            if answer.get("applied", {}).get(key) != "live" or not answer.get("running") or os_kind != "linux":
+                continue
+            if key == "cores" and sizes["cores"] <= answer.get("was", {}).get("cores", 0):
+                continue  # fewer CPUs: nothing to switch on
+            guest[key] = "manual"
+            if self.hub.online(computer_id):
+                try:
+                    done = await self.hub.run(computer_id, "shell", {"command": command, "timeout_s": 60}, 75)
+                    if done.get("exit") == 0:
+                        guest[key] = "done"
+                except Exception:  # noqa: BLE001 - the size is changed; the guest step is reported as left to do
+                    pass
+        answer["guest"] = guest
+        return answer
+
     def _forget_chat(self, computer_id):
         if self.chat is not None:
             self.chat.forget(computer_id)
@@ -421,6 +455,18 @@ async def api_action(request):
         s.shots.pop(computer_id, None)
         s.g.store.audit(actor, "computer-" + action, computer_id)
         return web.json_response({"ok": True, "meaning": COMPUTER_LIFECYCLE[action]})
+    if action == "resize":
+        sizes = {key: body[key] for key in RESIZE_KEYS if isinstance(body, dict) and body.get(key) is not None}
+        if not sizes or any(isinstance(v, bool) or not isinstance(v, int) or v <= 0 for v in sizes.values()):
+            return json_error(400, "Indicare almeno una dimensione, con numeri interi positivi.")
+        try:
+            row = next((c for c in (await s.overview()).get("items", []) if c["id"] == computer_id), {})
+            answer = await s.resize(computer_id, sizes, row.get("os", ""))
+        except ControllerError as err:
+            return json_error(err.status if err.status in (400, 404, 409) else 502, str(err))
+        s.g.store.audit(actor, "computer-resize", computer_id,
+                        ", ".join("%s=%s (%s)" % (k, sizes[k], answer.get("applied", {}).get(k, "?")) for k in sizes))
+        return web.json_response(answer)
     if action == "rotate-key":
         key = s.g.store.new_computer_key(computer_id)
         s.g.store.audit(actor, "computer-rotate-key", computer_id)

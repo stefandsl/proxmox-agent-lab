@@ -27,6 +27,35 @@ WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 _RE_NODE_STATUS = re.compile(r"^/api2/json/nodes/([^/]+)/status$")
 _RE_VM_CONFIG = re.compile(r"^/api2/json/nodes/([^/]+)/qemu/(\d+)/config$")
+_RE_VM_PENDING = re.compile(r"^/api2/json/nodes/([^/]+)/qemu/(\d+)/pending$")
+_RE_VM_RESIZE = re.compile(r"^/api2/json/nodes/([^/]+)/qemu/(\d+)/resize$")
+_INT_KEYS = ("cores", "memory", "vcpus", "numa")
+
+
+def _hot(cfg):
+    """The hotplug classes of a config, as Proxmox reads the value."""
+    text = str(cfg.get("hotplug", "1"))
+    if text == "1":
+        return {"network", "disk", "usb"}
+    return {part for part in text.split(",") if part and part != "0"}
+
+
+def apply_sizes(vm):
+    """The figures of the resource list follow the config: the running CPUs are vcpus, or cores without it."""
+    cfg = vm["config"]
+    vm["maxcpu"] = int(cfg.get("vcpus") or cfg.get("cores") or 0)
+    vm["maxmem"] = int(cfg.get("memory") or 0) * 1024 * 1024
+
+
+def start_applies_waiting(vm):
+    """A start (never a guest reboot) puts every waiting change into the config."""
+    waiting = vm.pop("pending", {})
+    for key, val in waiting.items():
+        if val is None:
+            vm["config"].pop(key, None)
+        else:
+            vm["config"][key] = val
+    apply_sizes(vm)
 _RE_VM_CLONE = re.compile(r"^/api2/json/nodes/([^/]+)/qemu/(\d+)/clone$")
 _RE_TASK_STATUS = re.compile(r"^/api2/json/nodes/([^/]+)/tasks/([^/]+)/status$")
 _RE_VM_POWER = re.compile(r"^/api2/json/nodes/([^/]+)/qemu/(\d+)/status/(start|stop|current)$")
@@ -77,6 +106,10 @@ class FakePveState:
         self.sticky_net_keys = set()    # netN keys whose updates are silently ignored
         self.on_stop = None             # Optional callback(state, vmid) called during stop
         self.on_before_config = None    # Optional callback(state, vmid) called on GET config
+        self.cpus = 0                   # CPUs of the node in GET status; 0 leaves the field out
+        self.resize_fails = False       # the storage refuses a disk resize
+        self.memory_unplug_fails = False  # a running guest does not give memory back
+        self.resized = []               # (vmid, disk, size) of every disk resize
 
     def expected_auth(self):
         return "PVEAPIToken=%s=%s" % (self.token_id, self.token_secret)
@@ -109,6 +142,9 @@ class FakePveState:
         }
         if net0 is not None:
             cfg["net0"] = net0
+        if vm_type == "qemu":
+            cfg["boot"] = "order=scsi0"
+            cfg["scsi0"] = "local-lvm:vm-%d-disk-0,size=%dG" % (int(vmid), int(disk_gb))
         if extra_config:
             cfg.update(extra_config)
         vm = {
@@ -287,7 +323,32 @@ def _make_pve_handler(state):
                 with state.lock:
                     used = max(0, state.memory_total - state.memory_free)
                     mem = {"free": state.memory_free, "total": state.memory_total, "used": used}
-                self._send_json(200, {"data": {"memory": mem}})
+                    data = {"memory": mem}
+                    if state.cpus:
+                        data["cpuinfo"] = {"cpus": state.cpus}
+                self._send_json(200, {"data": data})
+                return
+
+            m = _RE_VM_PENDING.match(path)
+            if m:
+                with state.lock:
+                    vm = state.vms.get(int(m.group(2)))
+                    if vm is None:
+                        self._send_json(500, {"message": "VM does not exist"})
+                        return
+                    waiting = vm.get("pending", {})
+                    items = []
+                    for key in sorted(set(vm["config"]) | set(waiting)):
+                        item = {"key": key}
+                        if key in vm["config"]:
+                            item["value"] = vm["config"][key]
+                        if key in waiting:
+                            if waiting[key] is None:
+                                item["delete"] = 1
+                            else:
+                                item["pending"] = waiting[key]
+                        items.append(item)
+                self._send_json(200, {"data": items})
                 return
 
             m = _RE_VM_CONFIG.match(path)
@@ -346,32 +407,91 @@ def _make_pve_handler(state):
             if not self._check_auth():
                 return
             path = urlsplit(self.path).path
+            m = _RE_VM_RESIZE.match(path)
+            if m:
+                vmid = int(m.group(2))
+                form = self._read_form()
+                with state.lock:
+                    vm = state.vms.get(vmid)
+                    disk, size = form.get("disk", ""), form.get("size", "")
+                    if vm is None or disk not in vm["config"] or not re.match(r"^\d+G$", size):
+                        self._send_json(400, {"message": "bad resize request"})
+                        return
+                    if state.resize_fails:
+                        self._send_json(500, {"message": "no space left in the storage"})
+                        return
+                    new_bytes = int(size[:-1]) * 1024 ** 3
+                    if new_bytes < vm["maxdisk"]:
+                        self._send_json(400, {"message": "shrinking disks is not supported"})
+                        return
+                    vm["maxdisk"] = new_bytes
+                    vm["config"][disk] = re.sub(r"size=\d+G", "size=" + size, str(vm["config"][disk]))
+                    state.resized.append((vmid, disk, size))
+                    upid = state.new_task_locked("resize", vmid, exitstatus="OK")
+                self._send_json(200, {"data": upid})
+                return
             m = _RE_VM_CONFIG.match(path)
             if not m:
                 self._send_json(404, {"message": "not found"})
                 return
             vmid = int(m.group(2))
             form = self._read_form()
+            problems = {}
             with state.lock:
                 vm = state.vms.get(vmid)
                 if vm is None:
                     self._send_json(500, {"message": "VM %d does not exist" % vmid})
                     return
+                cfg, running = vm["config"], vm["status"] == "running"
+                waiting = vm.setdefault("pending", {})
+                for key in [k for k in form.pop("delete", "").split(",") if k]:
+                    if running and key in cfg:
+                        waiting[key] = None
+                    else:
+                        cfg.pop(key, None)
+                        waiting.pop(key, None)
                 for key, val in form.items():
                     if key in state.sticky_net_keys:
                         continue
-                    if key in ("cores", "memory"):
-                        vm["config"][key] = int(val)
+                    val = int(val) if key in _INT_KEYS else val
+                    if cfg.get(key) == val:
+                        waiting.pop(key, None)  # the same value as now: an older waiting change goes away
+                        continue
+                    if not running:
+                        cfg[key] = val
+                        waiting.pop(key, None)
+                        continue
+                    # A running VM: Proxmox puts in what it can and keeps the rest for the next start.
+                    if key in ("cores", "hotplug", "numa"):
+                        waiting[key] = val
+                    elif key == "vcpus":
+                        if "cpu" not in _hot(cfg):
+                            waiting[key] = val
+                        elif val > int(cfg.get("cores") or 0):
+                            waiting[key] = val
+                            problems[key] = "hotplug problem - unable to hotplug more vcpus than maxcpus"
+                        else:
+                            cfg[key] = val
+                            waiting.pop(key, None)
+                    elif key == "memory":
+                        if "memory" not in _hot(cfg) or not int(cfg.get("numa") or 0):
+                            waiting[key] = val
+                        elif val < int(cfg.get("memory") or 0) and state.memory_unplug_fails:
+                            waiting[key] = val
+                            problems[key] = "hotplug problem - error unplugging memory"
+                        else:
+                            cfg[key] = val
+                            waiting.pop(key, None)
                     else:
-                        vm["config"][key] = val
+                        cfg[key] = val
                 if "name" in form:
                     vm["name"] = form["name"]
                 if "tags" in form:
                     vm["tags"] = form["tags"]
-                if "cores" in form:
-                    vm["maxcpu"] = int(form["cores"])
-                if "memory" in form:
-                    vm["maxmem"] = int(form["memory"]) * 1024 * 1024
+                apply_sizes(vm)
+            if problems:
+                self._send_json(400, {"message": "Parameter verification failed.", "errors": problems})
+                return
             self._send_json(200, {"data": None})
 
         def do_POST(self):
@@ -441,6 +561,8 @@ def _make_pve_handler(state):
                         self._send_json(500, {"message": "VM %d does not exist" % vmid})
                         return
                     if action == "start":
+                        if vm["status"] != "running":
+                            start_applies_waiting(vm)
                         vm["status"] = "running"
                         state.started_vmids.append(vmid)
                     else:

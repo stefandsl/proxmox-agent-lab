@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(REPO, "tests"))
 import test_gateway as tg  # noqa: E402  (sets up sys.path and skips when aiohttp is missing)
 import fake_controller  # noqa: E402
 from palgw.app import Config  # noqa: E402
+from palgw.computers import COMPUTERS_KEY  # noqa: E402
 
 SECRET = "controller-secret-for-tests-0123456789abcdef"
 
@@ -287,6 +288,89 @@ class AgentControl(Base):
         status, headers, raw = self.browser.request("GET", "/lab/api/computers/win-1/screenshot")
         self.assertEqual((status, headers.get("Content-Type")), (200, "image/png"))
         self.assertEqual(raw[:8], b"\x89PNG\r\n\x1a\n")
+
+
+class Resize(Base):
+    """The console passes a resize to the controller, then lets a Linux guest take a live change into use."""
+
+    def setUp(self):
+        Base.setUp(self)
+        self.ctl.types.append({"id": "linux", "label": "Ubuntu", "os": "linux", "cores": 2, "memory_mb": 4096,
+                               "disk_gb": 40, "template_vmid": 9003, "available": True, "reason": ""})
+        self.hub = self.stack.gw_app[COMPUTERS_KEY].hub
+        self.guest_jobs, self.guest_exit, self.guest_online = [], 0, True
+        self.hub.online = lambda computer_id: self.guest_online
+
+        async def run(computer_id, kind, payload, timeout):
+            self.guest_jobs.append((computer_id, kind, payload["command"]))
+            return {"exit": self.guest_exit, "stdout": "", "stderr": ""}
+        self.hub.run = run
+
+    def resize(self, computer_id, **sizes):
+        return self.browser.json("POST", "/lab/api/computers/%s/resize" % computer_id, sizes)
+
+    def test_a_running_linux_computer_changes_at_once_and_the_guest_takes_cpus_and_disk_into_use(self):
+        self.create("ubu-1", "linux")
+        status, data = self.resize("ubu-1", cores=4, memory_mb=8192, disk_gb=60)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["applied"], {"cores": "live", "memory_mb": "live", "disk_gb": "live"})
+        self.assertEqual(data["guest"], {"cores": "done", "disk_gb": "done"})
+        self.assertEqual([job[:2] for job in self.guest_jobs], [("ubu-1", "shell"), ("ubu-1", "shell")])
+        self.assertIn("/sys/devices/system/cpu", self.guest_jobs[0][2])
+        self.assertIn("growpart", self.guest_jobs[1][2])
+        item = self.browser.json("GET", "/lab/api/overview")[1]["computers"]["items"][0]
+        self.assertEqual((item["cores"], item["memory_mb"], item["disk_gb"]), (4, 8192, 60))
+        audit = [row for row in self.stack.gateway.store.audit_tail() if row["action"] == "computer-resize"]
+        self.assertEqual(audit[0]["target"], "ubu-1")
+        self.assertIn("cores=4 (live)", audit[0]["detail"])
+
+    def test_fewer_cpus_and_more_memory_need_nothing_from_the_guest(self):
+        self.create("ubu-1", "linux")
+        status, data = self.resize("ubu-1", cores=1, memory_mb=8192)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["guest"], {})
+        self.assertEqual(self.guest_jobs, [])
+
+    def test_without_the_guest_agent_or_its_sudo_the_answer_says_the_step_is_left(self):
+        self.create("ubu-1", "linux")
+        self.guest_online = False
+        status, data = self.resize("ubu-1", cores=3)
+        self.assertEqual(data["guest"], {"cores": "manual"})
+        self.assertEqual(self.guest_jobs, [])
+        self.guest_online, self.guest_exit = True, 1
+        status, data = self.resize("ubu-1", cores=4, disk_gb=50)
+        self.assertEqual(data["guest"], {"cores": "manual", "disk_gb": "manual"})
+
+    def test_another_system_waits_for_the_next_start_and_its_guest_is_left_alone(self):
+        self.create("win-1", "windows")
+        status, data = self.resize("win-1", cores=2, memory_mb=4096, disk_gb=100)
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["applied"], {"cores": "restart", "memory_mb": "restart", "disk_gb": "live"})
+        self.assertTrue(data["restart_needed"])
+        self.assertEqual(data["guest"], {})
+        self.assertEqual(self.guest_jobs, [], "no Linux command goes to a Windows guest")
+        self.browser.json("POST", "/lab/api/computers/win-1/stop", {})
+        self.browser.json("POST", "/lab/api/computers/win-1/start", {})
+        self.assertEqual(self.ctl.computers["win-1"]["cores"], 2)
+
+    def test_refusals(self):
+        self.create("win-1", "windows")
+        for body, want in (({}, 400), ({"cores": 0}, 400), ({"cores": "4"}, 400), ({"memory_mb": True}, 400),
+                           ({"disk_gb": 10}, 400), ({"cores": 99}, 409)):
+            status, data = self.resize("win-1", **body)
+            self.assertEqual(status, want, (body, data))
+            self.assertTrue(data["error"])
+        self.assertEqual(self.resize("nobody", cores=2)[0], 404)
+        self.assertEqual(self.ctl.resizes, [])
+
+    def test_only_the_operator_resizes(self):
+        key = self.create("win-1", "windows")["result"]["agent_key"]
+        status, _ = tg.Browser(self.stack.base).json("POST", "/lab/api/computers/win-1/resize", {"cores": 2})
+        self.assertIn(status, (401, 403))
+        status, _ = tg.Browser(self.stack.base).json("POST", "/lab/api/computers/win-1/resize", {"cores": 2},
+                                                     headers={"Authorization": "Bearer " + key})
+        self.assertIn(status, (401, 403), "an agent key is not an operator session")
+        self.assertEqual(self.ctl.resizes, [])
 
 
 if __name__ == "__main__":

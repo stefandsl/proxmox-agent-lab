@@ -34,6 +34,7 @@
         <span class="pill" id="ws-state" hidden></span>
         <span class="muted small ws-kind" id="ws-kind"></span>
         <span class="spacer"></span>
+        <button type="button" id="ws-resize" hidden>Ridimensiona</button>
         <button type="button" id="ws-power" hidden></button>
         <button type="button" id="ws-cad" hidden disabled>Ctrl+Alt+Canc</button>
         <button type="button" id="ws-reconnect" hidden>Riconnetti</button>
@@ -65,6 +66,7 @@
         <textarea id="ws-input" rows="3" maxlength="4000" placeholder="Scrivere cosa deve fare l'agente su questo computer" disabled></textarea>
         <div class="ws-composer-foot">
           <span class="muted small" id="ws-notice"></span>
+          <button type="button" class="strong" id="ws-set-key" hidden>Imposta la chiave</button>
           <button type="submit" class="primary" id="ws-send" disabled>Invia</button>
         </div>
         <div class="field-error" id="ws-error" role="alert"></div>
@@ -96,6 +98,7 @@
     </form>
   </dialog>
 
+  <script src="/lab/static/resize.js"></script>
   <script type="module" src="/lab/static/workspace.js"></script>
 </body>
 </html>

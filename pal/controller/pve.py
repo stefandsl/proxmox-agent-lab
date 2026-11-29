@@ -191,6 +191,19 @@ class PveClient:
         """PUT /nodes/{node}/qemu/{vmid}/config (synchronous update)."""
         return self._request("PUT", "/nodes/%s/qemu/%d/config" % (quote(node, safe=""), int(vmid)), form=params)
 
+    def pending(self, node, vmid):
+        """GET /nodes/{node}/qemu/{vmid}/pending: every option, with the value that waits for the next start."""
+        result = self._request("GET", "/nodes/%s/qemu/%d/pending" % (quote(node, safe=""), int(vmid)))
+        return result if isinstance(result, list) else []
+
+    def resize_disk(self, node, vmid, disk, size_gb):
+        """PUT /nodes/{node}/qemu/{vmid}/resize -> UPID. Proxmox only grows a disk."""
+        return self._request(
+            "PUT",
+            "/nodes/%s/qemu/%d/resize" % (quote(node, safe=""), int(vmid)),
+            form={"disk": disk, "size": "%dG" % int(size_gb)},
+        )
+
     def clone_vm(self, node, template_vmid, newid, name, pool, storage, description, full=1):
         """POST /nodes/{node}/qemu/{tmpl}/clone -> UPID."""
         form = {

@@ -49,13 +49,14 @@ const isComputer = (machine) => machine && machine.kind === "computer";
 // ------------------------------------------------------------------ machine list
 function readMachines(overview) {
   const computers = ((overview.computers || {}).items || []).map((c) => ({
-    kind: "computer", id: c.id, state: c.state, known: c.known,
+    kind: "computer", id: c.id, state: c.state, known: c.known, sizes: c,
     detail: (c.type_label || "Computer") + ", VM Proxmox" + (c.vmid ? " " + c.vmid : ""),
   }));
   const desktops = (overview.desktops || []).map((d) => ({
     kind: "desktop", id: d.id, state: d.state, known: true, detail: "Desktop leggero in container",
   }));
   state.lifecycle = (overview.computers || {}).lifecycle || {};
+  state.quota = (overview.computers || {}).quota || {};
   return computers.concat(desktops);
 }
 
@@ -97,6 +98,7 @@ function renderBar() {
   full.hidden = !machine || machine.state !== "running";
   if (machine) full.href = (isComputer(machine) ? "/lab/computer/" : "/lab/view/") + encodeURIComponent(machine.id);
   $("ws-cad").hidden = !isComputer(machine);
+  $("ws-resize").hidden = !(canPower && machine.sizes.cores);
 }
 
 // ------------------------------------------------------------------------ screen
@@ -244,6 +246,9 @@ function renderChat() {
   else if (machine.state !== "running") notice = "Accendere il computer per usare l'agente.";
   else notice = "Schermate e testo vanno ad Anthropic.";
   $("ws-notice").textContent = notice;
+  // Without a key the way to it is a button here, next to where the task is written.
+  $("ws-set-key").hidden = !(computer && !configured);
+  $("ws-send").hidden = Boolean(computer && !configured);
   if ($("ws-log").childElementCount === 0) {
     $("ws-log").appendChild(el("p", { class: "ws-log-empty muted small", text: computer
       ? "Scrivere un compito: l'agente guarda lo schermo e usa mouse e tastiera di questo computer. Si vede tutto in diretta e si può fermare in ogni momento."
@@ -389,6 +394,11 @@ $("ws-clear").addEventListener("click", async () => {
   openChat();
 });
 $("ws-power").addEventListener("click", power);
+$("ws-set-key").addEventListener("click", () => $("ws-open-settings").click());
+$("ws-resize").addEventListener("click", () => {
+  const machine = state.selected;
+  if (isComputer(machine)) window.palResize.open({ computer: machine.sizes, quota: state.quota, csrf: state.csrf, done: () => refresh() });
+});
 $("ws-cad").addEventListener("click", () => { if (state.rfb) state.rfb.sendCtrlAltDel(); });
 $("ws-reconnect").addEventListener("click", showScreen);
 $("ws-open-settings").addEventListener("click", openSettings);

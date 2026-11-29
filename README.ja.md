@@ -72,6 +72,8 @@ curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 $([ 
 操作します。その様子はそのまま見られ、いつでも停止できます。チャットは Proxmox VM のコンピューターで使えます。コンテナーのデスクトップでは使えません。
 スクリーンショットとチャットの文章は、ラボから Anthropic API へ送られます。キーはアプリケーション VM に残り、ブラウザーには渡りません。
 状態: 偽のモデル API に対してフィクスチャーでテスト済み。ページは実機ノードで動作。本物のモデルでの実行はまだです。
+**サイズ変更。** **Ridimensiona** で、コンピューターの CPU、RAM、ディスクを変更します。Linux のコンピューターは動作中に、再起動なしで変わります
+(実機ノードの Ubuntu 24.04 で確認済み)。ほかのシステムでは、CPU と RAM は次に電源を切って入れたときに変わります。ディスクは大きくすることだけできます。
 
 ## エージェント、スクリプト、CLI
 
@@ -153,7 +155,7 @@ agent-desktop も実行しました。実機ノード上の本物の Ubuntu VM �
 ```bash
 python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway tests.test_computers \
   tests.test_controller tests.test_controller_guest tests.test_rfb tests.test_computers_console tests.test_computers_chain \
-  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs tests.test_chat
+  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs tests.test_chat tests.test_resize
 shellcheck -x -S style bootstrap.sh guest/*.sh guest-tools/linux/*.sh tests/test_distribution.sh
 TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 ```

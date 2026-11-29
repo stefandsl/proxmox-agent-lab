@@ -72,6 +72,8 @@ curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 $([ 
 этого компьютера, пока вы наблюдаете. Её можно остановить в любой момент. Чат работает на компьютерах-ВМ Proxmox, но не на рабочих столах в контейнерах.
 Снимки экрана и текст чата уходят из лаборатории в API Anthropic; ключ остаётся в ВМ приложения, и ни один браузер его не получает.
 Состояние: проверено на имитациях с поддельным API модели; страница работала на настоящем узле; запуска с настоящей моделью ещё не было.
+**Изменение размера.** **Ridimensiona** меняет CPU, RAM и диск компьютера. Компьютер с Linux меняется во время работы, без перезапуска
+(проверено на настоящем узле с Ubuntu 24.04); другие системы получают CPU и RAM при следующем выключении и включении. Диск можно только увеличить.
 
 ## Агенты, скрипты и CLI
 
@@ -153,7 +155,7 @@ agent-desktop на ПК с Windows. Пройдено в настоящей ВМ 
 ```bash
 python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway tests.test_computers \
   tests.test_controller tests.test_controller_guest tests.test_rfb tests.test_computers_console tests.test_computers_chain \
-  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs tests.test_chat
+  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs tests.test_chat tests.test_resize
 shellcheck -x -S style bootstrap.sh guest/*.sh guest-tools/linux/*.sh tests/test_distribution.sh
 TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 ```

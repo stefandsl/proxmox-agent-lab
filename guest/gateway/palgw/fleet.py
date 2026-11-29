@@ -8,6 +8,7 @@ need the operator session and its CSRF token like every other dashboard route.
 
 import asyncio
 import json
+import re
 import time
 
 from aiohttp import web
@@ -21,6 +22,8 @@ FAIL_WINDOW = 300
 FAIL_LIMIT = 20
 CREATE_WAIT_SECONDS = 600
 LABEL_MAX = 60
+# A name that is the secret of some service: the usual key prefixes, or one long run of key characters.
+SECRET_LIKE = re.compile(r"^(sk|pk|rk|ghp|gho|github_pat|xox[abps]|AKIA|AIza)[-_A-Za-z0-9]{12,}|[A-Za-z0-9_\-]{40,}")
 MAX_BATCH = 16
 
 
@@ -431,6 +434,10 @@ async def keys_create(request):
     except ValueError:
         body = {}
     label = str(body.get("label", "") if isinstance(body, dict) else "").strip()[:LABEL_MAX]
+    if SECRET_LIKE.search(label):
+        # A real case: an API key of another service pasted here as the name. A name is stored and shown in clear.
+        return json_error(400, "Il nome sembra una chiave segreta. Qui serve solo un nome, per esempio: agente di prova. "
+                                         "La chiave API di Anthropic si imposta nel Workspace, in Impostazioni agente.")
     if not label:
         return json_error(400, "Dare un nome alla chiave, per esempio il nome dell'agente che la userà.")
     store = svc(request).g.store

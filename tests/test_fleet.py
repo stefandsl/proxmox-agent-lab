@@ -79,6 +79,13 @@ class Keys(Base):
         self.assertEqual(self.browser.json("POST", "/lab/api/fleet-keys/%s/revoke" % data["id"], {})[0], 200)
         self.assertEqual(self.api("GET", "/fleet/v1/computers", data["key"])[0], 401)
         self.assertEqual(self.browser.json("POST", "/lab/api/fleet-keys", {"label": ""})[0], 400)
+        # A real case: the API key of another service pasted as the name. A name is stored and shown in clear.
+        for secret in ("sk-ant-" + "api03-" + "A1b2C3d4" * 6, "ghp_" + "a1B2" * 9, "x" * 40):
+            status, data = self.browser.json("POST", "/lab/api/fleet-keys", {"label": secret})
+            self.assertEqual(status, 400, secret[:12])
+            self.assertIn("Impostazioni agente", data["error"])
+        self.assertNotIn("A1b2C3d4", json.dumps(self.stack.gateway.store.audit_tail()), "the refused name is not kept anywhere")
+        self.assertEqual(self.browser.json("POST", "/lab/api/fleet-keys", {"label": "agente di prova 2 (staging)"})[0], 200)
 
     def test_key_management_needs_the_operator(self):
         anon = tg.Browser(self.stack.base)

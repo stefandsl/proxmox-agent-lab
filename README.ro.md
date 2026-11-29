@@ -72,6 +72,8 @@ Scrieți o sarcină; un model Claude (API-ul Anthropic, cu cheia dumneavoastră)
 acelui calculator în timp ce urmăriți. Îl puteți opri în orice moment. Chatul funcționează pe calculatoarele VM Proxmox, nu pe desktopurile din containere.
 Capturile de ecran și textul chatului părăsesc laboratorul către API-ul Anthropic; cheia rămâne în VM-ul de aplicație și niciun browser nu o primește.
 Stare: testat cu simulări față de un API de model fals; pagina a rulat pe nodul real; încă nicio rulare cu un model real.
+**Redimensionare.** **Ridimensiona** schimbă CPU, RAM și discul unui calculator. Un calculator Linux se schimbă în timp ce rulează, fără repornire
+(verificat pe nodul real cu Ubuntu 24.04); celelalte sisteme primesc CPU și RAM la următoarea oprire și pornire. Un disc poate doar să crească.
 
 ## Agenți, scripturi și CLI
 
@@ -153,7 +155,7 @@ Considerați codul revizuit, nu dovedit.
 ```bash
 python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway tests.test_computers \
   tests.test_controller tests.test_controller_guest tests.test_rfb tests.test_computers_console tests.test_computers_chain \
-  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs tests.test_chat
+  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs tests.test_chat tests.test_resize
 shellcheck -x -S style bootstrap.sh guest/*.sh guest-tools/linux/*.sh tests/test_distribution.sh
 TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 ```

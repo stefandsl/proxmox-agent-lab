@@ -77,6 +77,8 @@ def run(page, errors):
     page.frame_locator(".ws-screen iframe").locator("canvas").first.wait_for(timeout=60000)
     assert page.inner_text("#ws-model") == "non configurato", "no model key is set on a new installation"
     assert page.is_hidden("#ws-form"), "a container desktop has no agent chat"
+    assert page.is_hidden("#ws-resize"), "a container desktop has no size to change"
+    assert page.evaluate("typeof window.palResize.open") == "function", "the resize dialog script is loaded"
     page.screenshot(path=os.path.join(OUT, "ui-6-workspace.png"))
     for width in (1440, 1024, 375):
         page.set_viewport_size({"width": width, "height": 800})

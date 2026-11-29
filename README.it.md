@@ -331,6 +331,31 @@ Da sapere:
 - La conversazione vive in memoria: un riavvio della console la cancella. Il costo delle richieste è sul conto
   Anthropic della chiave.
 
+### Ridimensionare un computer
+
+**Ridimensiona**, sulla scheda del computer nella dashboard e nella barra del Workspace, cambia CPU, RAM e disco.
+
+| Sistema del computer | CPU e RAM | Disco |
+|---|---|---|
+| Linux | subito, mentre il computer è acceso, anche in riduzione | subito, solo in crescita |
+| Windows, Android, macOS | alla prossima accensione: **Spegni**, poi **Accendi** | subito, solo in crescita |
+| Qualsiasi, se spento | alla prossima accensione | subito, solo in crescita |
+
+Da sapere:
+
+- La finestra dice, per ogni voce, se è **in uso da subito** o se aspetta **Spegni e poi Accendi**. Un riavvio fatto
+  da dentro il computer non basta: la VM deve spegnersi davvero.
+- Valgono le quote del lab: la finestra mostra il massimo per quel computer. La RAM si indica in GB interi.
+- Il disco non si riduce mai: ridurlo cancellerebbe dati.
+- Un computer Linux creato prima della versione 0.1.21 si prepara con un solo **Spegni** e **Accendi** dopo il primo
+  ridimensionamento. Da lì in poi cambia a caldo.
+- Dentro il computer: la RAM nuova si vede subito. Le CPU nuove le attiva la regola udev che `guest-tools/linux/install.sh`
+  mette nel template; il disco lo allarga l'agente ospite (`growpart` e `resize2fs`), se l'utente del desktop ha `sudo`
+  senza password. Se manca una di queste due cose la finestra lo dice, e basta un riavvio del sistema del computer.
+- Se il sistema non restituisce la RAM tolta a caldo, Proxmox tiene la riduzione per la prossima accensione e la
+  finestra lo dice.
+- Solo l'operatore ridimensiona: una chiave agente non può farlo.
+
 ### Agente ospite nei template (facoltativo, consigliato)
 
 Con l'agente ospite l'agente AI usa le app per nome di pulsante o di campo, non solo per coordinate: è molto più affidabile.

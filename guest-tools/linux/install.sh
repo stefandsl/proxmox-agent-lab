@@ -13,6 +13,9 @@
 #   /etc/systemd/system/pal-guest-identity.service   copies the SMBIOS serial (the lab's token for THIS clone)
 #                                                    at boot to /run/pal-guest/token, readable by the user only
 #   /etc/xdg/autostart/pal-guest.desktop             starts the agent in the user's desktop session
+#   /etc/udev/rules.d/80-pal-hotplug-cpu.rules       switches on a CPU the lab adds while the computer runs
+#   ~/.config/autostart/<locker>.desktop (Hidden)    no screen lock for the desktop user: a locked screen stops
+#                                                    the agent, and the operator has no password to type
 # Nothing here knows the lab: every clone learns its token and the console address from its own SMBIOS.
 set -euo pipefail
 
@@ -72,6 +75,25 @@ Exec=/usr/bin/python3 -I /opt/pal-guest/pal-guest.py
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
 EOF
+
+# Resize while the computer runs ("Ridimensiona" in the console): memory comes into use by itself on Ubuntu, a new CPU
+# arrives switched off. This rule switches it on (measured on Ubuntu 24.04, kernel 6.8, Proxmox VE 9.3).
+cat >/etc/udev/rules.d/80-pal-hotplug-cpu.rules <<'RULE'
+SUBSYSTEM=="cpu", ACTION=="add", TEST=="online", ATTR{online}=="0", ATTR{online}="1"
+RULE
+chmod 0644 /etc/udev/rules.d/80-pal-hotplug-cpu.rules
+udevadm control --reload 2>/dev/null || true
+
+# No screen lock: after some idle minutes the desktop asked for the password of a user that logs in by itself.
+USER_HOME="$(getent passwd "$USER_NAME" | cut -d: -f6)"
+USER_GROUP="$(id -gn "$USER_NAME")"
+[ -d "$USER_HOME" ] || die "home directory of $USER_NAME not found"
+install -d -m 0755 -o "$USER_NAME" -g "$USER_GROUP" "$USER_HOME/.config" "$USER_HOME/.config/autostart"
+for locker in light-locker xscreensaver xfce4-screensaver; do
+  [ -f "/etc/xdg/autostart/$locker.desktop" ] || continue
+  printf '[Desktop Entry]\nType=Application\nName=%s\nHidden=true\n' "$locker" >"$USER_HOME/.config/autostart/$locker.desktop"
+  chown "$USER_NAME:$USER_GROUP" "$USER_HOME/.config/autostart/$locker.desktop"
+done
 
 # AT-SPI must be on for agent-desktop to read the apps (Ubuntu desktop has it on by default).
 echo "Installed. Check after the next login: ps -u $USER_NAME -f | grep pal-guest ; /opt/pal-guest/agent-desktop status"
