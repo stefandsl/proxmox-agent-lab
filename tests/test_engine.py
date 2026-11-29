@@ -101,7 +101,7 @@ class Lab:
         with open(self.inventory, "w") as fh:
             fh.write(INVENTORY.format(node=node, bridge=bridge, cache=os.path.join(self.dir, "cache").replace("\\", "/"),
                                       image_url=IMAGE_URL, sha512=integrity.file_digest(image, "sha512"), extra=extra))
-        self.edit(lambda s: s["downloads"].update({IMAGE_URL: image, ARCHIVE_URL: archive}))
+        self.edit(lambda s: s.update(live_downloads=False) or s["downloads"].update({IMAGE_URL: image, ARCHIVE_URL: archive}))
 
     def edit(self, fn):
         state = self.sim._load()
@@ -863,6 +863,65 @@ class ReviewRegressions(unittest.TestCase):
         self.assertEqual(args.inventory, cli.DEFAULT_INVENTORY)
         cli._runner(args)
         self.assertEqual(args.inventory, os.path.join(lab.dir, "inventory.toml"))
+
+
+class LiveRunnerMatchesSimulator(unittest.TestCase):
+    """Every member the engine reaches through a runner (`.r.<name>` or `runner.<name>`) must exist on the real runner
+    too. The tests drive only the simulator, so a member added to it alone breaks every real install: release 0.1.11
+    put node_path on Pve, and the first real node stopped at the image step with AttributeError."""
+
+    def test_every_runner_member_used_by_the_engine_exists_on_the_live_runner(self):
+        import re
+        from pal.backend import LiveRunner
+        pal_dir = os.path.join(REPO, "pal")
+        used = set()
+        for name in os.listdir(pal_dir):
+            if name.endswith(".py") and name != "sim.py":
+                with open(os.path.join(pal_dir, name), encoding="utf-8") as fh:
+                    used |= set(re.findall(r"\b(?:\.r|runner)\.([a-z_][a-z0-9_]*)\b", fh.read()))
+        self.assertIn("node_path", used)
+        # Private members (cli._is_root reads runner._load()) are reached only after a `runner.simulated` check.
+        missing = sorted(m for m in used if not m.startswith("_") and hasattr(SimRunner, m) and not hasattr(LiveRunner, m))
+        self.assertEqual(missing, [], "members the simulator has and the real runner lacks")
+
+
+class RehearsalDownloads(unittest.TestCase):
+    """A rehearsal on a real node fetches the real public files, inside the simulation folder only."""
+
+    def setUp(self):
+        os.makedirs(TMP_ROOT, exist_ok=True)
+        self.dir = tempfile.mkdtemp(prefix="sim-", dir=TMP_ROOT)
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.sim = SimRunner(self.dir)
+
+    def curl(self, out):
+        return ["curl", "--fail", "--silent", "--output", out, "https://example.invalid/image.qcow2"]
+
+    def test_a_fresh_rehearsal_downloads_for_real_into_the_simulation_folder(self):
+        from unittest import mock
+        out = self.sim.node_path("/var/lib/proxmox-agent-lab/cache/image.qcow2")
+        with mock.patch("pal.sim.subprocess.run", return_value=mock.Mock(returncode=0, stdout="", stderr="")) as run:
+            res = self.sim.run(self.curl(out))
+        self.assertTrue(res.ok, res.err)
+        self.assertEqual(run.call_args[0][0], self.curl(out))
+        self.assertTrue(os.path.isdir(os.path.dirname(out)))
+
+    def test_a_rehearsal_download_outside_the_simulation_folder_is_refused(self):
+        from unittest import mock
+        with mock.patch("pal.sim.subprocess.run") as run:
+            res = self.sim.run(self.curl(os.path.join(TMP_ROOT, "outside.qcow2")))
+        self.assertFalse(res.ok)
+        self.assertIn("inside", res.err)
+        run.assert_not_called()
+
+    def test_the_test_fixture_never_reaches_the_network(self):
+        from unittest import mock
+        lab = Lab()
+        self.addCleanup(lab.close)
+        with mock.patch("pal.sim.subprocess.run") as run:
+            res = lab.sim.run(self.curl(os.path.join(lab.dir, "x.qcow2")))
+        self.assertEqual(res.rc, 22)
+        run.assert_not_called()
 
 
 class SimulationIsNeverSilent(unittest.TestCase):

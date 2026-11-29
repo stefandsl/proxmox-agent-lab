@@ -38,6 +38,12 @@ class LiveRunner:
     controller_opt_dir = "/opt/proxmox-agent-lab/controller"
     pve_cert_path = "/etc/pve/local/pve-ssl.pem"
 
+    @staticmethod
+    def node_path(path):
+        """A path on the node, as this runner reaches it. On a real node: the path itself. (Release 0.1.11 put this
+        on Pve instead, so every real install stopped at the image step; found by the first run on a real node.)"""
+        return path
+
     def run(self, argv, input_text=None, timeout=120):
         env = dict(os.environ, LC_ALL="C", LANG="C")
         try:
@@ -176,10 +182,6 @@ class Pve:
 
     def answers_ping(self, ip):
         return self.r.run(["ping", "-c", "1", "-W", "1", ip], timeout=5).ok
-
-    def node_path(self, path):
-        """A path on the node, as this runner reaches it. On a real node: the path itself."""
-        return path
 
     def storage_path(self, volid):
         res = self.r.run(["pvesm", "path", volid])

@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import uuid
 
 from .backend import Result
@@ -78,7 +79,9 @@ def default_state(node="pve-lab-01"):
             {"iface": "vmbr1", "type": "bridge", "active": 1, "address": "10.77.0.1", "cidr": "10.77.0.1/24"},
         ],
         "default_route_dev": "vmbr0", "pingable": ["10.77.0.1"],
-        "vms": {}, "guests": {}, "faults": [], "downloads": {},
+        # A rehearsal on a real node has no stand-in downloads: it fetches the real public files into the simulation
+        # folder (the first live run found every rehearsal stopping at a false "no Internet" 404). Tests turn it off.
+        "vms": {}, "guests": {}, "faults": [], "downloads": {}, "live_downloads": True,
         "pools": {}, "roles": {}, "users": {"root@pam": {"userid": "root@pam", "enable": 1, "tokens": {}}},
         "acls": [], "sys_users": ["root"], "services": {},
         "pveum_missing": False, "pve_privileges": None, "controller_health": None,
@@ -680,6 +683,8 @@ class SimRunner:
         if "Authorization" in " ".join(args):
             return Result(1, "", "simulator: a public download must not carry credentials")
         source = state["downloads"].get(url)
+        if source is None and state.get("live_downloads"):
+            return self._live_curl(args, out)
         if source is None:
             return Result(22, "", "curl: (22) The requested URL returned error: 404")
         if fault.get("corrupt"):
@@ -688,6 +693,24 @@ class SimRunner:
             return Result(0)
         shutil.copyfile(source, out)
         return Result(0)
+
+    def _live_curl(self, args, out):
+        """The real public download of a rehearsal. It writes only inside the simulation folder."""
+        inside = False
+        try:
+            inside = os.path.commonpath([os.path.abspath(out), os.path.abspath(self.dir)]) == os.path.abspath(self.dir)
+        except ValueError:
+            pass
+        if not inside:
+            return Result(1, "", "simulator: a rehearsal download must stay inside %s (asked: %s)" % (self.dir, out))
+        os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+        try:
+            res = subprocess.run(["curl"] + list(args), capture_output=True, text=True, timeout=3600)
+        except FileNotFoundError:
+            return Result(127, "", "curl: comando non trovato")
+        except subprocess.TimeoutExpired:
+            return Result(124, "", "curl: tempo scaduto")
+        return Result(res.returncode, res.stdout, res.stderr)
 
     # ------------------------------------------------------------------ qm
     @staticmethod
