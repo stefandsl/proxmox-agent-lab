@@ -1,0 +1,15 @@
+03:38:44
+03:40:18
+status 0 after 10 s
+
+Servizi nella VM applicazione:
+  OK   backend
+  OK   endpoint agenti
+  OK   dashboard
+  OK   desktop di prova
+
+Desktop (tipo: desktop in container (Docker, dentro la VM applicazione)):
+  desk-1               running    Desktop in container Docker nella VM pal-app, agente assegnato
+  desk-2               running    Desktop in container Docker nella VM pal-app, agente assegnato
+
+Esito: tutto in funzione.

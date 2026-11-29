@@ -14,6 +14,7 @@ Statuses used, and nothing else:
 
 | Area | Status | Count |
 |---|---|---|
+| **Real Proxmox node (nested Proxmox VE 9.3.1 in Hyper-V): install, acceptance, GUI, reboot, upgrade** | **PASS (live PVE)** | acceptance 10 of 10 twice, reboot recovered, upgrade 0.1.13 to 0.1.14. Section 14 |
 | **Real stack on Docker (CI): health, acceptance, console exposure, restart, browser run** | **PASS (real services: CI)** | acceptance 10 of 10, browser run passed. `docs/evidence/ci-46151876707.txt` |
 | **All suites on Linux (CI)** | **PASS (real tool, Linux)** | 285 tests; download test as root 26 of 26, none skipped |
 | Installer engine on the simulated node | PASS (fixture) | 65 tests. 1 more is **PENDING**: it needs Linux (symbolic link) |
@@ -34,8 +35,6 @@ Statuses used, and nothing else:
 | Outside review, round 2 | 2 round 1 fixes judged not closed, 6 new findings (2 blockers): all fixed in 0.1.1 | `docs/GAUNTLET-ROUND-2.md` |
 | Outside review, round 3 (last of the cap) | release 0.1.1 did **not** win: 1 fix confirmed, 5 judged still open. All 5 changed in 0.1.2 | `docs/GAUNTLET-ROUND-3.md` |
 | Outside review, round 4 (one extra round, approved by the owner) | release 0.1.2 did **not** win: 2 more fixes confirmed, 3 findings judged still open (8 blockers). 7 changed in 0.1.3, 1 kept as a limit. **Not re-judged** | `docs/GAUNTLET-ROUND-4.md` |
-| Real stack: Screenbox + console in Docker | **PENDING** | job `real-services`, never run |
-| Anything on a real Proxmox node | **PENDING** | live run |
 | Computers on demand on a real node (token, clone, `vncproxy`, screen, agent) | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.8 |
 | Fleet keys, fleet API, fleet MCP, CLI against the fake controller and fake screen | PASS (fixture) | 16 tests (`tests/test_fleet.py`) |
 | Guest channel over pinned TLS with the Linux guest agent and a fake agent-desktop | PASS (fixture) | 15 tests (`tests/test_guest_channel.py`) |
@@ -46,17 +45,19 @@ Statuses used, and nothing else:
 | Gateway image step for noVNC (round 2 blocker 1) | PASS (fixture) + real archive | 3 tests (`tests/test_gateway_image.py`); the script also unpacked the real noVNC 1.7.0 archive |
 | No redirect on the console's client sessions, WebSocket handshake included | PASS (fixture) | 2 tests (`tests/test_nofollow.py`), mutation-checked |
 | Dialogs drop a key answer that arrives after the dialog closed or a newer one opened (fleet key, create) | PASS (browser, dev console) | manual checks with delayed answers (rounds 2 and 3) |
-| Two-hop tunnel, bridge refresh on an upgraded node, image build | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.10 |
+| Two-hop tunnel, image build on a real node | PASS (live PVE) | section 14 |
+| Bridge refresh on a node upgraded from 0.1.5 | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.10 |
 | Controller: guest identity in SMBIOS, IP range with cloud-init | PASS (fixture) | 13 tests (`tests/test_controller_guest.py`) |
 | Agent-desktop in real Windows and Ubuntu VMs, SMBIOS in clones, guest port through the firewall | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.9 |
 
-Release: version 0.1.12, commit `05b41c040606e6d8cee8885c9f2c6ed7c28a4add`.
-Launcher SHA-256 `df7f8966f371bbd2788c09f68018f1a94f55784c251704c85c77b2808ad1c51b`.
-Payload SHA-256 `6d8fa5527fdf82a59e236610388e9972cef25e726b048faeb74849ee166229eb` (71 files). Source: `releases/0.1.12/RELEASE.json`.
-0.1.12 is 0.1.11 plus the AGPL-3.0 `LICENSE` file in the payload; the code is the same, so 0.1.11 needs no upgrade.
+Release: version 0.1.14, commit `0a15af3bb0f60cee26f050366be74343070fe2df`.
+Launcher SHA-256 `f14609d1588b621135985bc38458a13891f37a21f154129afd20b4fa94977237`.
+Payload SHA-256 `0ffed8de18287f479205a96665298544c1b90706556dc4f2d79a675542b95138` (72 files). Source: `releases/0.1.14/RELEASE.json`.
+**0.1.11 and 0.1.12 cannot install on a real node** (section 14, finding 2): do not use them. 0.1.13 installs; 0.1.14 adds
+the other fixes of the first real-node run. Upgrade with the same `install` command.
 0.1.11 is the first release whose stack passed the acceptance test and a browser run on real Docker (section 13):
 upstream patches 0002 to 0004, the DNS exception, the backend alias, the console's shell envelope, retried job polls.
-0.1.5 to 0.1.10 are superseded: do not install them. Without `[computers]` in the inventory an install behaves like
+0.1.5 to 0.1.12 are superseded: do not install them. Without `[computers]` in the inventory an install behaves like
 0.1.4 (commit `b1111c49`), apart from the console's picker and the two-hop tunnel.
 Releases 0.1.0 (commit `f414462b`), 0.1.1 (commit `a7ec676e`) and 0.1.2 (commit `fce162f5`) are superseded: the outside
 review found blockers in each. Do not install them.
@@ -80,7 +81,7 @@ TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 
 ## 1. Private installation path - PASS (real services: GitHub API)
 
-Evidence: `docs/evidence/distribution-0.1.12.txt`. The GitHub side is real: public repository, real token and no token, real HTTP
+Evidence: `docs/evidence/distribution-0.1.14.txt`. The GitHub side is real: public repository, real token and no token, real HTTP
 answers. The node is simulated. "Nothing executed" means two things were checked: no banner of the release program in
 the output, and the release folder was never created.
 
@@ -343,3 +344,43 @@ What the first runs found, each fixed and kept as a check:
 | A slow screen failed the create and hid the agent key | 120 s readiness limit | 5 minutes, then a warning instead of a failure |
 
 The fake backend now answers in the same shapes as the real one (shell envelope, `page_read`, refused `eval`).
+
+## 14. First run on a real Proxmox node (29/11) - PASS (live PVE)
+
+Node: Proxmox VE 9.3.1 (kernel 7.0.14) in a Hyper-V VM on the owner's PC, nested virtualization on, 12 cores, 32 GB.
+Its own private network (10.66.0.0/24, NAT). Inventory: the example, with `managed = true` and `enable_snippets = true`.
+Commands: the published ones, run as root over SSH. Evidence: `docs/evidence/live-pve-lab-20261129/` (logs and findings).
+
+| Check (`docs/LIVE-CHECKLIST.it.md`) | Result |
+|---|---|
+| B: version, hostname, management route, no pending network change | PASS |
+| C: plan matches the inventory (new isolated bridge with NAT, snippets on, one VM) | PASS |
+| C: install with 0.1.12 | **FAIL**: `AttributeError: 'LiveRunner' object has no attribute 'node_path'` (finding 2) |
+| C: install with 0.1.13: bridge, image, VM, stack, services, first desktop, console check | PASS, `INSTALLAZIONE COMPLETATA` |
+| D: two-hop tunnel from the operator PC, login, forced password change | PASS |
+| D: **Nuovo computer** `desk-2`: steps advance, agent key shown once | PASS |
+| D: **Apri** `desk-2`: screen live, mouse and keyboard reach the desktop | PASS |
+| D: `acceptance` | PASS, `pass=10 fail=0` |
+| D: file in `~/workspace`, **Arresta**, **Avvia**: the file is still there | PASS |
+| D: desk-2's agent key on desk-1 | refused (HTTP 403) |
+| D: two desktops running together; `status` code 0 | PASS |
+| E: `qm reboot 9100`: `status` back to code 0 | PASS (within 10 s of the reboot command returning) |
+| E: `acceptance` after the reboot | PASS, `pass=10 fail=0` (after freeing a slot, finding 6) |
+| E: second `install`: every resource `RIUSATA`, credentials kept | PASS |
+| E: `rollback --mode last` preview | PASS (nothing to undo, as expected) |
+| Upgrade 0.1.13 to 0.1.14 with the published command: VM reused, stack repaired, credentials kept | PASS |
+
+Findings (all fixed unless marked):
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | The recommended rehearsal (`--simulate`) could never finish: the simulator had no downloads and reported a false "no Internet" | a fresh rehearsal downloads the real public files into the simulation folder only |
+| 2 | **Blocker in 0.1.11 and 0.1.12**: every real install stopped at the image step (`node_path` was on `Pve`, not on `LiveRunner`). The tests drive only the simulator | moved; new test: every public runner member the engine uses exists on the real runner |
+| 3 | False `W_NO_FORWARDING`: the managed bridge forwards per interface, the check read only the global switch | the check reads the two interfaces too |
+| 4 | Desktop cards side by side did not line up | button rows at the bottom of every card |
+| 5 | The viewer scrolled sideways at 1024 px and cut off "Torna alla dashboard" | one column as wide as the window; CI checks 1024 px |
+| 6 | Acceptance failed halfway when fewer than two desktop slots were free | capacity check first (`setup.capacity`), nothing created |
+| 7 | After a reboot Screenbox reported 1280x720 for 1280x800 desktops | upstream patch `0005`; CI checks the size after a Docker restart |
+
+Still **PENDING** on a real node: computers on demand (F.8), guest agents (F.9), the upgrade from 0.1.5 with a managed
+bridge (F.10). They need templates that only the owner can prepare.

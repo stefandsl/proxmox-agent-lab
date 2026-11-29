@@ -1,0 +1,21 @@
+/root/pal-bootstrap.sh: OK
+Scarico il rilascio 0.1.13 (commit 533d5d937918) dal repository pubblico ...
+Payload verificato (sha256 fa25805e9d3f4484...).
+Piano di installazione  [id piano: 49545cd5b0041f9a]
+  Nodo: pve-lab   (pve-manager/9.3.1/4cbab754a7da645d (running kernel: 7.0.14-30-pve))
+  Rilascio: 0.1.13+533d5d937918
+  Rete del lab: bridge vmbr1, 10.77.0.0/24   Storage dischi: local-lvm
+
+Risorse Proxmox (tipo: macchina virtuale QEMU):
+  [CREA   ] VM 9100   pal-app          VM applicazione                10.77.0.10  4 core, 8192 MB RAM, 64 GB disco
+
+Stima nuove risorse: 1 VM, 8192 MB RAM, 64 GB disco, più circa 1 GB per l'immagine cloud.
+Dentro la VM applicazione: Docker, backend, dashboard, endpoint agenti e un desktop di prova (container, non VM).
+
+Avvisi:
+  ! W_NO_FORWARDING  Il nodo è il gateway del lab ma l'inoltro IP è disattivato: i guest non avranno uscita verso Internet.
+      -> Vedi README.it.md, sezione Prerequisiti di rete (NAT del lab).
+
+Esito: il piano è eseguibile. Questo comando non ha modificato nulla.
+
+Per eseguire questo piano:  install --plan-id 49545cd5b0041f9a

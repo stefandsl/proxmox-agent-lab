@@ -1,0 +1,15 @@
+Rilascio 0.1.13 già presente e verificato: /opt/proxmox-agent-lab/releases/0.1.13-fa25805e9d3f
+Prova di accettazione in corso (crea due desktop usa e getta, pochi minuti) ...
+PAL_ACCEPT files.upload PASS desktop_file upload into the workspace: { "uploaded": true, "path": "/home/screenbox/workspace/demo.html", "size": 518 }
+PAL_ACCEPT agent.control PASS page shows 'RECEIVED pal-2b36f38a2a-opb715', title 'done'
+PAL_ACCEPT viewer.takeover PASS operator input HTTP 200; page shows the agent's text followed by the operator's text: True
+PAL_ACCEPT viewer.same_session PASS operator view changed (26000 -> 41301 bytes), differs from the other desktop, stream frame 12 bytes (HTTP/1.1 101 Switchi)
+PAL_ACCEPT concurrency PASS both desktops run and answer: acc-a-1bd3e, acc-b-1bd3e
+PAL_ACCEPT persistence.stop PASS state while stopped: stopped, file after start: pal-2b36f38a2a, the submitted page (RAM) is gone: True
+PAL_ACCEPT isolation.scope PASS agent B refused on desktop A for 21 calls (every scoped tool, lifecycle actions, overview)
+PAL_ACCEPT isolation.network PASS 19 TCP probes from inside desktop A (10.77.0.1:22 10.77.0.1:8006 172.17.0.1:22 172.17.0.4:3389 172.17.0.4:5900 172.17.0.4:8765 172.17.0.4:9222 172.18.0.2:2375 172.18.0.3:8080 172.18.0.4:16000 172.18.0.5:8080 172.19.0.2:8080 172.30.0.10:8080 172.30.0.11:16000 172.30.0.130:3389 172.30.0.130:5900 172.30.0.130:8765 172.30.0.130:9222 172.30.0.1:22), open: none; outbound Internet up, expected up
+PAL_ACCEPT isolation.volume PASS inside desktop A the data volume shows: desktops --- acc-a-1bd3e --- db-hidden 
+PAL_ACCEPT reset.clean PASS job done, marker after reset: absent, exports kept: 1, same key works: True
+PAL_ACCEPT_RESULT pass=10 fail=0
+
+Esito: tutte le prove superate.

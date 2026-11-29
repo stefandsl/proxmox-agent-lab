@@ -1,0 +1,77 @@
+Rilascio 0.1.13 già presente e verificato: /opt/proxmox-agent-lab/releases/0.1.13-fa25805e9d3f
+Piano di installazione  [id piano: 49545cd5b0041f9a]
+  Nodo: pve-lab   (pve-manager/9.3.1/4cbab754a7da645d (running kernel: 7.0.14-30-pve))
+  Rilascio: 0.1.13+533d5d937918
+  Rete del lab: bridge vmbr1, 10.77.0.0/24   Storage dischi: local-lvm
+
+Risorse Proxmox (tipo: macchina virtuale QEMU):
+  [CREA   ] VM 9100   pal-app          VM applicazione                10.77.0.10  4 core, 8192 MB RAM, 64 GB disco
+
+Stima nuove risorse: 1 VM, 8192 MB RAM, 64 GB disco, più circa 1 GB per l'immagine cloud.
+Dentro la VM applicazione: Docker, backend, dashboard, endpoint agenti e un desktop di prova (container, non VM).
+
+Avvisi:
+  ! W_NO_FORWARDING  Il nodo è il gateway del lab ma l'inoltro IP è disattivato: i guest non avranno uscita verso Internet.
+      -> Vedi README.it.md, sezione Prerequisiti di rete (NAT del lab).
+
+Esito: il piano è eseguibile. Questo comando non ha modificato nulla.
+
+Esecuzione del piano 49545cd5b0041f9a ...
+  [RIUSATA] chiave SSH installer
+  [CREATA] immagine debian-13-genericcloud-amd64-20261116-2664.qcow2: scaricata e verificata (sha512)
+  [CREATA] sorgente Screenbox 4ed01c4cda3e: scaricato e verificato
+  [CREATA] VM 9100 pal-app: VM applicazione
+  [CREATA] stack applicazione nella VM pal-app: credenziali generate nella VM
+  [PRONTO] servizio backend
+  [PRONTO] servizio endpoint agenti: autenticazione verificata
+  [PRONTO] servizio dashboard: login verificato
+  [PRONTO] desktop desk-1: container desktop, non una VM
+  [VERIFICATO] accesso console dal nodo: http://10.77.0.10:8080/lab/healthz
+
+========================================================================
+INSTALLAZIONE COMPLETATA
+========================================================================
+
+Esito per risorsa:
+  RIUSATA   chiave SSH installer
+  CREATA    immagine debian-13-genericcloud-amd64-20261116-2664.qcow2 (scaricata e verificata (sha512))
+  CREATA    sorgente Screenbox 4ed01c4cda3e (scaricato e verificato)
+  CREATA    VM 9100 pal-app (VM applicazione)
+  CREATA    stack applicazione nella VM pal-app (credenziali generate nella VM)
+  PRONTO    servizio backend
+  PRONTO    servizio endpoint agenti (autenticazione verificata)
+  PRONTO    servizio dashboard (login verificato)
+  PRONTO    desktop desk-1 (container desktop, non una VM)
+  VERIFICATO accesso console dal nodo (http://10.77.0.10:8080/lab/healthz)
+
+1) Aprire la dashboard dal proprio computer (tunnel SSH cifrato fino alla VM applicazione):
+     ssh -o ExitOnForwardFailure=yes -L 18080:127.0.0.1:18080 root@10.66.0.10 'ssh -N -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile=/var/lib/proxmox-agent-lab/lab/known_hosts -i /var/lib/proxmox-agent-lab/lab/keys/installer_ed25519 -L 127.0.0.1:18080:10.77.0.10:8080 pal@10.77.0.10'
+   poi nel browser:  http://localhost:18080/
+   Anche il tratto nodo -> VM passa in SSH (chiave host verificata), non in chiaro sulla rete del lab.
+   Un tunnel alla volta per nodo: il secondo si ferma subito (porta 18080 del nodo già occupata).
+
+2) Primo accesso. Utente: operator. La password iniziale si legge solo dal nodo, con:
+     /bin/bash -p /root/pal-bootstrap.sh --ref 533d5d9379183b940a47ee5b432aeb5c150ebf43 credentials
+   Al primo accesso la dashboard chiede di cambiarla.
+
+3) Endpoint per gli agenti (MCP), attraverso lo stesso tunnel:
+     http://localhost:18080/mcp   con intestazione  X-API-Key: <chiave del desktop>
+   La chiave di ogni desktop si genera nella dashboard, scheda del desktop, 'Accesso agente'.
+
+4) Risorse Proxmox create (tipo: VM Proxmox (QEMU)):
+     VMID 9100  pal-app  app  10.77.0.10
+   I desktop NON sono VM Proxmox: sono container dentro la VM 'pal-app'.
+   Primo desktop di prova: desk-1
+
+5) Controllo salute:      /bin/bash -p /root/pal-bootstrap.sh --ref 533d5d9379183b940a47ee5b432aeb5c150ebf43 status
+   Diagnosi completa:     /bin/bash -p /root/pal-bootstrap.sh --ref 533d5d9379183b940a47ee5b432aeb5c150ebf43 diagnose
+   Log dell'installer:    /var/lib/proxmox-agent-lab/lab/logs
+   Log nella VM:          sudo journalctl -u pal-stack   e   sudo docker compose -p pal logs
+
+6) Recupero:
+   Rieseguire lo stesso comando 'install': riusa ciò che è sano e ripara il resto.
+   Anteprima rollback:    /bin/bash -p /root/pal-bootstrap.sh --ref 533d5d9379183b940a47ee5b432aeb5c150ebf43 rollback --mode last
+
+Accesso amministrativo alla VM, indipendente dalla dashboard (dal nodo):
+     ssh -i /var/lib/proxmox-agent-lab/lab/keys/installer_ed25519 -o UserKnownHostsFile=/var/lib/proxmox-agent-lab/lab/known_hosts pal@10.77.0.10
+

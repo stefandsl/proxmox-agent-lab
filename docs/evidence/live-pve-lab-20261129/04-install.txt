@@ -1,0 +1,40 @@
+Rilascio 0.1.12 già presente e verificato: /opt/proxmox-agent-lab/releases/0.1.12-6d8fa5527fdf
+Piano di installazione  [id piano: f94a678740bf4571]
+  Nodo: pve-lab   (pve-manager/9.3.1/4cbab754a7da645d (running kernel: 7.0.14-30-pve))
+  Rilascio: 0.1.12+05b41c040606
+  Rete del lab: bridge vmbr1, 10.77.0.0/24   Storage dischi: local-lvm
+
+Modifiche al nodo (richieste dall'inventario, annullabili con rollback --mode purge):
+  * CREA il bridge isolato vmbr1 (10.77.0.1/24, nessuna porta fisica) con uscita NAT verso vmbr0. Aggiunge un blocco marcato a /etc/network/interfaces e attiva solo il nuovo bridge.
+  * ABILITA il contenuto 'snippets' sullo storage local (oggi: iso,backup,vztmpl,import).
+
+Risorse Proxmox (tipo: macchina virtuale QEMU):
+  [CREA   ] VM 9100   pal-app          VM applicazione                10.77.0.10  4 core, 8192 MB RAM, 64 GB disco
+
+Stima nuove risorse: 1 VM, 8192 MB RAM, 64 GB disco, più circa 1 GB per l'immagine cloud.
+Dentro la VM applicazione: Docker, backend, dashboard, endpoint agenti e un desktop di prova (container, non VM).
+
+Esito: il piano è eseguibile. Questo comando non ha modificato nulla.
+
+Esecuzione del piano f94a678740bf4571 ...
+  [CREATA] nodo bridge isolato vmbr1: NAT verso vmbr0, nessuna interfaccia esistente modificata
+  [CREATA] nodo snippet sullo storage local: contenuto precedente registrato
+  [CREATA] chiave SSH installer
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    import sys; sys.path.insert(0, sys.argv[1]); from pal.cli import main; sys.exit(main(sys.argv[2:]))
+                                                                                    ~~~~^^^^^^^^^^^^^^
+  File "/opt/proxmox-agent-lab/pal-run.IJLaRIMN/tree/pal/cli.py", line 296, in main
+    return COMMANDS[args.command](args)
+           ~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  File "/opt/proxmox-agent-lab/pal-run.IJLaRIMN/tree/pal/cli.py", line 155, in cmd_install
+    results = _execute(args, runner, pve, inv, state, lock, facts, plan)
+  File "/opt/proxmox-agent-lab/pal-run.IJLaRIMN/tree/pal/cli.py", line 165, in _execute
+    return installer.run(facts)
+           ~~~~~~~~~~~~~^^^^^^^
+  File "/opt/proxmox-agent-lab/pal-run.IJLaRIMN/tree/pal/provision.py", line 91, in run
+    image = self._acquire_image()
+  File "/opt/proxmox-agent-lab/pal-run.IJLaRIMN/tree/pal/provision.py", line 204, in _acquire_image
+    cache = self.pve.r.node_path(self.inv["storage"]["image_cache"])
+            ^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'LiveRunner' object has no attribute 'node_path'

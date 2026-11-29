@@ -1,0 +1,16 @@
+Rilascio 0.1.13 già presente e verificato: /opt/proxmox-agent-lab/releases/0.1.13-fa25805e9d3f
+Installazione 'lab'  rilascio 0.1.13+533d5d937918  [live]
+
+Risorse Proxmox:
+  OK   VM Proxmox (QEMU) 9100 'pal-app' (app) 10.77.0.10  stato: running
+
+Servizi nella VM applicazione:
+  OK   backend
+  OK   endpoint agenti
+  OK   dashboard
+  OK   desktop di prova
+
+Desktop (tipo: desktop in container (Docker, dentro la VM applicazione)):
+  desk-1               running    Desktop in container Docker nella VM pal-app, agente assegnato
+
+Esito: tutto in funzione.

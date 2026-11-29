@@ -1,0 +1,6 @@
+Rilascio 0.1.13 già presente e verificato: /opt/proxmox-agent-lab/releases/0.1.13-fa25805e9d3f
+Prova di accettazione in corso (crea due desktop usa e getta, pochi minuti) ...
+PAL_ACCEPT setup.create FAIL acc-b-ec717: Limite raggiunto: 3 desktop attivi su 3. Arrestarne o eliminarne uno.
+PAL_ACCEPT_RESULT pass=0 fail=1
+
+Esito: almeno una prova non superata. Eseguire 'diagnose'.

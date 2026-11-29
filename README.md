@@ -6,7 +6,8 @@ One command, pasted in the root shell of the node, creates a VM with Docker, a d
 From the dashboard an operator creates Linux desktops with a browser. Each desktop has one agent key.
 An agent with that key sees and controls only its own desktop, through MCP.
 
-> **Status: built and tested before the live run. It has not run on a real Proxmox node yet.**
+> **Status: installed and accepted on a real Proxmox VE 9.3 node (nested, 29/11, release 0.1.14). Computers on
+> demand and guest agents have not run on a real node yet.**
 > What is proven and what is not: [docs/TEST-REPORT.md](docs/TEST-REPORT.md).
 
 Operator guide, in Italian: **[README.it.md](README.it.md)**. Start there if you install or run the lab.
@@ -20,16 +21,16 @@ You need:
 - Internet access for the new VM (packages and images).
 
 <!-- BEGIN GENERATED COMMANDS -->
-Release **0.1.13**, commit `533d5d9379183b940a47ee5b432aeb5c150ebf43`
+Release **0.1.14**, commit `0a15af3bb0f60cee26f050366be74343070fe2df`
 
-SHA-256 of `bootstrap.sh`: `6b92d1d6f2ff5f26c6edcd968be9fb8eaf79b9d5bb7ed2441c0e937bcd76f9e1`
+SHA-256 of `bootstrap.sh`: `f14609d1588b621135985bc38458a13891f37a21f154129afd20b4fa94977237`
 
 Paste this in the root shell of the node. It downloads the launcher from this public repository (no token),
 checks its digest and starts the guided questions. Nothing is created before you approve the plan.
 
 ```bash
-curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 $([ -s /root/.config/pal/github.curlrc ] && echo --config /root/.config/pal/github.curlrc) --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=533d5d9379183b940a47ee5b432aeb5c150ebf43' && echo '6b92d1d6f2ff5f26c6edcd968be9fb8eaf79b9d5bb7ed2441c0e937bcd76f9e1  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
-  && /bin/bash -p /root/pal-bootstrap.sh --ref 533d5d9379183b940a47ee5b432aeb5c150ebf43
+curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 $([ -s /root/.config/pal/github.curlrc ] && echo --config /root/.config/pal/github.curlrc) --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=0a15af3bb0f60cee26f050366be74343070fe2df' && echo 'f14609d1588b621135985bc38458a13891f37a21f154129afd20b4fa94977237  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
+  && /bin/bash -p /root/pal-bootstrap.sh --ref 0a15af3bb0f60cee26f050366be74343070fe2df
 ```
 <!-- END GENERATED COMMANDS -->
 
@@ -116,8 +117,8 @@ The test report uses these words and no others:
 |---|---|---|
 | PASS (fixture) | real project code against the simulated node or the fake backend | installer engine, guided mode, lab console |
 | PASS (real services) | run against a real outside service | download path against the GitHub API, with and without a token; the CI runs |
-| PASS (live PVE) | run on the real node | **nothing yet** |
-| PENDING | written, never executed | the real Docker stack, the launcher as root on Linux, everything on the node |
+| PASS (live PVE) | run on a real Proxmox node | install, acceptance, dashboard, reboot, upgrade (nested Proxmox VE 9.3) |
+| PENDING | written, never executed | computers on demand and guest agents on a real node |
 
 An outside judge from another vendor reviewed four releases. It found defects each time.
 The records are in `docs/GAUNTLET-ROUND-1.md` to [docs/GAUNTLET-ROUND-4.md](docs/GAUNTLET-ROUND-4.md).

@@ -1,0 +1,17 @@
+/root/pal-bootstrap.sh: OK
+Scarico il rilascio 0.1.14 (commit 0a15af3bb0f6) dal repository pubblico ...
+Payload verificato (sha256 0ffed8de18287f47...).
+Piano di installazione  [id piano: 38a5b748318f4148]
+  Nodo: pve-lab   (pve-manager/9.3.1/4cbab754a7da645d (running kernel: 7.0.14-30-pve))
+  Rilascio: 0.1.14+0a15af3bb0f6
+  Rete del lab: bridge vmbr1, 10.77.0.0/24   Storage dischi: local-lvm
+
+Risorse Proxmox (tipo: macchina virtuale QEMU):
+  [RIUSA  ] VM 9100   pal-app          VM applicazione                10.77.0.10  4 core, 8192 MB RAM, 64 GB disco  stato attuale: running
+
+Stima nuove risorse: 0 VM, 0 MB RAM, 0 GB disco, più circa 1 GB per l'immagine cloud.
+Dentro la VM applicazione: Docker, backend, dashboard, endpoint agenti e un desktop di prova (container, non VM).
+
+Esito: il piano è eseguibile. Questo comando non ha modificato nulla.
+
+Per eseguire questo piano:  install --plan-id 38a5b748318f4148

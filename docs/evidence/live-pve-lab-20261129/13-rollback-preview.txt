@@ -1,0 +1,8 @@
+Rilascio 0.1.13 già presente e verificato: /opt/proxmox-agent-lab/releases/0.1.13-fa25805e9d3f
+Anteprima rollback: ANNULLA L'ULTIMA MODIFICA
+  L'ultima esecuzione non ha creato risorse e non ha cambiato rilascio: niente da annullare.
+  Nessun oggetto verrebbe modificato.
+Le risorse non elencate qui non vengono toccate.
+
+Questa era solo l'anteprima: nulla è stato modificato. Id anteprima: c04877454bf8
+Per eseguire proprio questo elenco aggiungere: --apply --preview-id c04877454bf8
