@@ -50,9 +50,10 @@ Statuses used, and nothing else:
 | Controller: guest identity in SMBIOS, IP range with cloud-init | PASS (fixture) | 13 tests (`tests/test_controller_guest.py`) |
 | Agent-desktop in real Windows and Ubuntu VMs, SMBIOS in clones, guest port through the firewall | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.9 |
 
-Release: version 0.1.11, commit `05f9c3f68db227f265bb02809471b66e0c5d9a4a`.
-Launcher SHA-256 `4d17a4ba7fcddb51a7aaa5ff2eb6ba1d090b25460eb22137d5e0f8cf91e9a56e`.
-Payload SHA-256 `cb56faddc4dd418f4e04edc3ce1428695a7c33912cf2c88ab25695c04654fe8c` (70 files). Source: `releases/0.1.11/RELEASE.json`.
+Release: version 0.1.12, commit `05b41c040606e6d8cee8885c9f2c6ed7c28a4add`.
+Launcher SHA-256 `df7f8966f371bbd2788c09f68018f1a94f55784c251704c85c77b2808ad1c51b`.
+Payload SHA-256 `6d8fa5527fdf82a59e236610388e9972cef25e726b048faeb74849ee166229eb` (71 files). Source: `releases/0.1.12/RELEASE.json`.
+0.1.12 is 0.1.11 plus the AGPL-3.0 `LICENSE` file in the payload; the code is the same, so 0.1.11 needs no upgrade.
 0.1.11 is the first release whose stack passed the acceptance test and a browser run on real Docker (section 13):
 upstream patches 0002 to 0004, the DNS exception, the backend alias, the console's shell envelope, retried job polls.
 0.1.5 to 0.1.10 are superseded: do not install them. Without `[computers]` in the inventory an install behaves like
@@ -79,7 +80,7 @@ TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 
 ## 1. Private installation path - PASS (real services: GitHub API)
 
-Evidence: `docs/evidence/distribution-0.1.11.txt`. The GitHub side is real: public repository, real token and no token, real HTTP
+Evidence: `docs/evidence/distribution-0.1.12.txt`. The GitHub side is real: public repository, real token and no token, real HTTP
 answers. The node is simulated. "Nothing executed" means two things were checked: no banner of the release program in
 the output, and the release folder was never created.
 
