@@ -434,6 +434,27 @@ def _chmod_safe(path, mode):
         os.chmod(path, mode)
 
 
+def _blocked_ancestor(path):
+    """The first folder on the way to `path` that other users cannot enter, or None. The controller runs as pal-ctl,
+    not root: a folder without the 'others may enter' bit stops it before Python starts (systemd 200/CHDIR)."""
+    import stat
+    current = os.path.abspath(path)
+    chain = []
+    while True:
+        chain.append(current)
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    for folder in reversed(chain):
+        try:
+            if not os.stat(folder).st_mode & stat.S_IXOTH:
+                return folder
+        except OSError:
+            return folder
+    return None
+
+
 def _safe_release_dir(runner, release):
     safe = re.sub(r"[^A-Za-z0-9_.+-]", "-", str(release or "dev")).strip(".")
     if not safe:
@@ -518,9 +539,13 @@ def _install_controller_code(runner, release_dir, payload_path):
     if _installed_tree_matches(release_dir, files):
         return "unchanged", _tree_digest(files)
     existed = os.path.exists(release_dir)
-    os.makedirs(runner.controller_opt_dir, mode=0o755, exist_ok=True)
-    _chmod_safe(runner.controller_opt_dir, 0o755)
-    _chown_if_live_root(runner, runner.controller_opt_dir, 0, 0)
+    # Every folder created here gets 755 explicitly: the launcher may run with a strict umask, and the controller user
+    # must be able to walk the whole path to its code.
+    parent = os.path.dirname(runner.controller_opt_dir)
+    for folder in (parent, runner.controller_opt_dir):
+        os.makedirs(folder, mode=0o755, exist_ok=True)
+        _chmod_safe(folder, 0o755)
+        _chown_if_live_root(runner, folder, 0, 0)
     stage = "%s.new-%s" % (release_dir, uuid.uuid4().hex[:8])
     try:
         pal_dir = os.path.join(stage, "pal")
@@ -858,7 +883,7 @@ def install(pve, inv, state, manifest, release, payload, journal, note, sleep, d
         tls_releases.append(release)
         state.save(manifest)
 
-    # 8. Controller code in /opt/proxmox-agent-lab/controller/<release>/pal/controller
+    # 8. Controller code in /usr/local/lib/proxmox-agent-lab/controller/<release>/pal/controller
     files = _read_controller_tree(payload)
     code_sha = _tree_digest(files)
     if _installed_tree_matches(release_dir, files):
@@ -874,6 +899,11 @@ def install(pve, inv, state, manifest, release, payload, journal, note, sleep, d
         journal("computers_code", "done", target=release_dir)
         restart_needed = True
         note("codice", "controller %s" % release, "creata" if code_outcome == "created" else "riparata")
+    if not runner.simulated and os.name == "posix":
+        blocked = _blocked_ancestor(os.path.join(release_dir, "pal", "controller"))
+        if blocked:
+            raise ProvisionFailed("L'utente pal-ctl non può entrare nella cartella %s, sul percorso del codice del controller." % blocked,
+                                  "Dare il permesso di attraversamento (chmod o+x %s) oppure segnalare il problema." % blocked)
 
     # 9. Controller config.json (0640 root:pal-ctl) with pinned TLS fingerprint
     tls_sha = cert_sha256(runner.pve_cert_path)
@@ -1056,16 +1086,19 @@ def remove_computers(pve, change):
             os.rmdir(etc_dir)
 
     # Controller code folder(s)
-    opt_root = os.path.abspath(runner.controller_opt_dir)
+    # Code installed by 0.1.14 or earlier sits in the legacy folder: it is ours too.
+    opt_roots = [os.path.abspath(p) for p in (runner.controller_opt_dir, *getattr(runner, "legacy_controller_opt_dirs", ()))]
     release_dirs = list(change.get("release_dirs", []))
     if change.get("release_dir") and change["release_dir"] not in release_dirs:
         release_dirs.append(change["release_dir"])
     for rdir in release_dirs:
         abs_rdir = os.path.abspath(rdir)
-        try:
-            inside = os.path.commonpath([opt_root, abs_rdir]) == opt_root and abs_rdir != opt_root
-        except ValueError:
-            inside = False
+        inside = False
+        for opt_root in opt_roots:
+            try:
+                inside = inside or (os.path.commonpath([opt_root, abs_rdir]) == opt_root and abs_rdir != opt_root)
+            except ValueError:
+                pass
         if inside and os.path.isdir(abs_rdir) and not os.path.islink(abs_rdir):
             try:
                 shutil.rmtree(abs_rdir)

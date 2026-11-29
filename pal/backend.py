@@ -35,7 +35,10 @@ class LiveRunner:
     sbin_dir = "/usr/local/sbin"
     systemd_dir = "/etc/systemd/system"
     controller_etc_dir = "/etc/pal-controller"
-    controller_opt_dir = "/opt/proxmox-agent-lab/controller"
+    # Outside the launcher's install root /opt/proxmox-agent-lab, which only root may enter (mode 700): the controller
+    # runs as pal-ctl and could not reach its code there (first real node: systemd status 200/CHDIR).
+    controller_opt_dir = "/usr/local/lib/proxmox-agent-lab/controller"
+    legacy_controller_opt_dirs = ("/opt/proxmox-agent-lab/controller",)
     pve_cert_path = "/etc/pve/local/pve-ssl.pem"
 
     @staticmethod

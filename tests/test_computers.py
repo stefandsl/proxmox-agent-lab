@@ -103,6 +103,33 @@ class ComputersLab(Lab):
                 tar.addfile(info, io.BytesIO(content))
 
 
+class ControllerCodeIsReachable(unittest.TestCase):
+    """The controller runs as pal-ctl. Its code must not sit below the launcher's root-only install folder (the first
+    real node failed with systemd status 200/CHDIR), and every folder on the way must let other users enter."""
+
+    def test_live_code_folder_is_outside_the_launcher_install_root(self):
+        from pal.backend import LiveRunner
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bootstrap.sh"), encoding="utf-8") as fh:
+            root = [ln.split("=", 1)[1].strip('"') for ln in fh.read().splitlines() if ln.startswith("INSTALL_ROOT=")][0]
+        code = LiveRunner.controller_opt_dir
+        import posixpath
+        self.assertNotEqual(posixpath.commonpath([root, code]), root, "controller code below %s" % root)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file modes")
+    def test_a_folder_without_the_enter_bit_for_others_is_reported(self):
+        import tempfile
+        top = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, top, True)
+        inner = os.path.join(top, "a", "b")
+        os.makedirs(inner)
+        os.chmod(top, 0o755)
+        os.chmod(os.path.join(top, "a"), 0o700)
+        self.addCleanup(os.chmod, os.path.join(top, "a"), 0o755)
+        self.assertEqual(computers._blocked_ancestor(inner), os.path.join(top, "a"))
+        os.chmod(os.path.join(top, "a"), 0o755)
+        self.assertIsNone(computers._blocked_ancestor(inner))
+
+
 class InventoryComputers(unittest.TestCase):
     """Inventory loading and validation for [computers] and [[computer_type]]."""
 
@@ -645,6 +672,21 @@ class DayTwoComputers(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.lab.sim.systemd_dir, "pal-controller@.service")))
         self.assertFalse(os.path.exists(os.path.join(self.lab.sim.controller_etc_dir, "lab")))
         self.assertFalse(os.path.exists(os.path.join(self.lab.sim.controller_opt_dir, "rel-1")))
+
+    def test_purge_also_removes_code_left_in_the_legacy_folder(self):
+        # Releases up to 0.1.14 put the controller code below /opt/proxmox-agent-lab/controller.
+        legacy = os.path.join(self.lab.sim.legacy_controller_opt_dirs[0], "rel-0")
+        os.makedirs(os.path.join(legacy, "pal", "controller"))
+        path = os.path.join(self.lab.dir, "state", "lab", "manifest.json")
+        with open(path) as fh:
+            manifest = json.load(fh)
+        record = [c for c in manifest["node_changes"] if c.get("kind") == "computers"][0]
+        record["release_dirs"] = list(record.get("release_dirs", [])) + [legacy]
+        with open(path, "w") as fh:
+            json.dump(manifest, fh)
+        code, text = self.lab.rollback("purge", "--erase-user-data", "--confirm", "lab")
+        self.assertEqual(code, 0, text)
+        self.assertFalse(os.path.exists(legacy), "legacy controller code removed")
 
     def test_purge_leaves_edited_helper_script_untouched_and_exits_10(self):
         helper = os.path.join(self.lab.sim.sbin_dir, "pal-ctl-net-lab")
