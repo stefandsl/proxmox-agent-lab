@@ -26,6 +26,11 @@ ok() { PASS=$((PASS + 1)); echo "PASS  $1"; }
 ko() { FAIL=$((FAIL + 1)); echo "FAIL  $1"; }
 # A check that this host cannot run is reported as skipped, never as passed.
 skip() { SKIP=$((SKIP + 1)); echo "SKIP  $1"; }
+# Anonymous GitHub API requests still allowed from this address, as GitHub reports it (empty if it cannot be read).
+# The rate_limit endpoint itself is not counted against the limit.
+anonymous_quota() {
+  curl --silent --max-time 20 --proto '=https' --tlsv1.2 --max-redirs 0 https://api.github.com/rate_limit 2>/dev/null     | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["resources"]["core"]["remaining"])' 2>/dev/null
+}
 
 field() { "$PY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d[sys.argv[2]] if sys.argv[2] in d else d["commands"][sys.argv[2]])' "$RELEASE_JSON" "$1"; }
 REF="$(field ref)"
@@ -95,6 +100,9 @@ bash -c "$(published "$PLAN_CMD" sim2b anon)" >"$T/2b.log" 2>&1
 rc=$?
 if [ "$rc" -eq 0 ] && grep -q 'dal repository pubblico' "$T/2b.log" && grep -q 'Payload verificato' "$T/2b.log"; then
   ok "no token: anonymous download from the public repository, digests verified, plan printed"
+elif [ "$rc" -eq 22 ] && [ "$(anonymous_quota)" = "0" ]; then
+  # Shared CI addresses often have no anonymous quota left. Only GitHub's own answer makes this a skip.
+  skip "anonymous download: GitHub reports 0 anonymous requests left for this address (limit 60 an hour)"
 else
   ko "anonymous download (rc=$rc)"; tail -8 "$T/2b.log"
 fi
