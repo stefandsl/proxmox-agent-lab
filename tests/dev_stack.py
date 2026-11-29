@@ -2,7 +2,8 @@
 """Run the lab console against the fake upstream for local UI work.
 
 Usage: dev_stack.py [port]    console on http://127.0.0.1:<port>/ (default 18080)
-Ports port+1 (fake upstream), port+2 (fake node controller), port+3 (fake VM screen) are used too.
+Ports port+1 (fake upstream), port+2 (fake node controller), port+3 (fake VM screen) and port+4 (fake Claude API, for the
+agent chat of the workspace) are used too.
 For the VM screen page, noVNC must be in guest/gateway/palgw/static/novnc (the image build puts it there).
 
 Development seed only. These values exist nowhere else:
@@ -21,10 +22,14 @@ for extra in (os.path.join(REPO, "tmp", "pydeps"), os.path.join(REPO, "guest", "
 
 from aiohttp import web  # noqa: E402
 
+import anthropic  # noqa: E402
+
+import fake_anthropic  # noqa: E402
 import fake_controller  # noqa: E402
 import fake_rfb  # noqa: E402
 import fake_screenbox  # noqa: E402
 from palgw.app import Config, create_app  # noqa: E402
+from palgw.keys import CHAT_KEY  # noqa: E402
 from palgw.store import Store  # noqa: E402
 
 DEV_USER = "operator"
@@ -55,7 +60,12 @@ async def main(port):
     ctl_app = fake_controller.create_app(CONTROLLER_SECRET)
     ctl_app[fake_controller.FAKE_KEY].rfb_port = screen.port
     ctl_app[fake_controller.FAKE_KEY].limits = {"computers": 3, "cores": 12, "memory_mb": 24576, "disk_gb": 300}
-    for app, listen in ((fake_app, port + 1), (ctl_app, port + 2), (gateway, port)):
+    model_app = fake_anthropic.create_app()
+    model_app[fake_anthropic.FAKE_KEY].demo = True
+    gateway[CHAT_KEY].client_factory = lambda key: anthropic.AsyncAnthropic(
+        api_key=key, base_url="http://127.0.0.1:%d" % (port + 4), max_retries=0)
+    gateway[CHAT_KEY].store.set_setting("chat_api_key", fake_anthropic.VALID_KEY)
+    for app, listen in ((fake_app, port + 1), (ctl_app, port + 2), (model_app, port + 4), (gateway, port)):
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()
         await web.TCPSite(runner, "127.0.0.1", listen).start()

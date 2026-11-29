@@ -308,6 +308,29 @@ iOS non è disponibile: nessun emulatore esegue iOS su questo hardware.
   - quando l'**agente ospite** della VM è collegato (scheda: "Strumenti app attivi"): `desktop` (agent-desktop: legge
     l'albero di accessibilità delle app e agisce sugli elementi) e `shell` (un comando come l'utente della VM).
 
+### Workspace e chat con l'agente
+
+Dalla dashboard, **Workspace** apre una pagina con tre parti: a sinistra l'elenco dei computer e dei desktop, al centro
+lo schermo in diretta di quello scelto, a destra la chat con l'agente.
+
+1. **Impostazioni agente**: incollare una chiave API di Anthropic (`sk-ant-...`) e scegliere il modello. Si fa una volta.
+   La chiave resta nella VM applicazione: la pagina mostra solo le ultime quattro lettere.
+2. Scegliere un computer acceso e scrivere il compito, per esempio "apri il browser e cerca il meteo di Milano".
+3. L'agente guarda lo schermo e usa mouse e tastiera. Ogni azione compare nella chat e lo schermo si vede in diretta.
+   **Ferma** lo interrompe subito. Mouse e tastiera dell'operatore restano attivi.
+4. **Nuova chat** cancella la conversazione di quel computer. Anche **Reset** ed **Elimina** la cancellano.
+
+Da sapere:
+
+- La chat funziona sui computer (VM Proxmox). Sui desktop leggeri la pagina mostra solo lo schermo.
+- **Dati che escono dal lab**: le schermate del computer scelto e il testo della chat vanno all'API di Anthropic.
+  Non usare la chat su un computer che mostra dati che non devono uscire.
+- L'agente della chat ha solo gli strumenti dello schermo di quel computer: niente `shell`, niente accensione o
+  spegnimento, nessun altro computer.
+- La VM applicazione deve raggiungere `api.anthropic.com` sulla porta 443.
+- La conversazione vive in memoria: un riavvio della console la cancella. Il costo delle richieste è sul conto
+  Anthropic della chiave.
+
 ### Agente ospite nei template (facoltativo, consigliato)
 
 Con l'agente ospite l'agente AI usa le app per nome di pulsante o di campo, non solo per coordinate: è molto più affidabile.

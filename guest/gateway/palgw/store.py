@@ -36,6 +36,9 @@ CREATE TABLE IF NOT EXISTS fleet_key (
 CREATE TABLE IF NOT EXISTS export (
   name TEXT PRIMARY KEY, desktop_id TEXT NOT NULL, created REAL NOT NULL, bytes INTEGER NOT NULL, note TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS setting (
+  name TEXT PRIMARY KEY, value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit (
   ts REAL NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT ''
 );
@@ -239,6 +242,18 @@ class Store:
 
     def remove_export(self, name):
         self._x("DELETE FROM export WHERE name=?", (name,))
+
+    # ---- settings ---------------------------------------------------------
+    def setting(self, name, default=""):
+        rows = self._x("SELECT value FROM setting WHERE name = ?", (name,))
+        return rows[0]["value"] if rows else default
+
+    def set_setting(self, name, value):
+        if value == "":
+            self._x("DELETE FROM setting WHERE name = ?", (name,))
+        else:
+            self._x("INSERT INTO setting (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+                    (name, value))
 
     def audit(self, actor, action, target="", detail=""):
         self._x("INSERT INTO audit(ts, actor, action, target, detail) VALUES(?,?,?,?,?)", (time.time(), actor, action, target, str(detail)[:500]))

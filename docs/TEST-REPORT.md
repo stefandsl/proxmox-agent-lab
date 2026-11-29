@@ -415,3 +415,24 @@ Agent screenshots: `docs/evidence/live-pve-lab-20261129/agent-screenshot-ubu-1.p
 session) and `agent-desktop-click-ubu-1.png` (menu opened by an accessibility click).
 
 Still **PENDING** on a real node: a Windows template and its guest agent (needs a licence), Android and macOS templates.
+
+## 15. Workspace and agent chat (since 0.1.18) - PASS (fixture), real model PENDING
+
+The Workspace page (`/lab/workspace`) lists the computers, shows the live screen of one and holds a chat. A Claude
+model drives the computer through the computer use toolset of the Claude API (`guest/gateway/palgw/chat.py`).
+
+| Claim | Status | Evidence |
+|---|---|---|
+| Each of the 17 members of the toolset is either mapped to the lab's screen tools or switched off; what the screen cannot do goes back to the model as an error | PASS (fixture) | `tests.test_chat.Plan` |
+| A run: the model's screenshot, click, text and key reach the VM screen; every result carries the toolset name; thinking blocks go back unchanged; the history only grows | PASS (fixture) | `tests.test_chat.Run`, fake Claude API (`tests/fake_anthropic.py`) and fake VM screen |
+| After a failed action the rest of the model's turn is not run and is answered as the toolset requires | PASS (fixture) | same |
+| **Ferma** ends the run at once; every open call gets an answer, so the next message continues a valid conversation; one run at a time for each computer | PASS (fixture) | same |
+| Errors of the model service (bad key, rate limit, refusal, cut answer) are shown to the operator; the API key appears in no answer, event or audit line | PASS (fixture) | same, `Settings` |
+| The chat needs a signed-in operator and the CSRF token; an agent key does not open it; a key of the wrong form is refused | PASS (fixture) | `tests.test_chat.Settings` |
+| **Nuova chat**, **Reset** and **Elimina** forget the conversation of that computer | PASS (fixture) | `tests.test_chat.Run` |
+| The page shows list, screen and chat without sideways scroll at 1440, 1024 and 375 px | PASS (real services: CI) | `tests/ui_real.py` on the real stack; also checked by hand on the dev stack |
+| A run with a real Claude model on a real computer | **PENDING** | needs the owner's Anthropic API key |
+
+Limits. The chat works on Proxmox VM computers only, not on container desktops. The conversation is in memory: a
+restart of the console ends it. The model has the screen tools of one computer and nothing else (no `shell`, no power).
+Screenshots and chat text go to the Anthropic API: the page and the guide say so.

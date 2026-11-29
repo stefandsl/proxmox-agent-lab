@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import aiohttp
 from aiohttp import WSMsgType, web
 
-from . import computers, fleet, policy
+from . import chat, computers, fleet, policy
 from .keys import COMPUTERS_KEY, GATEWAY_KEY, SESSION_KEY
 from .store import Store
 from .upstream import Upstream, UpstreamError
@@ -819,6 +819,7 @@ def create_app(config=None):
     app[GATEWAY_KEY].computers = computers.setup(app, app[GATEWAY_KEY], config.controller_url, config.controller_secret,
                                                config.guest_url, guest_cert=config.guest_tls_cert,
                                                controller_pin=config.controller_tls_sha256)
+    chat.setup(app)
     fleet.setup(app)
     r = app.router
     r.add_get("/lab/healthz", healthz)
@@ -826,6 +827,7 @@ def create_app(config=None):
     r.add_get("/lab", static_page("console.html"))
     r.add_get("/lab/", static_page("console.html"))
     r.add_get("/lab/view/{id}", static_page("view.html"))
+    r.add_get("/lab/workspace", static_page("workspace.html"))
     r.add_static("/lab/static/", STATIC, append_version=False)
     r.add_post("/lab/api/login", api_login)
     r.add_post("/lab/api/logout", api_logout)

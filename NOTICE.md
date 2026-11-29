@@ -14,6 +14,7 @@ It installs and talks to the third-party components below. Their licenses stay w
 | Debian 13 genericcloud image | build `20261116-2664` | Debian (DFSG, per package) | Operating system of the application VM. Downloaded and verified by SHA-512. | No |
 | Docker Engine, Compose plugin, containerd | from Docker's apt repository | Apache-2.0 | Container engine inside the application VM. | No |
 | aiohttp and its dependencies | pinned in `guest/gateway/requirements.lock` | Apache-2.0 (aiohttp), see each package | Web framework of the lab console. Installed in the gateway image. | No |
+| [Anthropic Python SDK](https://github.com/anthropics/anthropic-sdk-python) and its dependencies | 2.14.0, pinned in `guest/gateway/requirements.lock` | MIT (SDK), see each package | Client of the Claude API for the agent chat of the workspace. Installed in the gateway image. Used only when the operator has set an API key. | No |
 | Python base image | `python:3.12-slim` by digest | PSF and Debian | Base of the gateway image. | No |
 | [agent-desktop](https://github.com/vercel-labs/agent-desktop) (Vercel Labs) | 1.3.1 | Apache-2.0 | Accessibility-tree computer use inside computer VMs, run by the lab's guest agent. Installed into templates by the operator from the official release archive; the installers check its SHA-256. | No |
 

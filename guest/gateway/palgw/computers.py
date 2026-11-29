@@ -100,6 +100,8 @@ class ComputerService:
         # The guest channel runs only over TLS with a pinned certificate: no certificate, no guest channel.
         self.guest_pin = certificate_pin(guest_cert) if guest_url.startswith("https://") else ""
         self.shots = {}
+        # The agent chat of the workspace (chat.setup). A reset or deleted computer loses its conversation.
+        self.chat = None
         self.hub = GuestHub(gateway.store)
         # Where the guest agents in the VMs reach the console (its second listener). Empty = no guest channel.
         self.guest_url = guest_url
@@ -248,7 +250,13 @@ class ComputerService:
             self.hub.forget(computer_id)
             self.g.store.remove_computer(computer_id)
 
+    def _forget_chat(self, computer_id):
+        if self.chat is not None:
+            self.chat.forget(computer_id)
+
     def reset(self, computer_id, actor, owner=None):
+        self._forget_chat(computer_id)
+
         async def runner(job):
             answer = await self.ctl.action(computer_id, "reset", {"guest": self._new_guest(computer_id)})
             await self._follow(job, answer["job"])
@@ -258,6 +266,8 @@ class ComputerService:
                          runner, actor, owner)
 
     def destroy(self, computer_id, actor, owner=None):
+        self._forget_chat(computer_id)
+
         async def runner(job):
             await self._follow(job, await self.ctl.destroy(computer_id))
             self.hub.forget(computer_id)

@@ -67,6 +67,12 @@ curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 $([ 
 Состояние: пройдено на настоящем узле Proxmox VE 9.3 с шаблоном Ubuntu 24.04 (29/11). Сетевая карта шаблона
 должна быть на мосту лаборатории: иначе Proxmox не разрешает контроллеру клонировать шаблон.
 
+**Рабочее пространство и чат с агентом.** Страница **Workspace** показывает список компьютеров, живой экран одного из них и чат.
+Вы пишете задачу; модель Claude (API Anthropic, с вашим ключом) смотрит на экран и использует мышь и клавиатуру
+этого компьютера, пока вы наблюдаете. Её можно остановить в любой момент. Чат работает на компьютерах-ВМ Proxmox, но не на рабочих столах в контейнерах.
+Снимки экрана и текст чата уходят из лаборатории в API Anthropic; ключ остаётся в ВМ приложения, и ни один браузер его не получает.
+Состояние: проверено на имитациях с поддельным API модели; страница работала на настоящем узле; запуска с настоящей моделью ещё не было.
+
 ## Агенты, скрипты и CLI
 
 Как и Orgo, лабораторией могут управлять ИИ-агенты и скрипты, а не только панель:
@@ -147,7 +153,7 @@ agent-desktop на ПК с Windows. Пройдено в настоящей ВМ 
 ```bash
 python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway tests.test_computers \
   tests.test_controller tests.test_controller_guest tests.test_rfb tests.test_computers_console tests.test_computers_chain \
-  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs
+  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs tests.test_chat
 shellcheck -x -S style bootstrap.sh guest/*.sh guest-tools/linux/*.sh tests/test_distribution.sh
 TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 ```

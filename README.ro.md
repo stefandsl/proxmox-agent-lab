@@ -67,6 +67,12 @@ ecranul mașinii în browser (noVNC), iar cheia ei de agent dă unui agent AI ca
 Stare: trecut pe un nod Proxmox VE 9.3 real cu un șablon Ubuntu 24.04 (29/11). Placa de rețea a șablonului
 trebuie să fie pe bridge-ul laboratorului: altfel Proxmox nu lasă controlerul să îl cloneze.
 
+**Workspace și chat cu agentul.** Pagina **Workspace** arată lista calculatoarelor, ecranul în direct al unuia dintre ele și un chat.
+Scrieți o sarcină; un model Claude (API-ul Anthropic, cu cheia dumneavoastră) privește ecranul și folosește mausul și tastatura
+acelui calculator în timp ce urmăriți. Îl puteți opri în orice moment. Chatul funcționează pe calculatoarele VM Proxmox, nu pe desktopurile din containere.
+Capturile de ecran și textul chatului părăsesc laboratorul către API-ul Anthropic; cheia rămâne în VM-ul de aplicație și niciun browser nu o primește.
+Stare: testat cu simulări față de un API de model fals; pagina a rulat pe nodul real; încă nicio rulare cu un model real.
+
 ## Agenți, scripturi și CLI
 
 Ca Orgo, laboratorul poate fi condus de agenți AI și de scripturi, nu numai din panou:
@@ -147,7 +153,7 @@ Considerați codul revizuit, nu dovedit.
 ```bash
 python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway tests.test_computers \
   tests.test_controller tests.test_controller_guest tests.test_rfb tests.test_computers_console tests.test_computers_chain \
-  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs
+  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs tests.test_chat
 shellcheck -x -S style bootstrap.sh guest/*.sh guest-tools/linux/*.sh tests/test_distribution.sh
 TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 ```

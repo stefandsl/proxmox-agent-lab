@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workspace - Lab agenti</title>
+  <link rel="stylesheet" href="/lab/static/style.css">
+</head>
+<body class="ws-page">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">LA</span>
+      <h1>Workspace</h1>
+    </div>
+    <span class="context" id="ws-context"></span>
+    <span class="spacer"></span>
+    <button type="button" class="quiet" id="ws-open-settings">Impostazioni agente</button>
+    <a class="button" href="/lab/">Dashboard</a>
+  </header>
+
+  <div class="ws">
+    <nav class="ws-side" aria-label="Computer e desktop">
+      <h2 class="ws-side-title">Computer</h2>
+      <ul class="ws-list" id="ws-list"></ul>
+      <p class="muted small ws-side-empty" id="ws-empty" hidden>Nessun computer. Crearne uno dalla dashboard con <strong>Nuovo computer</strong>.</p>
+    </nav>
+
+    <section class="ws-stage" aria-label="Schermo">
+      <div class="ws-stage-bar">
+        <strong class="mono ws-name" id="ws-name">Nessun computer selezionato</strong>
+        <span class="pill" id="ws-state" hidden></span>
+        <span class="muted small ws-kind" id="ws-kind"></span>
+        <span class="spacer"></span>
+        <button type="button" id="ws-power" hidden></button>
+        <button type="button" id="ws-cad" hidden disabled>Ctrl+Alt+Canc</button>
+        <button type="button" id="ws-reconnect" hidden>Riconnetti</button>
+        <a class="button" id="ws-full" target="_blank" rel="noopener" hidden>Schermo intero</a>
+      </div>
+      <div class="ws-screen" id="ws-screen">
+        <p class="ws-placeholder" id="ws-placeholder">Scegliere un computer dall'elenco.</p>
+      </div>
+      <p class="ws-status small" id="ws-status" role="status"></p>
+    </section>
+
+    <aside class="ws-chat" aria-label="Chat con l'agente">
+      <div class="ws-chat-head">
+        <div class="ws-chat-title">
+          <h2>Agente</h2>
+          <span class="muted small" id="ws-model"></span>
+        </div>
+        <button type="button" class="quiet" id="ws-clear" hidden>Nuova chat</button>
+      </div>
+      <div class="ws-log" id="ws-log" aria-live="polite"></div>
+      <div class="ws-working" id="ws-working" hidden>
+        <span class="ws-spinner" aria-hidden="true"></span>
+        <span>L'agente sta lavorando sul computer.</span>
+        <span class="spacer"></span>
+        <button type="button" class="danger" id="ws-stop">Ferma</button>
+      </div>
+      <form class="ws-composer" id="ws-form">
+        <label class="ws-visually-hidden" for="ws-input">Messaggio per l'agente</label>
+        <textarea id="ws-input" rows="3" maxlength="4000" placeholder="Scrivere cosa deve fare l'agente su questo computer" disabled></textarea>
+        <div class="ws-composer-foot">
+          <span class="muted small" id="ws-notice"></span>
+          <button type="submit" class="primary" id="ws-send" disabled>Invia</button>
+        </div>
+        <div class="field-error" id="ws-error" role="alert"></div>
+      </form>
+    </aside>
+  </div>
+
+  <dialog id="ws-settings" aria-labelledby="ws-settings-title">
+    <form method="dialog" id="ws-settings-form" novalidate>
+      <div class="dialog-body">
+        <h2 id="ws-settings-title">Impostazioni agente</h2>
+        <p class="muted small">L'agente della chat è un modello Claude di Anthropic. Per lavorare riceve gli screenshot del computer scelto e il testo della chat: questi dati escono dal lab verso l'API di Anthropic. La chiave resta nella VM applicazione e non viene mai mostrata.</p>
+        <div class="fields">
+          <label>Modello
+            <select id="ws-settings-model"></select>
+          </label>
+          <label>Chiave API di Anthropic <span class="hint" id="ws-settings-hint"></span>
+            <input type="password" id="ws-settings-key" autocomplete="off" spellcheck="false" placeholder="sk-ant-...">
+          </label>
+        </div>
+        <div class="field-error" id="ws-settings-error" role="alert"></div>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" class="danger" id="ws-settings-remove" hidden>Rimuovi la chiave</button>
+        <span class="spacer"></span>
+        <button type="button" id="ws-settings-cancel">Annulla</button>
+        <button type="submit" class="primary">Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/lab/static/workspace.js"></script>
+</body>
+</html>

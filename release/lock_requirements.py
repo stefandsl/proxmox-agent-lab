@@ -16,6 +16,13 @@ PINS = [
     ("frozenlist", "1.8.0"), ("idna", "3.20"), ("multidict", "7.2.1"), ("propcache", "0.5.4"), ("yarl", "1.25.1"),
     # aiohttp needs it on Python 3.12 (found by the first CI build of the gateway image).
     ("typing_extensions", "4.16.0"),
+    # The agent chat of the workspace calls the Claude API through Anthropic's SDK. The rest of this list is the
+    # SDK's full dependency set, as pip resolves it for CPython 3.12 on linux x86_64 (idna and typing_extensions
+    # are shared with aiohttp).
+    ("anthropic", "2.14.0"), ("annotated_types", "0.8.0"), ("anyio", "4.16.0"), ("docstring_parser", "0.18.0"),
+    ("h11", "0.16.0"), ("httpcore2", "2.16.2"), ("httpx2", "2.16.2"), ("jiter", "0.19.0"),
+    ("opentelemetry_api", "1.45.2"), ("pydantic", "2.14.4"), ("pydantic_core", "2.50.5"), ("sniffio", "1.3.1"),
+    ("truststore", "0.10.5"), ("typing_inspection", "0.4.5"),
 ]
 
 

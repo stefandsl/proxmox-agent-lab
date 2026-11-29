@@ -70,6 +70,21 @@ def run(page, errors):
     assert widths[0] <= widths[1], "the viewer scrolls sideways at 1024 px: %r" % widths
     view.close()
 
+    # Workspace: the desktop is in the list, its screen opens in the page, and neither width scrolls sideways.
+    work = page.context.new_page()
+    work.goto(URL + "/lab/workspace#desktop/" + DESK)
+    work.wait_for_selector(".ws-item.current >> text=%s" % DESK, timeout=30000)
+    work.frame_locator(".ws-screen iframe").locator("canvas").first.wait_for(timeout=60000)
+    assert work.inner_text("#ws-model") == "non configurato", "no model key is set on a new installation"
+    assert work.is_hidden("#ws-form"), "a container desktop has no agent chat"
+    work.screenshot(path=os.path.join(OUT, "ui-6-workspace.png"))
+    for width in (1440, 1024, 375):
+        work.set_viewport_size({"width": width, "height": 800})
+        time.sleep(1)
+        widths = work.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth]")
+        assert widths[0] <= widths[1], "the workspace scrolls sideways at %d px: %r" % (width, widths)
+    work.close()
+
     page.click("[data-desktop='%s'] button.danger >> text=Elimina" % DESK)
     page.fill("#confirm-input", DESK)
     page.click("#confirm-submit")

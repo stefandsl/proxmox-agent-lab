@@ -67,6 +67,12 @@ Templates and their licenses are yours; iOS is not possible on this hardware. De
 Status: passed on a real Proxmox VE 9.3 node with an Ubuntu 24.04 template (29/11). A template's network card
 must be on the lab bridge: Proxmox does not let the controller clone it otherwise.
 
+**Workspace and agent chat.** The **Workspace** page shows the list of computers, the live screen of one of them and a chat.
+You write a task; a Claude model (Anthropic API, with your own key) looks at the screen and uses the mouse and keyboard of
+that computer while you watch. You can stop it at any moment. The chat works on Proxmox VM computers, not on container desktops.
+Screenshots and chat text leave the lab for the Anthropic API; the key stays in the application VM and no browser receives it.
+Status: fixture-tested against a fake model API; the page ran on the real node; no run with a real model yet.
+
 ## Agents, scripts and the CLI
 
 Like Orgo, the lab can be driven by AI agents and scripts, not only from the dashboard:
@@ -147,7 +153,7 @@ Treat the code as reviewed, not as proven.
 ```bash
 python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway tests.test_computers \
   tests.test_controller tests.test_controller_guest tests.test_rfb tests.test_computers_console tests.test_computers_chain \
-  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs
+  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs tests.test_chat
 shellcheck -x -S style bootstrap.sh guest/*.sh guest-tools/linux/*.sh tests/test_distribution.sh
 TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 ```

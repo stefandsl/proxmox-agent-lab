@@ -234,3 +234,85 @@ fieldset.types legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 
 .tag.ok { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
 tr.muted td { color: var(--muted); }
+
+/* ---------- workspace: computers, live screen, agent chat ---------- */
+.spacer { flex: 1; }
+.ws-page { height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+.ws-page .topbar { position: static; }
+.ws { display: grid; grid-template-columns: 248px minmax(0, 1fr) 384px; min-height: 0; }
+.ws-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.ws-side { background: var(--surface); border-right: 1px solid var(--line); padding: 16px 10px; overflow-y: auto; min-height: 0; }
+.ws-side-title { font-size: 12px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; padding: 0 8px 8px; }
+.ws-side-empty { padding: 4px 8px; }
+.ws-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.ws-item { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px; text-decoration: none; color: var(--text); min-width: 0; }
+.ws-item:hover { background: var(--surface-2); }
+.ws-item.current { background: var(--accent-soft); }
+.ws-item-text { display: flex; flex-direction: column; min-width: 0; }
+.ws-item-name { font-size: 14px; font-weight: 650; }
+.ws-item-name, .ws-item-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--idle); }
+.ws-dot.running { background: var(--ok); }
+.ws-dot.starting, .ws-dot.paused { background: var(--warn); }
+.ws-dot.error { background: var(--danger); }
+
+.ws-stage { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; background: #0d1217; }
+/* The buttons go to a second row when the middle column is narrow (1024 px window: they slid under the chat). */
+.ws-stage-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 14px; background: var(--surface); border-bottom: 1px solid var(--line); min-width: 0; }
+.ws-name { font-size: 15px; white-space: nowrap; }
+.ws-kind { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-screen { position: relative; min-height: 0; overflow: hidden; display: grid; }
+.ws-screen iframe { width: 100%; height: 100%; border: 0; background: #0d1217; }
+.ws-placeholder { place-self: center; color: #8b98a6; font-size: 14px; padding: 0 24px; text-align: center; }
+.ws-status { color: #8b98a6; padding: 6px 14px; min-height: 32px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ws-chat { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; background: var(--surface); border-left: 1px solid var(--line); min-height: 0; min-width: 0; }
+.ws-chat-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); min-height: 53px; }
+.ws-chat-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ws-chat-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-log { overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.ws-log-empty { margin: auto 0; text-align: center; padding: 0 12px; }
+.ws-msg { padding: 9px 12px; border-radius: 12px; max-width: 92%; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+.ws-msg.user { align-self: flex-end; background: var(--accent); color: var(--accent-text); border-bottom-right-radius: 4px; }
+.ws-msg.agent { align-self: flex-start; background: var(--surface-2); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.ws-msg.error { align-self: stretch; max-width: none; background: var(--danger-soft); color: var(--danger); }
+.ws-note { color: var(--muted); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 0 2px; }
+.ws-action { display: flex; flex-direction: column; gap: 2px; font-family: var(--mono); font-size: 12.5px; color: var(--muted); padding: 3px 10px; border-left: 2px solid var(--line); overflow-wrap: anywhere; }
+.ws-action.failed { border-left-color: var(--danger); }
+.ws-action-error { color: var(--danger); }
+.ws-working { display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-top: 1px solid var(--line); background: var(--accent-soft); font-size: 13px; }
+.ws-spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--accent); border-top-color: transparent; animation: spin 0.9s linear infinite; flex: none; }
+@media (prefers-reduced-motion: reduce) { .ws-spinner { animation: none; border-top-color: var(--accent); } }
+.ws-composer { display: grid; gap: 8px; padding: 12px 14px 8px; border-top: 1px solid var(--line); }
+.ws-composer textarea, select {
+  font: inherit; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--text); width: 100%;
+}
+.ws-composer textarea { resize: none; display: block; }
+.ws-composer textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ws-composer textarea:disabled { background: var(--surface-2); cursor: not-allowed; }
+select { min-height: 38px; }
+.ws-composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ws-composer-foot span { min-width: 0; }
+.ws-composer .field-error { min-height: 0; }
+.ws-composer .field-error:empty { display: none; }
+
+@media (max-width: 1280px) {
+  .ws { grid-template-columns: 216px minmax(0, 1fr) 348px; }
+  .ws-kind { display: none; }
+}
+@media (max-width: 1000px) {
+  .ws-page { height: auto; min-height: 100vh; overflow: visible; display: block; }
+  .ws { grid-template-columns: minmax(0, 1fr); }
+  .ws-side { border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 12px; }
+  .ws-side-title { display: none; }
+  .ws-list { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(170px, max-content); overflow-x: auto; gap: 6px; }
+  .ws-stage { height: 62vh; }
+  .ws-chat { border-left: 0; border-top: 1px solid var(--line); min-height: 70vh; }
+}
+@media (max-width: 640px) {
+  /* The bar holds two buttons: the mark alone names the page (the title is in the tab). */
+  .ws-page .brand h1 { display: none; }
+  .ws-page .brand { flex: none; }
+}
