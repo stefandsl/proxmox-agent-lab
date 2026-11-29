@@ -57,6 +57,12 @@ jobs:
         env:
           READ_TOKEN: ${{ github.token }}
         run: |
+          # A release commit cannot hold its own published commands (they quote its commit id): they arrive with the
+          # next commit. Until then there is nothing published to download, and the step says so.
+          if [ ! -f "releases/$(cat VERSION)/RELEASE.json" ]; then
+            echo "::notice::SKIP: release $(cat VERSION) has no published commands in this commit yet (next commit adds them)"
+            exit 0
+          fi
           umask 077
           printf '%s' "$READ_TOKEN" > "$RUNNER_TEMP/read-token"
           # Shape of the token only (length, characters other than letters, digits and _), never its value.

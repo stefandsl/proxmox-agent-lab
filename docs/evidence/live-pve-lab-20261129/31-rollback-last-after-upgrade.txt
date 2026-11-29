@@ -1,0 +1,10 @@
+Rilascio 0.1.17 già presente e verificato: /opt/proxmox-agent-lab/releases/0.1.17-3c92c2bcc69b
+Anteprima rollback: ANNULLA L'ULTIMA MODIFICA
+  Ritorno al rilascio 0.1.5+9f58a57dfa1b non disponibile: la sua console non parla con il controller dei computer su richiesta in HTTPS. Per tornare a 0.1.5+9f58a57dfa1b, rieseguire il comando 'install' di quel rilascio.
+  Nessun oggetto verrebbe modificato.
+Le risorse non elencate qui non vengono toccate.
+
+Questa era solo l'anteprima: nulla è stato modificato. Id anteprima: d6c40d51c9ee
+Per eseguire proprio questo elenco aggiungere: --apply --preview-id d6c40d51c9ee
+
+Esito: tutte le prove superate.

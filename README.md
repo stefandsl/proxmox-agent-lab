@@ -6,8 +6,8 @@ One command, pasted in the root shell of the node, creates a VM with Docker, a d
 From the dashboard an operator creates Linux desktops with a browser. Each desktop has one agent key.
 An agent with that key sees and controls only its own desktop, through MCP.
 
-> **Status: installed and accepted on a real Proxmox VE 9.3 node (nested, 29/11, release 0.1.14). Computers on
-> demand and guest agents have not run on a real node yet.**
+> **Status: installed and accepted on a real Proxmox VE 9.3 node (nested, 29/11, release 0.1.17), including
+> computers on demand and the guest agent with an Ubuntu 24.04 template. Windows templates are not tested yet.**
 > What is proven and what is not: [docs/TEST-REPORT.md](docs/TEST-REPORT.md).
 
 Operator guide, in Italian: **[README.it.md](README.it.md)**. Start there if you install or run the lab.
@@ -21,16 +21,16 @@ You need:
 - Internet access for the new VM (packages and images).
 
 <!-- BEGIN GENERATED COMMANDS -->
-Release **0.1.16**, commit `d6facf6d66e1c8668de49a1ebaba6f4b730971aa`
+Release **0.1.17**, commit `691496c3515a30443696b0f1e9bc9d3b64c6680f`
 
-SHA-256 of `bootstrap.sh`: `9c9c63dd3835486793bcad200c03016be8b59466280e85b55b53da7e5bb7b711`
+SHA-256 of `bootstrap.sh`: `c16c3f2b607aa219a68689ccd2dfccfdff3085f3d2fc9446d48c12602e6bf670`
 
 Paste this in the root shell of the node. It downloads the launcher from this public repository (no token),
 checks its digest and starts the guided questions. Nothing is created before you approve the plan.
 
 ```bash
-curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 $([ -s /root/.config/pal/github.curlrc ] && echo --config /root/.config/pal/github.curlrc) --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=d6facf6d66e1c8668de49a1ebaba6f4b730971aa' && echo '9c9c63dd3835486793bcad200c03016be8b59466280e85b55b53da7e5bb7b711  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
-  && /bin/bash -p /root/pal-bootstrap.sh --ref d6facf6d66e1c8668de49a1ebaba6f4b730971aa
+curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 $([ -s /root/.config/pal/github.curlrc ] && echo --config /root/.config/pal/github.curlrc) --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=691496c3515a30443696b0f1e9bc9d3b64c6680f' && echo 'c16c3f2b607aa219a68689ccd2dfccfdff3085f3d2fc9446d48c12602e6bf670  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
+  && /bin/bash -p /root/pal-bootstrap.sh --ref 691496c3515a30443696b0f1e9bc9d3b64c6680f
 ```
 <!-- END GENERATED COMMANDS -->
 
@@ -62,7 +62,8 @@ The lab console is this project's own code. It stands in front of Screenbox and 
 A small controller on the node creates them with a Proxmox token that can act only inside the lab's pool. You see the
 VM's screen in the browser (noVNC), and its agent key gives an AI agent screenshot, mouse and keyboard of that VM only.
 Templates and their licenses are yours; iOS is not possible on this hardware. Design: [docs/PLAN-COMPUTERS.md](docs/PLAN-COMPUTERS.md).
-Status: fixture-tested only (simulated node, fake Proxmox API); never run on a real node.
+Status: passed on a real Proxmox VE 9.3 node with an Ubuntu 24.04 template (29/11). A template's network card
+must be on the lab bridge: Proxmox does not let the controller clone it otherwise.
 
 ## Agents, scripts and the CLI
 
@@ -77,7 +78,7 @@ Like Orgo, the lab can be driven by AI agents and scripts, not only from the das
   and `shell` when the VM's template has the lab's guest agent (`guest-tools/`).
 
 Design: [docs/PLAN-AGENT-API.md](docs/PLAN-AGENT-API.md). Fixture-tested; the Windows guest agent also ran the real
-agent-desktop on a Windows PC. Never run on a real node.
+agent-desktop on a Windows PC. Passed in a real Ubuntu VM on a real node; not yet in a Windows VM.
 
 ## Commands of the launcher
 

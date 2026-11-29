@@ -1,0 +1,21 @@
+/root/pal-bootstrap.sh: OK
+Scarico il rilascio 0.1.5 (commit 9f58a57dfa1b) dal repository privato ...
+Payload verificato (sha256 00e36af23cc37240...).
+Piano di installazione  [id piano: 7c81ed1ebbd652be]
+  Nodo: pve-lab   (pve-manager/9.3.1/4cbab754a7da645d (running kernel: 7.0.14-30-pve))
+  Rilascio: 0.1.5+9f58a57dfa1b
+  Rete del lab: bridge vmbr1, 10.77.0.0/24   Storage dischi: local-lvm
+
+Modifiche al nodo (richieste dall'inventario, annullabili con rollback --mode purge):
+  * CREA il bridge isolato vmbr1 (10.77.0.1/24, nessuna porta fisica) con uscita NAT verso vmbr0. Aggiunge un blocco marcato a /etc/network/interfaces e attiva solo il nuovo bridge.
+  * ABILITA il contenuto 'snippets' sullo storage local (oggi: iso,import,vztmpl,backup).
+
+Risorse Proxmox (tipo: macchina virtuale QEMU):
+  [CREA   ] VM 9100   pal-app          VM applicazione                10.77.0.10  4 core, 8192 MB RAM, 64 GB disco
+
+Stima nuove risorse: 1 VM, 8192 MB RAM, 64 GB disco, più circa 1 GB per l'immagine cloud.
+Dentro la VM applicazione: Docker, backend, dashboard, endpoint agenti e un desktop di prova (container, non VM).
+
+Esito: il piano è eseguibile. Questo comando non ha modificato nulla.
+
+Per eseguire questo piano:  install --plan-id 7c81ed1ebbd652be

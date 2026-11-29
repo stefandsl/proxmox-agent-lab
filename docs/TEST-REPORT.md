@@ -35,7 +35,7 @@ Statuses used, and nothing else:
 | Outside review, round 2 | 2 round 1 fixes judged not closed, 6 new findings (2 blockers): all fixed in 0.1.1 | `docs/GAUNTLET-ROUND-2.md` |
 | Outside review, round 3 (last of the cap) | release 0.1.1 did **not** win: 1 fix confirmed, 5 judged still open. All 5 changed in 0.1.2 | `docs/GAUNTLET-ROUND-3.md` |
 | Outside review, round 4 (one extra round, approved by the owner) | release 0.1.2 did **not** win: 2 more fixes confirmed, 3 findings judged still open (8 blockers). 7 changed in 0.1.3, 1 kept as a limit. **Not re-judged** | `docs/GAUNTLET-ROUND-4.md` |
-| Computers on demand on a real node (token, clone, `vncproxy`, screen, agent) | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.8 |
+| Computers on demand on a real node (token, clone, `vncproxy`, screen, agent tools, API keys) | PASS (live PVE) | Ubuntu 24.04 template; Windows template not tested (licence). Section 14 |
 | Fleet keys, fleet API, fleet MCP, CLI against the fake controller and fake screen | PASS (fixture) | 16 tests (`tests/test_fleet.py`) |
 | Guest channel over pinned TLS with the Linux guest agent and a fake agent-desktop | PASS (fixture) | 15 tests (`tests/test_guest_channel.py`) |
 | Windows guest agent (PowerShell 5.1) over pinned TLS running the **real agent-desktop 1.3.1** on a Windows PC | PASS (real tool) | 1 test; skipped on other hosts |
@@ -46,18 +46,19 @@ Statuses used, and nothing else:
 | No redirect on the console's client sessions, WebSocket handshake included | PASS (fixture) | 2 tests (`tests/test_nofollow.py`), mutation-checked |
 | Dialogs drop a key answer that arrives after the dialog closed or a newer one opened (fleet key, create) | PASS (browser, dev console) | manual checks with delayed answers (rounds 2 and 3) |
 | Two-hop tunnel, image build on a real node | PASS (live PVE) | section 14 |
-| Bridge refresh on a node upgraded from 0.1.5 | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.10 |
+| Upgrade of a node installed with 0.1.5 (managed bridge); guest channel certificate rotation | PASS (live PVE) | section 14 |
 | Controller: guest identity in SMBIOS, IP range with cloud-init | PASS (fixture) | 13 tests (`tests/test_controller_guest.py`) |
-| Agent-desktop in real Windows and Ubuntu VMs, SMBIOS in clones, guest port through the firewall | **PENDING** | live run, `docs/LIVE-CHECKLIST.it.md` F.9 |
+| Agent-desktop in a real Ubuntu VM, SMBIOS in clones, guest port through the firewall | PASS (live PVE) | section 14 |
+| Agent-desktop in a real Windows VM | **PENDING** | needs a licensed Windows template |
 
-Release: version 0.1.14, commit `0a15af3bb0f60cee26f050366be74343070fe2df`.
-Launcher SHA-256 `f14609d1588b621135985bc38458a13891f37a21f154129afd20b4fa94977237`.
-Payload SHA-256 `0ffed8de18287f479205a96665298544c1b90706556dc4f2d79a675542b95138` (72 files). Source: `releases/0.1.14/RELEASE.json`.
-**0.1.11 and 0.1.12 cannot install on a real node** (section 14, finding 2): do not use them. 0.1.13 installs; 0.1.14 adds
-the other fixes of the first real-node run. Upgrade with the same `install` command.
+Release: version 0.1.17, commit `691496c3515a30443696b0f1e9bc9d3b64c6680f`.
+Launcher SHA-256 `c16c3f2b607aa219a68689ccd2dfccfdff3085f3d2fc9446d48c12602e6bf670`.
+Payload SHA-256 `3c92c2bcc69b064ae2331408c20699804033410e444b9262fb0173b065043cda`. Source: `releases/0.1.17/RELEASE.json`.
+**0.1.11 and 0.1.12 cannot install on a real node; 0.1.5 to 0.1.14 cannot run computers on demand on a real node**
+(section 14, findings 2 and 8): do not use them. Upgrade with the same `install` command.
 0.1.11 is the first release whose stack passed the acceptance test and a browser run on real Docker (section 13):
 upstream patches 0002 to 0004, the DNS exception, the backend alias, the console's shell envelope, retried job polls.
-0.1.5 to 0.1.12 are superseded: do not install them. Without `[computers]` in the inventory an install behaves like
+0.1.5 to 0.1.16 are superseded: do not install them. Without `[computers]` in the inventory an install behaves like
 0.1.4 (commit `b1111c49`), apart from the console's picker and the two-hop tunnel.
 Releases 0.1.0 (commit `f414462b`), 0.1.1 (commit `a7ec676e`) and 0.1.2 (commit `fce162f5`) are superseded: the outside
 review found blockers in each. Do not install them.
@@ -81,7 +82,7 @@ TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 
 ## 1. Private installation path - PASS (real services: GitHub API)
 
-Evidence: `docs/evidence/distribution-0.1.14.txt`. The GitHub side is real: public repository, real token and no token, real HTTP
+Evidence: `docs/evidence/distribution-0.1.17.txt`. The GitHub side is real: public repository, real token and no token, real HTTP
 answers. The node is simulated. "Nothing executed" means two things were checked: no banner of the release program in
 the output, and the release folder was never created.
 
@@ -381,6 +382,36 @@ Findings (all fixed unless marked):
 | 5 | The viewer scrolled sideways at 1024 px and cut off "Torna alla dashboard" | one column as wide as the window; CI checks 1024 px |
 | 6 | Acceptance failed halfway when fewer than two desktop slots were free | capacity check first (`setup.capacity`), nothing created |
 | 7 | After a reboot Screenbox reported 1280x720 for 1280x800 desktops | upstream patch `0005`; CI checks the size after a Docker restart |
+| 8 | **Blocker for computers on demand in every release up to 0.1.14**: the controller runs as `pal-ctl` but its code sat below `/opt/proxmox-agent-lab`, which only root may enter (systemd 200/CHDIR) | code in `/usr/local/lib/proxmox-agent-lab/controller`, every folder 755; the installer checks that `pal-ctl` can walk the path |
+| 9 | Proxmox refuses to clone a template whose card is on a bridge the token may not use (HTTP 403 `SDN.Use` on vmbr0). The design cloned first and moved the card after | the type is shown unavailable with the `qm set` command, the plan warns (`W_COMPUTER_TEMPLATE_BRIDGE`), the guide says so; the fake Proxmox now refuses such a clone too |
+| 10 | Revoking a key used the browser's `confirm()` popup, which some embedded browsers dismiss; errors used `alert()` | one dialog in the dashboard's style for questions and notices |
+| 11 | The Proxmox table showed no address for computers; the computer page took the console's title "QEMU (...)" | address from the controller; the page keeps "Computer <id>" |
+| 12 | `pal-lab.py` garbled accented text on a Windows pipe | UTF-8 output |
+| 13 | The certificate note said "Reimposta"; the button is "Reset" | wording |
 
-Still **PENDING** on a real node: computers on demand (F.8), guest agents (F.9), the upgrade from 0.1.5 with a managed
-bridge (F.10). They need templates that only the owner can prepare.
+Computers on demand, guest agents and upgrades (same node, releases 0.1.15 to 0.1.17). Template: Ubuntu 24.04 cloud
+image with Xfce, automatic login and the lab's guest agent (agent-desktop 1.3.1), built on the node for this run.
+
+| Check (`docs/LIVE-CHECKLIST.it.md` F.8 to F.10) | Result |
+|---|---|
+| Plan shows pool, token, roles, ACL, controller, firewall rule; warns about the missing Windows template | PASS |
+| Controller active; HTTPS health `ok`; plain HTTP does not answer; unsigned requests from the app VM: 401 except `/v1/health` | PASS (after finding 8) |
+| Privileges: PVE 9.3 accepted every privilege the installer asks for (none discarded) | PASS |
+| Dashboard: Ubuntu type available, Windows grey with "Template 9002 non trovato su Proxmox." | PASS |
+| **Nuovo computer** Ubuntu: VM in pool `pal-lab`, card on `vmbr1`, address from `ip_range` by cloud-init, SMBIOS identity, running | PASS (after finding 9) |
+| **Apri**: screen through `vncproxy` and `vncwebsocket`; operator mouse and keyboard work | PASS |
+| Agent key: `status`, `screenshot` (1280x720 from 1920x1080), `type`, `key`, `click`; an extra `computer_id` is refused | PASS |
+| Guest agent: "Strumenti app attivi" within a minute; `shell` as the desktop user; `desktop` list-apps, snapshot, click by ref | PASS |
+| From a light desktop the guest port 8091 does not answer (HTTP and HTTPS) | PASS |
+| API keys: key A creates a computer with `pal-lab.py`; A does not see dashboard computers; key B neither sees nor deletes A's; fleet MCP lists 9 tools; after revoke A gets 401 | PASS |
+| **Spegni**, **Accendi**, **Reset** (new VM from the template, same key), **Elimina** | PASS |
+| A VM made by hand in the computers' VMID range is never touched; the next plan refuses the range (`E_COMPUTERS_RANGE_OCCUPIED`) | PASS |
+| `rollback --mode disposable`: preview, then apply of that preview; only the diagnostic VM and its snippet removed | PASS |
+| Guest channel key deleted, `install`: note shown, `gateway` recreated, a computer's agent offline until **Reset**, back after it | PASS |
+| Node installed with 0.1.5 (managed bridge; 0.1.5 itself stops at the console image, the known defect fixed in 0.1.9) upgraded to 0.1.17 with computers: `RIPARATA nodo regole del bridge`, `ACCEPT` to the app VM port 8091, bridge never down (carrier changes unchanged), install completed, acceptance passed | PASS |
+| `rollback --mode last` after that upgrade: return to 0.1.5 declared unavailable, with the reason | PASS |
+
+Agent screenshots: `docs/evidence/live-pve-lab-20261129/agent-screenshot-ubu-1.png` (operator and agent text in one
+session) and `agent-desktop-click-ubu-1.png` (menu opened by an accessibility click).
+
+Still **PENDING** on a real node: a Windows template and its guest agent (needs a licence), Android and macOS templates.

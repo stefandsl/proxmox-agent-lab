@@ -1,0 +1,11 @@
+      9100 pal-app              running    8192              64.00 9229      
+      9190 pal-diag             running    1024               8.00 22410     
+      9302 handmade-in-range    stopped    256                0.00 0         
+Rilascio 0.1.15 già presente e verificato: /opt/proxmox-agent-lab/releases/0.1.15-01dac092f620
+Anteprima rollback: RIMUOVI LE VM USA E GETTA
+  - VM Proxmox (QEMU) 9190 'pal-diag' (diagnostic, stato running): nessun dato utente. Motivo: VM usa e getta
+  - file /var/lib/vz/snippets/pal-lab-9190-user.yaml (snippet cloud-init della VM 9190)
+Le risorse non elencate qui non vengono toccate.
+
+Questa era solo l'anteprima: nulla è stato modificato. Id anteprima: 65edb698318c
+Per eseguire proprio questo elenco aggiungere: --apply --preview-id 65edb698318c

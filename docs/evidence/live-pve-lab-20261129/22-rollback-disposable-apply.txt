@@ -1,0 +1,12 @@
+Rilascio 0.1.15 già presente e verificato: /opt/proxmox-agent-lab/releases/0.1.15-01dac092f620
+Anteprima rollback: RIMUOVI LE VM USA E GETTA
+  - VM Proxmox (QEMU) 9190 'pal-diag' (diagnostic, stato running): nessun dato utente. Motivo: VM usa e getta
+  - file /var/lib/vz/snippets/pal-lab-9190-user.yaml (snippet cloud-init della VM 9190)
+Le risorse non elencate qui non vengono toccate.
+
+Rollback eseguito: 2 oggetti rimossi o ripristinati.
+rc=0
+      VMID NAME                 STATUS     MEM(MiB)   BOOTDISK(GiB) PID       
+      9001 tpl-ubuntu-xfce      stopped    4096              20.00 0         
+      9100 pal-app              running    8192              64.00 9229      
+      9302 handmade-in-range    stopped    256                0.00 0         

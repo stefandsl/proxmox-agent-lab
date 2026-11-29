@@ -1,0 +1,37 @@
+/root/pal-bootstrap.sh: OK
+Scarico il rilascio 0.1.17 (commit 691496c3515a) dal repository pubblico ...
+Payload verificato (sha256 3c92c2bcc69b064a...).
+Piano di installazione  [id piano: 12fcbd06665a3689]
+  Nodo: pve-lab   (pve-manager/9.3.1/4cbab754a7da645d (running kernel: 7.0.14-30-pve))
+  Rilascio: 0.1.17+691496c3515a
+  Rete del lab: bridge vmbr1, 10.77.0.0/24   Storage dischi: local-lvm
+
+Computer su richiesta (controller sul nodo, porta 8790 su 10.77.0.1):
+  * Pool Proxmox: pal-lab (intervallo VMID 9300..9399)
+  * Utente Proxmox: pal-ctl-lab@pve   Token: lab (privsep)
+  * Ruoli Proxmox: PALComputer-lab, PALTemplate-lab, PALNode-lab
+  * ACL (utente e token): /pool/pal-lab -> PALComputer-lab
+  * ACL (utente e token): /storage/local-lvm -> PALComputer-lab
+  * ACL (utente e token): /sdn/zones/localnetwork/vmbr1 -> PALComputer-lab
+  * ACL (utente e token): /nodes/pve-lab -> PALNode-lab
+  * ACL (utente e token): /vms/9001 -> PALTemplate-lab
+  * ACL (utente e token): /vms/9002 -> PALTemplate-lab
+  * Utente di sistema: pal-ctl
+  * Unità systemd: pal-controller@lab.service (ascolto 10.77.0.1:8790)
+  * Regola firewall: accetta TCP da 10.77.0.10 verso 10.77.0.1:8790 su vmbr1, blocca il resto
+
+Risorse Proxmox (tipo: macchina virtuale QEMU):
+  [RIUSA  ] VM 9100   pal-app          VM applicazione                10.77.0.10  4 core, 8192 MB RAM, 64 GB disco  stato attuale: running
+
+Stima nuove risorse: 0 VM, 0 MB RAM, 0 GB disco, più circa 1 GB per l'immagine cloud.
+Dentro la VM applicazione: Docker, backend, dashboard, endpoint agenti e un desktop di prova (container, non VM).
+
+Avvisi:
+  ! W_COMPUTER_TEMPLATE_MISSING  Il template 9001 per il tipo di computer 'ubuntu' (Ubuntu 24.04 Xfce) non esiste o non è un template: questo tipo non sarà disponibile.
+      -> Preparare il template 9001 su Proxmox per abilitare questo tipo di computer.
+  ! W_COMPUTER_TEMPLATE_MISSING  Il template 9002 per il tipo di computer 'windows' (Windows 11) non esiste o non è un template: questo tipo non sarà disponibile.
+      -> Preparare il template 9002 su Proxmox per abilitare questo tipo di computer.
+
+Esito: il piano è eseguibile. Questo comando non ha modificato nulla.
+
+Per eseguire questo piano:  install --plan-id 12fcbd06665a3689

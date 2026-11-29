@@ -1,0 +1,59 @@
+Rilascio 0.1.14 già presente e verificato: /opt/proxmox-agent-lab/releases/0.1.14-0ffed8de1828
+Piano di installazione  [id piano: 5b21ea65aacfc92b]
+  Nodo: pve-lab   (pve-manager/9.3.1/4cbab754a7da645d (running kernel: 7.0.14-30-pve))
+  Rilascio: 0.1.14+0a15af3bb0f6
+  Rete del lab: bridge vmbr1, 10.77.0.0/24   Storage dischi: local-lvm
+
+Computer su richiesta (controller sul nodo, porta 8790 su 10.77.0.1):
+  * Pool Proxmox: pal-lab (intervallo VMID 9300..9399)
+  * Utente Proxmox: pal-ctl-lab@pve   Token: lab (privsep)
+  * Ruoli Proxmox: PALComputer-lab, PALTemplate-lab, PALNode-lab
+  * ACL (utente e token): /pool/pal-lab -> PALComputer-lab
+  * ACL (utente e token): /storage/local-lvm -> PALComputer-lab
+  * ACL (utente e token): /sdn/zones/localnetwork/vmbr1 -> PALComputer-lab
+  * ACL (utente e token): /nodes/pve-lab -> PALNode-lab
+  * ACL (utente e token): /vms/9001 -> PALTemplate-lab
+  * ACL (utente e token): /vms/9002 -> PALTemplate-lab
+  * Utente di sistema: pal-ctl
+  * Unità systemd: pal-controller@lab.service (ascolto 10.77.0.1:8790)
+  * Regola firewall: accetta TCP da 10.77.0.10 verso 10.77.0.1:8790 su vmbr1, blocca il resto
+
+Risorse Proxmox (tipo: macchina virtuale QEMU):
+  [RIUSA  ] VM 9100   pal-app          VM applicazione                10.77.0.10  4 core, 8192 MB RAM, 64 GB disco  stato attuale: running
+  [CREA   ] VM 9190   pal-diag         VM diagnostica (usa e getta)   10.77.0.90  1 core, 1024 MB RAM, 8 GB disco
+
+Stima nuove risorse: 1 VM, 1024 MB RAM, 8 GB disco, più circa 1 GB per l'immagine cloud.
+Dentro la VM applicazione: Docker, backend, dashboard, endpoint agenti e un desktop di prova (container, non VM).
+
+Avvisi:
+  ! W_COMPUTER_TEMPLATE_MISSING  Il template 9002 per il tipo di computer 'windows' (Windows 11) non esiste o non è un template: questo tipo non sarà disponibile.
+      -> Preparare il template 9002 su Proxmox per abilitare questo tipo di computer.
+
+Esito: il piano è eseguibile. Questo comando non ha modificato nulla.
+
+Esecuzione del piano 5b21ea65aacfc92b ...
+  [RIPARATA] nodo regole del bridge vmbr1: regole nuove applicate al bridge attivo
+  [RIUSATA] chiave SSH installer
+  [RIUSATA] immagine debian-13-genericcloud-amd64-20261116-2664.qcow2: digest verificato
+  [RIUSATA] sorgente Screenbox 4ed01c4cda3e: contenuto verificato
+  [RIUSATA] VM 9100 pal-app
+  [CREATA] VM 9190 pal-diag: VM diagnostica usa e getta
+  [CREATA] pool PVE pal-lab
+  [CREATA] ruolo PVE PALComputer-lab
+  [CREATA] ruolo PVE PALTemplate-lab
+  [CREATA] ruolo PVE PALNode-lab
+  [CREATA] utente PVE pal-ctl-lab@pve
+  [CREATA] utente sistema pal-ctl
+  [CREATA] token PVE pal-ctl-lab@pve!lab
+  [CREATA] ACL PVE 12 voci
+  [CREATA] segreto controller
+  [CREATA] certificato controller
+  [CREATA] codice controller 0.1.14+0a15af3bb0f6
+  [CREATA] configurazione controller
+  [CREATA] firewall helper controller
+  [CREATA] unità systemd pal-controller@.service
+  [CREATA] servizio pal-controller@lab.service
+
+ERRORE (servizi non pronti): Controller computer su richiesta non pronto dopo 30 secondi (https://10.77.0.1:8790/v1/health). Ultimo esito: HTTP 0 [Errno 111] Connection refused
+  -> Controllare il servizio sul nodo: systemctl status pal-controller@lab.service
+Codice di uscita: 7

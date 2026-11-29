@@ -1,0 +1,47 @@
+Rilascio 0.1.5 già presente e verificato: /opt/proxmox-agent-lab/releases/0.1.5-00e36af23cc3
+Piano di installazione  [id piano: 7c81ed1ebbd652be]
+  Nodo: pve-lab   (pve-manager/9.3.1/4cbab754a7da645d (running kernel: 7.0.14-30-pve))
+  Rilascio: 0.1.5+9f58a57dfa1b
+  Rete del lab: bridge vmbr1, 10.77.0.0/24   Storage dischi: local-lvm
+
+Modifiche al nodo (richieste dall'inventario, annullabili con rollback --mode purge):
+  * CREA il bridge isolato vmbr1 (10.77.0.1/24, nessuna porta fisica) con uscita NAT verso vmbr0. Aggiunge un blocco marcato a /etc/network/interfaces e attiva solo il nuovo bridge.
+  * ABILITA il contenuto 'snippets' sullo storage local (oggi: iso,backup,import,vztmpl).
+
+Risorse Proxmox (tipo: macchina virtuale QEMU):
+  [CREA   ] VM 9100   pal-app          VM applicazione                10.77.0.10  4 core, 8192 MB RAM, 64 GB disco
+
+Stima nuove risorse: 1 VM, 8192 MB RAM, 64 GB disco, più circa 1 GB per l'immagine cloud.
+Dentro la VM applicazione: Docker, backend, dashboard, endpoint agenti e un desktop di prova (container, non VM).
+
+Esito: il piano è eseguibile. Questo comando non ha modificato nulla.
+
+Esecuzione del piano 7c81ed1ebbd652be ...
+  [CREATA] nodo bridge isolato vmbr1: NAT verso vmbr0, nessuna interfaccia esistente modificata
+  [CREATA] nodo snippet sullo storage local: contenuto precedente registrato
+  [CREATA] chiave SSH installer
+  [CREATA] immagine debian-13-genericcloud-amd64-20261116-2664.qcow2: scaricata e verificata (sha512)
+  [CREATA] sorgente Screenbox 4ed01c4cda3e: scaricato e verificato
+  [CREATA] VM 9100 pal-app: VM applicazione
+
+ERRORE (provisioning fallito): La configurazione della VM applicazione è fallita (codice 1).
+eenbox-mcp:4ed01c4cda3e-p795ffd60 Building 
+Dockerfile:6
+
+--------------------
+
+   4 |     WORKDIR /app
+
+   5 |     COPY requirements.lock ./
+
+   6 | >>> RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements.lock
+
+   7 |     COPY palgw/ palgw/
+
+   8 |     # noVNC 1.7.0 (MPL-2.0) for the screen of Proxmox VM computers. Pinned by commit and SHA-256 of the archive.
+
+--------------------
+
+target gateway: failed to solve: process "/bin/sh -c pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements.lock" did not complete successfully: exit code: 1
+  -> Log completo: /var/lib/proxmox-agent-lab/lab/logs/guest-setup-bf0f8c741b41.log. Dopo la correzione rieseguire lo stesso comando install.
+Codice di uscita: 6
