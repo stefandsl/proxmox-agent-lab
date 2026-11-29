@@ -118,8 +118,8 @@ The test report uses these words and no others:
 |---|---|---|
 | PASS (fixture) | real project code against the simulated node or the fake backend | installer engine, guided mode, lab console |
 | PASS (real services) | run against a real outside service | download path against the GitHub API, with and without a token; the CI runs |
-| PASS (live PVE) | run on a real Proxmox node | install, acceptance, dashboard, reboot, upgrade (nested Proxmox VE 9.3) |
-| PENDING | written, never executed | computers on demand and guest agents on a real node |
+| PASS (live PVE) | run on a real Proxmox node | install, acceptance, dashboard, reboot, upgrades, computers on demand, guest agent, API keys (nested Proxmox VE 9.3) |
+| PENDING | written, never executed | Windows, Android and macOS templates on a real node |
 
 An outside judge from another vendor reviewed four releases. It found defects each time.
 The records are in `docs/GAUNTLET-ROUND-1.md` to [docs/GAUNTLET-ROUND-4.md](docs/GAUNTLET-ROUND-4.md).
