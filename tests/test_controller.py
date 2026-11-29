@@ -62,7 +62,7 @@ class ControllerHarness:
         # Two valid templates + one non-template VM for catalog availability tests.
         self.state.add_vm(
             9001, "tmpl-win11", template=1, cores=4, memory_mb=8192, disk_gb=80,
-            net0="virtio=AA:BB:CC:DD:EE:01,bridge=vmbr0",
+            net0="virtio=AA:BB:CC:DD:EE:01,bridge=vmbr1",
         )
         self.state.add_vm(
             9002, "tmpl-linux", template=1, cores=2, memory_mb=4096, disk_gb=40,
@@ -333,9 +333,25 @@ class ControllerTests(unittest.TestCase):
         self.assertFalse(by_id["macos"]["available"])
         self.assertIn("9099", by_id["macos"]["reason"])
 
+    def test_template_on_another_bridge_is_unavailable_with_the_reason(self):
+        # Real Proxmox refuses the clone (SDN.Use on vmbr0, HTTP 403): the type is shown unavailable instead.
+        with self.h.state.lock:
+            self.h.state.vms[9001]["config"]["net0"] = "virtio=AA:BB:CC:DD:EE:01,bridge=vmbr0"
+        status, data, _ = self.h.request("GET", "/v1/catalog")
+        self.assertEqual(status, 200)
+        windows = {t["id"]: t for t in data["types"]}["windows"]
+        self.assertFalse(windows["available"])
+        self.assertIn("net0 su 'vmbr0'", windows["reason"])
+        self.assertIn("bridge=vmbr1", windows["reason"])
+        status, data, _ = self.h.request("POST", "/v1/computers", {"id": "win-9", "type": "windows"})
+        job = self.h.wait_job(data["job"]) if status == 202 else data
+        self.assertNotEqual(job.get("state"), "done", job)
+        self.assertIn("bridge del lab", json.dumps(job, ensure_ascii=False))
+        self.assertEqual(self.h.state.cloned_vmids, [], "no clone attempted")
+
     # ---------------------------------------------------- create happy path
     def test_create_happy_path_sets_identity_pool_tags_and_bridge(self):
-        # Template 9001 starts with net0 on vmbr0; controller must rewrite it to vmbr1.
+        # Template 9001 is on the lab bridge; the clone's cards end on vmbr1.
         job = self.h.create_computer("win-1", "windows")
         self.assertEqual(job["state"], "done", job)
         self.assertEqual(job["stage"], len(job["stages"]))

@@ -64,7 +64,7 @@ class ChainStack(tg.Stack):
     def _start_controller(self):
         self.secret = "chain-secret-0123456789abcdef0123"
         self.pve = FakePveState(node="pve-lab-01", pool="pal-lab", token_id="pal-ctl-lab@pve!lab", token_secret="tok")
-        self.pve.add_vm(9001, "tmpl-win11", template=1, cores=4, memory_mb=8192, disk_gb=80, net0="virtio=AA:BB:CC:DD:EE:01,bridge=vmbr0")
+        self.pve.add_vm(9001, "tmpl-win11", template=1, cores=4, memory_mb=8192, disk_gb=80, net0="virtio=AA:BB:CC:DD:EE:01,bridge=vmbr1")
         self.pve_server = FakePveServer(self.pve).start()
         etc = os.path.join(self.dir, "ctl")
         os.makedirs(etc)

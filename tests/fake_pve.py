@@ -71,6 +71,9 @@ class FakePveState:
         self.fail_clone = None          # False/None or truthy/str exitstatus
         self.clone_polls = 1            # Number of "running" polls before "stopped"
         self.clone_extra_net = {}       # Extra netN entries injected into cloned VMs
+        # Bridges the token may use (SDN.Use). Like real Proxmox, a clone is refused with HTTP 403 when the template
+        # has a card on another bridge (first real node: 403 on vmbr0).
+        self.usable_bridges = {"vmbr1"}
         self.sticky_net_keys = set()    # netN keys whose updates are silently ignored
         self.on_stop = None             # Optional callback(state, vmid) called during stop
         self.on_before_config = None    # Optional callback(state, vmid) called on GET config
@@ -93,7 +96,7 @@ class FakePveState:
         memory_mb=2048,
         disk_gb=40,
         description="",
-        net0="virtio=AA:BB:CC:DD:EE:01,bridge=vmbr0",
+        net0="virtio=AA:BB:CC:DD:EE:01,bridge=vmbr1",
         extra_config=None,
     ):
         """Insert a VM, template, or container into the fake state."""
@@ -392,6 +395,11 @@ def _make_pve_handler(state):
                         return
                     if newid in state.vms:
                         self._send_json(500, {"message": "VM %d already exists" % newid})
+                        return
+                    blocked = sorted({b for k, v in tmpl["config"].items() if re.match(r"^net\d+$", k)
+                                      for b in re.findall(r"bridge=([^,]+)", str(v)) if b not in state.usable_bridges})
+                    if blocked:
+                        self._send_json(403, {"message": "Permission check failed (/sdn/zones/localnetwork/%s, SDN.Use)" % blocked[0]})
                         return
                     if state.fail_clone:
                         reason = state.fail_clone if isinstance(state.fail_clone, str) else "ERROR: clone failed"

@@ -193,6 +193,21 @@
     </form>
   </dialog>
 
+  <!-- Short questions and error notices in the dashboard's own style (the browser's confirm and alert popups looked
+       foreign and some embedded browsers dismiss them on their own). -->
+  <dialog id="dlg-ask" aria-labelledby="ask-title">
+    <form method="dialog" id="ask-form">
+      <div class="dialog-body">
+        <h2 id="ask-title"></h2>
+        <p id="ask-text"></p>
+      </div>
+      <div class="dialog-foot">
+        <button type="button" id="ask-cancel">Annulla</button>
+        <button type="submit" id="ask-ok"></button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="dlg-password" aria-labelledby="password-title">
     <form method="dialog" id="password-form" novalidate>
       <div class="dialog-body">

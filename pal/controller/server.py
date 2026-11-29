@@ -635,6 +635,17 @@ class Controller:
             return False, "Template %d non presente sul nodo '%s'." % (tmpl_id, self.node)
         if res.get("type", "qemu") != "qemu" or not int(res.get("template", 0) or 0):
             return False, "Il VMID %d esiste ma non è un template QEMU." % tmpl_id
+        # Proxmox checks the bridges of the template at clone time (SDN.Use). The token may use only the lab bridge, on
+        # purpose, so a template on any other bridge cannot be cloned (first real node: HTTP 403 on vmbr0).
+        try:
+            cfg = self.pve.get_vm_config(self.node, tmpl_id)
+        except Exception as err:  # noqa: BLE001 - shown to the operator as the reason
+            return False, "Configurazione del template %d non leggibile: %s" % (tmpl_id, err)
+        wrong = sorted("%s su '%s'" % (k, _net_bridge(v)) for k, v in cfg.items()
+                       if NET_KEY_RE.match(k) and _net_bridge(v) != self.bridge)
+        if wrong:
+            return False, ("Scheda di rete del template %d non sul bridge del lab (%s). Spostarla su '%s' "
+                           "(qm set %d --net0 virtio,bridge=%s), poi riprovare." % (tmpl_id, ", ".join(wrong), self.bridge, tmpl_id, self.bridge))
         return True, ""
 
     def catalog(self):

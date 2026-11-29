@@ -37,10 +37,11 @@ async function connect() {
     status(event.detail.clean ? "Disconnesso." : "Connessione persa. La VM potrebbe essere spenta.", true);
   });
   rfb.addEventListener("securityfailure", () => status("Accesso allo schermo rifiutato. Riprovare.", true));
-  rfb.addEventListener("desktopname", (event) => { document.title = event.detail.name + " - Lab agenti"; });
+  // The tab keeps the computer's own name: the console's desktop name is "QEMU (pal-lab-<id>)" on Proxmox.
 }
 
 $("view-title").textContent = "Computer " + computerId;
+document.title = "Computer " + computerId + " - Lab agenti";
 $("view-cad").addEventListener("click", () => { if (rfb) rfb.sendCtrlAltDel(); });
 $("view-reconnect").addEventListener("click", () => { connect().catch((err) => status(err.message, true)); });
 connect().catch((err) => status(err.message, true));

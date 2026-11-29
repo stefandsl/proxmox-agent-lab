@@ -226,7 +226,7 @@
 
     const vms = $("vms");
     const vmRows = o.vms.concat(items.filter(function (c) { return c.vmid; }).map(function (c) {
-      return { vmid: c.vmid, name: c.name || c.id, resource_type_label: "VM Proxmox (QEMU)", role: "computer", type_label: c.type_label, ip: "" };
+      return { vmid: c.vmid, name: c.name || c.id, resource_type_label: "VM Proxmox (QEMU)", role: "computer", type_label: c.type_label, ip: c.ip || "" };
     }));
     vms.replaceChildren.apply(vms, vmRows.length ? vmRows.map(function (vm) {
       return el("tr", {}, [
@@ -289,8 +289,8 @@
   }
 
   async function revokeKey(k) {
-    if (!window.confirm("Revocare la chiave \"" + k.label + "\"? Smette subito di funzionare. I suoi computer restano e si gestiscono dalla dashboard.")) return;
-    try { await api("POST", "/lab/api/fleet-keys/" + k.id + "/revoke", {}); } catch (err) { window.alert(err.message); }
+    if (!await ask("Revocare la chiave “" + k.label + "”?", "Smette subito di funzionare. I suoi computer restano e si gestiscono dalla dashboard.", "Revoca", true)) return;
+    try { await api("POST", "/lab/api/fleet-keys/" + k.id + "/revoke", {}); } catch (err) { await notify("Revoca non riuscita", err.message); }
     await refreshKeys();
   }
 
@@ -307,6 +307,35 @@
     }
   }
 
+  // ------------------------------------------------------- ask and notify
+  // One small dialog for yes/no questions and error notices. Resolves true only when the operator confirms.
+  function ask(title, text, okLabel, danger) {
+    return new Promise(function (resolve) {
+      const dlg = $("dlg-ask");
+      $("ask-title").textContent = title;
+      $("ask-text").textContent = text;
+      $("ask-ok").textContent = okLabel;
+      $("ask-ok").className = danger ? "danger solid" : "primary";
+      $("ask-cancel").hidden = okLabel === "OK";
+      function done(value) {
+        $("ask-form").removeEventListener("submit", onOk);
+        $("ask-cancel").removeEventListener("click", onCancel);
+        dlg.removeEventListener("cancel", onCancel);
+        if (dlg.open) dlg.close();
+        resolve(value);
+      }
+      function onOk(event) { event.preventDefault(); done(true); }
+      function onCancel(event) { if (event) event.preventDefault(); done(false); }
+      $("ask-form").addEventListener("submit", onOk);
+      $("ask-cancel").addEventListener("click", onCancel);
+      dlg.addEventListener("cancel", onCancel);
+      dlg.showModal();
+      (okLabel === "OK" ? $("ask-ok") : $("ask-cancel")).focus();
+    });
+  }
+
+  function notify(title, text) { return ask(title, text, "OK", false); }
+
   // --------------------------------------------------------------- actions
   async function simple(id, action, button) {
     const original = button.textContent;
@@ -315,7 +344,7 @@
     try {
       await api("POST", "/lab/api/desktops/" + id + "/" + action, {});
     } catch (err) {
-      window.alert(err.message);
+      await notify("Azione non riuscita", err.message);
     }
     button.disabled = false;
     button.textContent = original;
@@ -329,7 +358,7 @@
     try {
       await api("POST", "/lab/api/computers/" + id + "/" + action, {});
     } catch (err) {
-      window.alert(err.message);
+      await notify("Azione non riuscita", err.message);
     }
     button.disabled = false;
     button.textContent = original;
@@ -337,8 +366,8 @@
   }
 
   async function removeExport(name) {
-    if (!window.confirm("Eliminare definitivamente " + name + "?")) return;
-    try { await api("DELETE", "/lab/api/exports/" + encodeURIComponent(name)); } catch (err) { window.alert(err.message); }
+    if (!await ask("Eliminare " + name + "?", "Il file esportato viene cancellato definitivamente.", "Elimina", true)) return;
+    try { await api("DELETE", "/lab/api/exports/" + encodeURIComponent(name)); } catch (err) { await notify("Eliminazione non riuscita", err.message); }
     await refresh();
   }
 
@@ -523,7 +552,7 @@
     setTimeout(function () { button.textContent = "Copia la chiave"; }, 2500);
   });
   $("key-rotate").addEventListener("click", async function () {
-    if (!window.confirm("Generare una nuova chiave? La chiave attuale smette subito di funzionare.")) return;
+    if (!await ask("Generare una nuova chiave?", "La chiave attuale smette subito di funzionare.", "Genera", true)) return;
     const mine = opening.key;
     try {
       const base = state.keyTarget.kind === "computer" ? "/lab/api/computers/" : "/lab/api/desktops/";

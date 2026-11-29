@@ -142,7 +142,7 @@ class ComputerService:
                 "type_label": kind.get("label") or vm.get("type") or row.get("type", ""),
                 "os": kind.get("os", ""), "os_label": OS_LABEL.get(kind.get("os", ""), kind.get("os", "")),
                 "vmid": vm.get("vmid"), "name": vm.get("name", ""), "state": vm.get("status") or "assente",
-                "cores": vm.get("cores"), "memory_mb": vm.get("memory_mb"), "disk_gb": vm.get("disk_gb"),
+                "ip": vm.get("ip", ""), "cores": vm.get("cores"), "memory_mb": vm.get("memory_mb"), "disk_gb": vm.get("disk_gb"),
                 "template_vmid": kind.get("template_vmid"), "has_agent_key": bool(row.get("key_hash")),
                 "known": bool(row), "created_at": vm.get("created") or row.get("created"),
                 "app_tools": self.hub.online(computer_id), "guest": self.hub.info.get(computer_id, {}),

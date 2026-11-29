@@ -217,6 +217,10 @@ def run(args, lab):
 
 
 def main(argv=None):
+    # UTF-8 output everywhere: on Windows a pipe defaulted to the ANSI code page and garbled "capacità".
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     args = parse(sys.argv[1:] if argv is None else argv)
     key = key_from(args)
     if not args.url or not key:

@@ -64,7 +64,7 @@ def _base_inventory(extra=""):
 
 def _add_template(state, vmid, name="win11-tmpl"):
     state["vms"][str(vmid)] = {
-        "config": {"name": name, "net0": "e1000=AA:BB:CC:00:11:22,bridge=vmbr0", "memory": "8192"},
+        "config": {"name": name, "net0": "e1000=AA:BB:CC:00:11:22,bridge=vmbr1", "memory": "8192"},
         "status": "stopped", "type": "qemu", "template": 1,
     }
 
@@ -326,6 +326,18 @@ class PlanComputers(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("W_COMPUTER_TEMPLATE_MISSING", text)
         self.assertIn("9001", text)
+
+    def test_template_on_another_bridge_warns_with_the_command(self):
+        lab = ComputersLab()
+        self.addCleanup(lab.close)
+        code, text = lab.run("plan")
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("W_COMPUTER_TEMPLATE_BRIDGE", text)
+        lab.edit(lambda s: s["vms"]["9001"]["config"].update(net0="e1000=AA:BB:CC:00:11:22,bridge=vmbr0"))
+        code, text = lab.run("plan")
+        self.assertEqual(code, 0, text)
+        self.assertIn("W_COMPUTER_TEMPLATE_BRIDGE", text)
+        self.assertIn("qm set 9001 --net0 virtio,bridge=vmbr1", text)
 
     def test_non_template_vm_at_template_vmid_warns(self):
         lab = ComputersLab(with_template=False)

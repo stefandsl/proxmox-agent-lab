@@ -3,6 +3,7 @@
 import hashlib
 import ipaddress
 import json
+import re
 
 from . import computers
 from . import inventory as inv_mod
@@ -68,6 +69,15 @@ def collect_facts(pve, inv, is_root):
                 "cicustom": cfg.get("cicustom", ""), "net0": cfg.get("net0", ""),
             }
     if inv.get("computers"):
+        # Bridges of each template's network cards: Proxmox refuses to clone a template that has a card on a bridge the
+        # controller's token may not use (only the lab bridge, on purpose).
+        facts["template_bridges"] = {}
+        for ctype in inv["computers"]["types"]:
+            tid = ctype["template_vmid"]
+            if tid in guests and guests[tid]["template"]:
+                cfg = pve.vm_config(node, tid) or {}
+                facts["template_bridges"][tid] = sorted({m for k, v in cfg.items() if re.match(r"^net\d+$", k)
+                                                         for m in re.findall(r"bridge=([^,]+)", str(v))})
         res = pve.r.run(["pveum", "role", "list", "--output-format", "json"])
         if res.rc == 127:
             raise Unsupported("Comando pveum non trovato sul nodo: necessario per i computer su richiesta.")
@@ -240,6 +250,15 @@ def evaluate(inv, facts, manifest):
                     "Il template %d per il tipo di computer '%s' (%s) non esiste o non è un template: questo tipo non sarà disponibile."
                     % (ctype["template_vmid"], ctype["id"], ctype["label"]),
                     "Preparare il template %d su Proxmox per abilitare questo tipo di computer." % ctype["template_vmid"],
+                ))
+            wrong = [b for b in facts.get("template_bridges", {}).get(ctype["template_vmid"], []) if b != inv["network"]["bridge"]]
+            if wrong:
+                out.append(_finding(
+                    "warn", "W_COMPUTER_TEMPLATE_BRIDGE",
+                    "Il template %d per il tipo '%s' ha una scheda di rete sul bridge %s, non sul bridge del lab %s: Proxmox "
+                    "non lo lascia clonare al controller e questo tipo non sarà disponibile."
+                    % (ctype["template_vmid"], ctype["id"], ", ".join(wrong), inv["network"]["bridge"]),
+                    "qm set %d --net0 virtio,bridge=%s" % (ctype["template_vmid"], inv["network"]["bridge"]),
                 ))
         for vmid in sorted(facts["guests"]):
             if lo <= vmid <= hi:
