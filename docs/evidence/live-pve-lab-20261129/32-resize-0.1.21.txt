@@ -1,0 +1,58 @@
+Live resize on the real node, release 0.1.21. Every request went through the console's own API as the operator
+(a short-lived internal session inside the console container); the guest lines are read inside the VM with the
+QEMU guest agent, from the node. The computer ubu-4 was made for this check and removed at the end.
+
+2026-11-29T23:37:33Z  pve-manager/9.3.1
+{"gateway": "ok", "release": "0.1.21+d0af96b5e0a9"}
+== create ubu-4 from the rebuilt template
+job done 
+  ubu-3 running cores=2 ram=4096 disk=20 agent=True
+  ubu-4 stopped cores=2 ram=4096 disk=20 agent=False
+  quota cores {'used': 4, 'max': 6} ram {'used': 8192, 'max': 12288} disk {'used': 40, 'max': 100} max/computer 6
+vmid 9301
+cores: 6
+hotplug: network,disk,usb,cpu,memory
+memory: 4096
+numa: 1
+scsi0: local-lvm:vm-9301-disk-0,size=20G
+vcpus: 2
+   guest: nproc=2 MemTotal: 4062204 kB root=19G uptime=40s
+== grow while it runs: 2->4 CPU, 4->6 GB, 20->24 GB
+resize ubu-4 {'cores': 4, 'memory_mb': 6144, 'disk_gb': 24} -> 200 {"applied": {"disk_gb": "live", "cores": "live", "memory_mb": "live"}, "guest": {"cores": "done", "disk_gb": "done"}, "restart_needed": false, "running": true}
+  ubu-3 running cores=2 ram=4096 disk=20 agent=True
+  ubu-4 running cores=2 ram=4096 disk=20 agent=True
+  quota cores {'used': 4, 'max': 6} ram {'used': 8192, 'max': 12288} disk {'used': 40, 'max': 100} max/computer 6
+   guest: nproc=4 MemTotal: 6159356 kB root=23G uptime=50s
+== shrink while it runs: 4->1 CPU, 6->2 GB
+resize ubu-4 {'cores': 1, 'memory_mb': 2048} -> 200 {"applied": {"cores": "live", "memory_mb": "restart"}, "guest": {}, "restart_needed": true, "running": true}
+  ubu-3 running cores=2 ram=4096 disk=20 agent=True
+  ubu-4 running cores=1 ram=4096 disk=24 agent=True
+  quota cores {'used': 3, 'max': 6} ram {'used': 8192, 'max': 12288} disk {'used': 44, 'max': 100} max/computer 6
+   guest: nproc=1 MemTotal: 4062204 kB root=23G uptime=92s
+== refusals
+resize ubu-4 {'disk_gb': 10} -> 400 {"error": "Il disco si può solo allargare (ora 24 GB): ridurlo cancellerebbe dati."}
+resize ubu-4 {'cores': 64} -> 400 {"error": "Troppi core: il massimo per un computer su questo nodo è 6."}
+resize ubu-4 {'memory_mb': 3000} -> 400 {"error": "La RAM si indica in GB interi (multipli di 1024 MB)."}
+cores: 6
+memory: 2048
+scsi0: local-lvm:vm-9301-disk-0,size=24G
+vcpus: 1
+new memory: 2048
+== Spegni, then Accendi: the waiting memory change comes into effect
+stop 200
+start 200
+   guest: nproc=1 MemTotal: 1965004 kB root=23G
+   nothing waiting for a restart
+   lockers running in the desktop session: 0
+== small live reduction: 2 -> 1 GB
+resize ubu-4 {'memory_mb': 1024} -> 200 {"applied": {"memory_mb": "restart"}, "guest": {}, "restart_needed": true, "running": true}
+   guest: MemTotal: 1965004 kB
+== remove the test computer
+destroy 202 done
+  ubu-3 running cores=2 ram=4096 disk=20 agent=True
+  quota cores {'used': 2, 'max': 6} ram {'used': 4096, 'max': 12288} disk {'used': 20, 'max': 100} max/computer 6
+ubu-3: CPU rule installed
+      VMID NAME                 STATUS     MEM(MiB)   BOOTDISK(GiB) PID       
+      9001 tpl-ubuntu-xfce      stopped    4096              20.00 0         
+      9100 pal-app              running    8192              64.00 9229      
+      9300 pal-lab-ubu-3        running    4096              20.00 32621     

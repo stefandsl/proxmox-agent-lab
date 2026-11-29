@@ -23,16 +23,16 @@
 - 新しい VM からのインターネット接続(パッケージとイメージの取得用)。
 
 <!-- BEGIN GENERATED COMMANDS -->
-リリース **0.1.20**、コミット `032317de3a7724bf851b3a222c124d99b5331792`
+リリース **0.1.21**、コミット `d0af96b5e0a9d71acfde044d084ce8f38a31145a`
 
-`bootstrap.sh` の SHA-256: `adf03f4ac6db4bdc02c264070e5da4e26ccc65316dea49a6275249f374603247`
+`bootstrap.sh` の SHA-256: `0affcee8e431fe3cab0283f190024143f40fb21ca66b449856e6622f24cb693f`
 
 このコマンドをノードの root シェルに貼り付けます。公開リポジトリからランチャーを取得し(トークン不要)、
 ダイジェストを検証してから、対話形式の質問を開始します。プランを承認するまで、何も作成されません。
 
 ```bash
-curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 $([ -s /root/.config/pal/github.curlrc ] && echo --config /root/.config/pal/github.curlrc) --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=032317de3a7724bf851b3a222c124d99b5331792' && echo 'adf03f4ac6db4bdc02c264070e5da4e26ccc65316dea49a6275249f374603247  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
-  && /bin/bash -p /root/pal-bootstrap.sh --ref 032317de3a7724bf851b3a222c124d99b5331792
+curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 $([ -s /root/.config/pal/github.curlrc ] && echo --config /root/.config/pal/github.curlrc) --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=d0af96b5e0a9d71acfde044d084ce8f38a31145a' && echo '0affcee8e431fe3cab0283f190024143f40fb21ca66b449856e6622f24cb693f  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
+  && /bin/bash -p /root/pal-bootstrap.sh --ref d0af96b5e0a9d71acfde044d084ce8f38a31145a
 ```
 <!-- END GENERATED COMMANDS -->
 

@@ -51,10 +51,11 @@ Statuses used, and nothing else:
 | Agent-desktop in a real Ubuntu VM, SMBIOS in clones, guest port through the firewall | PASS (live PVE) | section 14 |
 | Agent-desktop in a real Windows VM | **PENDING** | needs a licensed Windows template |
 
-Release: version 0.1.20, commit `032317de3a7724bf851b3a222c124d99b5331792`.
-Launcher SHA-256 `adf03f4ac6db4bdc02c264070e5da4e26ccc65316dea49a6275249f374603247`.
-Payload SHA-256 `a83a3adfedfca01f371f37b03c71f9e43e22b0f1bf3e05fc7609dede0cf42cb0`. Source: `releases/0.1.20/RELEASE.json`.
-0.1.18 adds the Workspace page and the agent chat (section 15); 0.1.19 restyles the console; 0.1.20 loads noVNC in the workspace only for a VM screen.
+Release: version 0.1.21, commit `d0af96b5e0a9d71acfde044d084ce8f38a31145a`.
+Launcher SHA-256 `0affcee8e431fe3cab0283f190024143f40fb21ca66b449856e6622f24cb693f`.
+Payload SHA-256 `415a9bc83441a79a11bfc73dca3880097f9962b4a58d0ec7e08a5ec64ad26454`. Source: `releases/0.1.21/RELEASE.json`.
+0.1.18 adds the Workspace page and the agent chat (section 15); 0.1.19 restyles the console; 0.1.20 loads noVNC in the workspace only for a VM screen;
+0.1.21 adds the resize of a computer (section 16).
 **0.1.11 and 0.1.12 cannot install on a real node; 0.1.5 to 0.1.14 cannot run computers on demand on a real node**
 (section 14, findings 2 and 8): do not use them. Upgrade with the same `install` command.
 0.1.11 is the first release whose stack passed the acceptance test and a browser run on real Docker (section 13):
@@ -83,7 +84,7 @@ TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 
 ## 1. Private installation path - PASS (real services: GitHub API)
 
-Evidence: `docs/evidence/distribution-0.1.20.txt`. The GitHub side is real: public repository, real token and no token, real HTTP
+Evidence: `docs/evidence/distribution-0.1.21.txt`. The GitHub side is real: public repository, real token and no token, real HTTP
 answers. The node is simulated. "Nothing executed" means two things were checked: no banner of the release program in
 the output, and the release folder was never created.
 
@@ -444,3 +445,49 @@ for app screens (theme Console): every colour and face is a token, hairline pane
 on a page, state as a word in a chip, figures as label and value pairs, no tracked capitals. The skill was read only:
 it was not installed and its scripts (the `sloplint` linter too) were not run, because the pre-install scan rated the
 package CRITICAL. Checked by hand on the dev stack in light and dark at 1440, 1024 and 375 px.
+
+## 16. Resize of a computer (since 0.1.21) - PASS (fixture) and PASS (live PVE)
+
+**Ridimensiona** (card of the computer in the dashboard, bar of the Workspace) changes CPU, RAM and disk. The node
+controller does it (`pal/controller/server.py`, `resize`); the console passes the request and lets a Linux guest take a
+live change into use (`guest/gateway/palgw/computers.py`).
+
+How it works, as measured on the node (Proxmox VE 9.3, Ubuntu 24.04 guest, kernel 6.8): a Linux computer starts with
+the hotplug classes `cpu` and `memory`, NUMA, `cores` set to the most one computer may have and `vcpus` set to the
+CPUs in use. Proxmox then changes `vcpus` and the memory while the VM runs. `cores`, `hotplug` and `numa` only change
+at a start. When a change cannot go in live, Proxmox answers with an error and keeps it for the next start: the lab
+reports that as "after a power cycle", not as a failure. Windows, Android and macOS computers keep the hardware layout
+of their template; their CPU and RAM change at the next start.
+
+| Claim | Status | Evidence |
+|---|---|---|
+| A new Linux computer gets the live layout; other systems keep plain values; the list and the quota count the CPUs in use | PASS (fixture) | `tests.test_resize` |
+| Grow and shrink of CPU and RAM and grow of the disk take effect on a running Linux computer, which is never stopped | PASS (fixture) and PASS (live PVE) | `tests.test_resize`; `docs/evidence/live-pve-lab-20261129/32-resize-0.1.21.txt`: 2 to 4 CPUs, 4 to 6 GB, 20 to 24 GB at 50 s of uptime, read inside the guest (`nproc` 4, 6 GB, root 23G) |
+| A change Proxmox keeps for the next start is reported as such, and comes into effect after **Spegni** and **Accendi** | PASS (fixture) and PASS (live PVE) | same; live: 6 to 2 GB of RAM stopped at 4 GB, the answer said `restart`, and after the power cycle the guest had 2 GB and nothing was waiting |
+| A change of mind (the old value again) removes the waiting change | PASS (fixture) | `tests.test_resize` |
+| A Linux computer made by an older release is prepared by one power cycle, then changes live | PASS (fixture) | same |
+| Refused with no change on the node: a smaller disk, RAM not in whole GB, more cores than one computer may have, over the quota of the lab, more RAM than the node has free, a computer of another deployment, an unsigned request | PASS (fixture); three of them PASS (live PVE) | `tests.test_resize`; live evidence, "refusals" |
+| A storage that refuses the new disk is reported and CPU and RAM stay as they were | PASS (fixture) | same |
+| No resize while a create or a reset holds the quota | PASS (fixture) | same |
+| After a live change the console asks the Linux guest to switch on new CPUs and to grow partition and file system; without the guest agent or its `sudo` the answer says the step is left | PASS (fixture) and PASS (live PVE) | `tests.test_computers_console.Resize`; live: `"guest": {"cores": "done", "disk_gb": "done"}` |
+| Only a signed-in operator resizes; an agent key does not; the change is in the audit log | PASS (fixture) | `tests.test_computers_console.Resize` |
+| The dialog in both pages: limits from the quota, one line of result for each size | PASS (hand check, dev stack) | 1440 px, dark theme; the real-stack browser run checks that the script loads and that a container desktop has no such button |
+| The Linux template has no screen lock and switches on hot-added CPUs by a udev rule | PASS (live PVE) | template 9001 rebuilt with the two changes of `guest-tools/linux/install.sh`; live evidence: no locker in the session, CPUs in use at once |
+| Resize of a Windows, Android or macOS computer on a real node | **PENDING** | needs those templates |
+
+Limits. A live reduction of RAM depends on the guest: Linux gives back only memory blocks it can empty. 4 to 3 GB went
+in live in a probe; 6 to 2 GB and 2 to 1 GB waited for the power cycle. The list shows what runs now, so a waiting
+change is not visible there until the power cycle; the quota is checked against what runs now. A disk never shrinks.
+Right after a live change the list can show the old figures for about ten seconds (Proxmox refreshes its resource
+list on a timer).
+
+Findings of this round on the real node.
+
+1. The owner pasted an Anthropic API key as the *name* of a lab API key, in the dashboard, and the chat stayed "not
+   configured". A name is stored and shown in clear. Fix: a name that looks like a secret is refused with a pointer to
+   **Impostazioni agente** (`tests.test_fleet`); the chat panel now has an **Imposta la chiave** button where the task is written.
+2. The Ubuntu template locked its screen after some idle minutes (light-locker) and asked for the password of a user
+   that logs in by itself. Fix: the guest installer hides the lockers for the desktop user.
+3. Replacing a template (destroy and create the same VMID again) removes the controller's permission on it: Proxmox
+   deletes the ACL with the VM, and the catalog says "Template 9001 non trovato". Running `install` again puts the
+   ACL back (`E:` log 48 and 49 of the run). The guide says so.
