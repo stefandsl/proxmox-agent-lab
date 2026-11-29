@@ -26,7 +26,7 @@ Da usare quando Stefan indica il nodo dedicato e apre la prova. Ogni passo dice 
 ## C. Installazione
 
 - [ ] Launcher scaricato e verificato (comando unico, oppure comando "Piano"; "Credenziale" solo se serve). Il digest risulta `OK`.
-- [ ] (Consigliato) Prova su nodo simulato: `mkdir -p /root/prova-lab && /bin/bash -p /root/pal-bootstrap.sh --ref 8b93007ef58be41222b7ebf8153299375923cf9a --simulate /root/prova-lab`.
+- [ ] (Consigliato) Prova su nodo simulato: `mkdir -p /root/prova-lab && /bin/bash -p /root/pal-bootstrap.sh --ref d6facf6d66e1c8668de49a1ebaba6f4b730971aa --simulate /root/prova-lab`.
       Fa le stesse domande della modalità guidata e scrive solo dentro `/root/prova-lab`, compreso il download
       reale dell'immagine cloud (circa 400 MB): così conferma anche che i link fissati nel rilascio rispondono.
       Nota: è la prima volta che il launcher gira davvero come root su Linux. Se si ferma con codice 3 e nomina una
@@ -94,7 +94,7 @@ Queste parti sono scritte e provate solo su simulatore o backend finto. Vanno os
    - `rollback --mode last` in anteprima dopo l'aggiornamento: il ritorno a 0.1.5 è dichiarato non disponibile.
    - Dopo la cancellazione di `/etc/pal/guest-tls/key.pem` e un nuovo `install`: compare la nota sul certificato del
      canale ospite, il container `gateway` è stato ricreato (`docker ps`, colonna CREATED) e l'agente di un computer
-     creato prima torna attivo solo dopo **Reimposta**.
+     creato prima torna attivo solo dopo **Reset**.
 
 Se una di queste fallisce: `diagnose`, correzione nel repository, nuovo rilascio con commit e digest nuovi, nuova installazione.
 

@@ -716,7 +716,7 @@ class Rollback(Base):
         code, text = self.lab.install()
         self.assertEqual(code, 0, text)
         self.assertIn("canale ospite", text)
-        self.assertIn("vanno reimpostati", text)
+        self.assertIn("solo dopo un Reset", text)
 
     def test_no_release_rollback_to_a_console_without_controller_tls(self):
         # Review round 2, finding 4: rel-1 stands for 0.1.5, whose console cannot reach the HTTPS controller.

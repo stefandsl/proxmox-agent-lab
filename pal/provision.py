@@ -567,7 +567,7 @@ class Installer:
         if self._guest_tls_rotated:
             # The guest channel has a new certificate: computers made before still pin the old one.
             self._note("certificato", "canale ospite", "riparata",
-                       "certificato nuovo: i computer creati prima vanno reimpostati (Reimposta) per ricevere la nuova impronta")
+                       "certificato nuovo: i computer creati prima ricevono la nuova impronta solo dopo un Reset (pulsante nella dashboard)")
 
     def _clear_rotation_notice(self, vm):
         """The guest certificate notice was shown in this run's results: the whole install worked, drop it."""
