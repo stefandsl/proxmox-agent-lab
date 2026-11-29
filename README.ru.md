@@ -23,16 +23,16 @@
 - доступ в Интернет для новой виртуальной машины (пакеты и образы).
 
 <!-- BEGIN GENERATED COMMANDS -->
-Выпуск **0.1.18**, коммит `3c9f0ee9c9c7e8b7173cd690c3986953c8df375b`
+Выпуск **0.1.19**, коммит `3cd4912aaf7a407f24ba04be075e5047b33b3019`
 
-SHA-256 файла `bootstrap.sh`: `765b5fcead748b3470b6172983522dc032c13a6d4fe946b8e79f140c87f7f8c7`
+SHA-256 файла `bootstrap.sh`: `6e00a8417925034d571e0291bfd2e2d728347dd3d49766ba79e6c4eaba94f5e2`
 
 Вставьте команду в оболочку root на узле. Она скачивает загрузчик из этого открытого репозитория (без токена),
 проверяет его хеш и запускает пошаговые вопросы. До утверждения плана ничего не создаётся.
 
 ```bash
-curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 $([ -s /root/.config/pal/github.curlrc ] && echo --config /root/.config/pal/github.curlrc) --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=3c9f0ee9c9c7e8b7173cd690c3986953c8df375b' && echo '765b5fcead748b3470b6172983522dc032c13a6d4fe946b8e79f140c87f7f8c7  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
-  && /bin/bash -p /root/pal-bootstrap.sh --ref 3c9f0ee9c9c7e8b7173cd690c3986953c8df375b
+curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-redirs 0 $([ -s /root/.config/pal/github.curlrc ] && echo --config /root/.config/pal/github.curlrc) --header 'Accept: application/vnd.github.raw+json' --output /root/pal-bootstrap.sh 'https://api.github.com/repos/stefandsl/proxmox-agent-lab/contents/bootstrap.sh?ref=3cd4912aaf7a407f24ba04be075e5047b33b3019' && echo '6e00a8417925034d571e0291bfd2e2d728347dd3d49766ba79e6c4eaba94f5e2  /root/pal-bootstrap.sh' | sha256sum --check --strict - \
+  && /bin/bash -p /root/pal-bootstrap.sh --ref 3cd4912aaf7a407f24ba04be075e5047b33b3019
 ```
 <!-- END GENERATED COMMANDS -->
 

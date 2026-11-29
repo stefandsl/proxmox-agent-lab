@@ -51,15 +51,15 @@ Statuses used, and nothing else:
 | Agent-desktop in a real Ubuntu VM, SMBIOS in clones, guest port through the firewall | PASS (live PVE) | section 14 |
 | Agent-desktop in a real Windows VM | **PENDING** | needs a licensed Windows template |
 
-Release: version 0.1.18, commit `3c9f0ee9c9c7e8b7173cd690c3986953c8df375b`.
-Launcher SHA-256 `765b5fcead748b3470b6172983522dc032c13a6d4fe946b8e79f140c87f7f8c7`.
-Payload SHA-256 `36d6a7016e53173c079592f032c1d09c46fc83c0ffb07bce86b5a97d1b2eb60c`. Source: `releases/0.1.18/RELEASE.json`.
-0.1.18 adds the Workspace page and the agent chat (section 15).
+Release: version 0.1.19, commit `3cd4912aaf7a407f24ba04be075e5047b33b3019`.
+Launcher SHA-256 `6e00a8417925034d571e0291bfd2e2d728347dd3d49766ba79e6c4eaba94f5e2`.
+Payload SHA-256 `e2ec28e699619dd36674e6a3baeb7d1ef7b9fffa22a8a7d85c84ab6cfa8592f8`. Source: `releases/0.1.19/RELEASE.json`.
+0.1.18 adds the Workspace page and the agent chat (section 15); 0.1.19 restyles the console.
 **0.1.11 and 0.1.12 cannot install on a real node; 0.1.5 to 0.1.14 cannot run computers on demand on a real node**
 (section 14, findings 2 and 8): do not use them. Upgrade with the same `install` command.
 0.1.11 is the first release whose stack passed the acceptance test and a browser run on real Docker (section 13):
 upstream patches 0002 to 0004, the DNS exception, the backend alias, the console's shell envelope, retried job polls.
-0.1.5 to 0.1.17 are superseded: do not install them. Without `[computers]` in the inventory an install behaves like
+0.1.5 to 0.1.18 are superseded: do not install them. Without `[computers]` in the inventory an install behaves like
 0.1.4 (commit `b1111c49`), apart from the console's picker and the two-hop tunnel.
 Releases 0.1.0 (commit `f414462b`), 0.1.1 (commit `a7ec676e`) and 0.1.2 (commit `fce162f5`) are superseded: the outside
 review found blockers in each. Do not install them.
@@ -83,7 +83,7 @@ TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 
 ## 1. Private installation path - PASS (real services: GitHub API)
 
-Evidence: `docs/evidence/distribution-0.1.18.txt`. The GitHub side is real: public repository, real token and no token, real HTTP
+Evidence: `docs/evidence/distribution-0.1.19.txt`. The GitHub side is real: public repository, real token and no token, real HTTP
 answers. The node is simulated. "Nothing executed" means two things were checked: no banner of the release program in
 the output, and the release folder was never created.
 

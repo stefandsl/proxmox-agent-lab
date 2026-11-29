@@ -15,3 +15,7 @@ Workspace and agent chat on the real node, release 0.1.18 (commit 3c9f0ee9c9c7),
    removed afterwards (configured: false).
 
 Not done: a run with a real model. It needs the owner's Anthropic API key.
+
+Release 0.1.19 (commit 3cd4912aaf7a), same day: upgrade with the published commands, INSTALLAZIONE COMPLETATA,
+/lab/healthz {"gateway": "ok", "release": "0.1.19+3cd4912aaf7a"}. Dashboard and workspace with the restyled
+console, no browser console errors: dashboard-0.1.19.jpg, workspace-ubu-3.jpg (replaces the 0.1.18 picture).
