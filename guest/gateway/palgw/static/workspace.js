@@ -1,6 +1,6 @@
 // Workspace: the list of computers, the live screen of one of them and the chat with the agent that drives it.
-// noVNC 1.7.0 is served by the console itself.
-import RFB from "/lab/static/novnc/core/rfb.js";
+// noVNC 1.7.0 is served by the console itself. It is loaded only for the screen of a VM: on a page opened over
+// plain HTTP it writes an error to the browser console, and a container desktop does not use it (first CI run).
 
 const $ = (id) => document.getElementById(id);
 const state = {
@@ -145,6 +145,13 @@ async function showScreen() {
     grant = await api("POST", "/lab/api/computers/" + encodeURIComponent(machine.id) + "/vnc", {});
   } catch (err) {
     screenStatus(err.message || "Schermo non disponibile.", true);
+    return;
+  }
+  let RFB;
+  try {
+    RFB = (await import("/lab/static/novnc/core/rfb.js")).default;
+  } catch (err) {
+    screenStatus("Il visualizzatore dello schermo non si carica. Ricaricare la pagina.", true);
     return;
   }
   if (!state.selected || keyOf(state.selected) !== keyOf(machine)) return;
