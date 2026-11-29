@@ -51,14 +51,15 @@ Statuses used, and nothing else:
 | Agent-desktop in a real Ubuntu VM, SMBIOS in clones, guest port through the firewall | PASS (live PVE) | section 14 |
 | Agent-desktop in a real Windows VM | **PENDING** | needs a licensed Windows template |
 
-Release: version 0.1.17, commit `691496c3515a30443696b0f1e9bc9d3b64c6680f`.
-Launcher SHA-256 `c16c3f2b607aa219a68689ccd2dfccfdff3085f3d2fc9446d48c12602e6bf670`.
-Payload SHA-256 `3c92c2bcc69b064ae2331408c20699804033410e444b9262fb0173b065043cda`. Source: `releases/0.1.17/RELEASE.json`.
+Release: version 0.1.18, commit `3c9f0ee9c9c7e8b7173cd690c3986953c8df375b`.
+Launcher SHA-256 `765b5fcead748b3470b6172983522dc032c13a6d4fe946b8e79f140c87f7f8c7`.
+Payload SHA-256 `36d6a7016e53173c079592f032c1d09c46fc83c0ffb07bce86b5a97d1b2eb60c`. Source: `releases/0.1.18/RELEASE.json`.
+0.1.18 adds the Workspace page and the agent chat (section 15).
 **0.1.11 and 0.1.12 cannot install on a real node; 0.1.5 to 0.1.14 cannot run computers on demand on a real node**
 (section 14, findings 2 and 8): do not use them. Upgrade with the same `install` command.
 0.1.11 is the first release whose stack passed the acceptance test and a browser run on real Docker (section 13):
 upstream patches 0002 to 0004, the DNS exception, the backend alias, the console's shell envelope, retried job polls.
-0.1.5 to 0.1.16 are superseded: do not install them. Without `[computers]` in the inventory an install behaves like
+0.1.5 to 0.1.17 are superseded: do not install them. Without `[computers]` in the inventory an install behaves like
 0.1.4 (commit `b1111c49`), apart from the console's picker and the two-hop tunnel.
 Releases 0.1.0 (commit `f414462b`), 0.1.1 (commit `a7ec676e`) and 0.1.2 (commit `fce162f5`) are superseded: the outside
 review found blockers in each. Do not install them.
@@ -82,7 +83,7 @@ TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 
 ## 1. Private installation path - PASS (real services: GitHub API)
 
-Evidence: `docs/evidence/distribution-0.1.17.txt`. The GitHub side is real: public repository, real token and no token, real HTTP
+Evidence: `docs/evidence/distribution-0.1.18.txt`. The GitHub side is real: public repository, real token and no token, real HTTP
 answers. The node is simulated. "Nothing executed" means two things were checked: no banner of the release program in
 the output, and the release folder was never created.
 
@@ -416,7 +417,7 @@ session) and `agent-desktop-click-ubu-1.png` (menu opened by an accessibility cl
 
 Still **PENDING** on a real node: a Windows template and its guest agent (needs a licence), Android and macOS templates.
 
-## 15. Workspace and agent chat (since 0.1.18) - PASS (fixture), real model PENDING
+## 15. Workspace and agent chat (since 0.1.18) - PASS (fixture) and PASS (live PVE), real model PENDING
 
 The Workspace page (`/lab/workspace`) lists the computers, shows the live screen of one and holds a chat. A Claude
 model drives the computer through the computer use toolset of the Claude API (`guest/gateway/palgw/chat.py`).
@@ -431,6 +432,7 @@ model drives the computer through the computer use toolset of the Claude API (`g
 | The chat needs a signed-in operator and the CSRF token; an agent key does not open it; a key of the wrong form is refused | PASS (fixture) | `tests.test_chat.Settings` |
 | **Nuova chat**, **Reset** and **Elimina** forget the conversation of that computer | PASS (fixture) | `tests.test_chat.Run` |
 | The page shows list, screen and chat without sideways scroll at 1440, 1024 and 375 px | PASS (real services: CI) | `tests/ui_real.py` on the real stack; also checked by hand on the dev stack |
+| On the real node: the upgrade builds the console with the locked SDK; the page shows the list, the live screen of a VM and the chat; the console reaches the real Claude API, and the API's refusal of a wrong key is shown to the operator | PASS (live PVE) | `docs/evidence/live-pve-lab-20261129/31-workspace-0.1.18.txt`, `workspace-ubu-3.jpg` |
 | A run with a real Claude model on a real computer | **PENDING** | needs the owner's Anthropic API key |
 
 Limits. The chat works on Proxmox VM computers only, not on container desktops. The conversation is in memory: a

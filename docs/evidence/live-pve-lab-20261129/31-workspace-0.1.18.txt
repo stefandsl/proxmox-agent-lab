@@ -1,0 +1,17 @@
+Workspace and agent chat on the real node, release 0.1.18 (commit 3c9f0ee9c9c7), 29/11.
+
+1. Upgrade from 0.1.17 with the published plan and install commands: INSTALLAZIONE COMPLETATA.
+   The console image was rebuilt on the node with the new hash lock (Anthropic SDK 2.14.0 and its dependencies).
+   /lab/healthz: {"gateway": "ok", "release": "0.1.18+3c9f0ee9c9c7"}
+2. From inside the console container, https://api.anthropic.com/v1/models answers (HTTP 401 without a key):
+   the application VM reaches the model service.
+3. /lab/workspace#computer/ubu-3 as the operator: list (ubu-3, desk-1, desk-2), live screen of VM 9300 through
+   the lab's own VNC path, chat panel "non configurato". No browser console errors. Screenshot: workspace-ubu-3.jpg
+4. With a key of the right form that is not a real key, one chat message on ubu-3:
+     user: prova di collegamento
+     error: La chiave API del modello non è valida. Controllarla nelle impostazioni dell'agente.
+     done
+   So the console on the real node sends the request to the real Claude API and shows its refusal. The key was
+   removed afterwards (configured: false).
+
+Not done: a run with a real model. It needs the owner's Anthropic API key.
