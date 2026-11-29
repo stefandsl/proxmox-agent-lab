@@ -236,6 +236,9 @@ class SimRunner:
     def _cmd_cat(self, state, args, fault):
         if args == ["/proc/sys/net/ipv4/ip_forward"]:
             return Result(0, state.get("ip_forward", "1") + "\n")
+        m = re.fullmatch(r"/proc/sys/net/ipv4/conf/([\w.-]+)/forwarding", args[0]) if len(args) == 1 else None
+        if m:
+            return Result(0, state.get("if_forwarding", {}).get(m.group(1), "0") + "\n")
         return Result(1, "", "cat: not simulated")
 
     def _cmd_test(self, state, args, fault):

@@ -184,6 +184,10 @@ jobs:
           sudo systemctl is-active pal-firewall
           for i in $(seq 1 30); do sudo bash /opt/pal/current/guest/health.sh all && break; sleep 10; done
           sudo bash /opt/pal/current/guest/health.sh all
+          # Desktops the backend recovers after the restart keep their real screen size (patch 0005: the first real
+          # node showed 1280x720 for 1280x800 desktops after a reboot).
+          sudo docker exec pal-gateway-1 python -c "import json; from palgw import acceptance; print(json.dumps(acceptance.upstream('/api/desktop/list')))" | tee /tmp/recovered.json
+          python3 -c "import json; r = [d.get('resolution') for d in json.load(open('/tmp/recovered.json'))]; print('recovered', r); assert r and set(r) == {'1280x800'}, r"
           sudo bash /opt/pal/current/guest/firewall.sh --show | grep 'PAL-CONSOLE' >/dev/null
           # A resolver on a private address is reachable on port 53 only (and nothing else of that address is).
           # (iptables -S orders the fields its own way: match each part, not one fixed string.)

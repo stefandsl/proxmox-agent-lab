@@ -63,6 +63,11 @@ def run(page, errors):
              return { w: c.width, h: c.height, lit: lit }; }""")
     assert painted["w"] >= 800 and painted["lit"] > 200, "the screen stream did not paint: %r" % painted
     view.screenshot(path=os.path.join(OUT, "ui-5-desktop-open.png"))
+    # The viewer fits a 1024 px window: no sideways scroll (the first real node showed 24 px of overflow).
+    view.set_viewport_size({"width": 1024, "height": 768})
+    time.sleep(1)
+    widths = view.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth]")
+    assert widths[0] <= widths[1], "the viewer scrolls sideways at 1024 px: %r" % widths
     view.close()
 
     page.click("[data-desktop='%s'] button.danger >> text=Elimina" % DESK)

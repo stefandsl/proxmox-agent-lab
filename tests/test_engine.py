@@ -885,6 +885,30 @@ class LiveRunnerMatchesSimulator(unittest.TestCase):
         self.assertEqual(missing, [], "members the simulator has and the real runner lacks")
 
 
+class ForwardingWarning(unittest.TestCase):
+    """W_NO_FORWARDING must follow what the kernel really forwards: the managed bridge turns on forwarding for the
+    lab bridge and its uplink only, and the global ip_forward stays 0 (a false warning on the first real node)."""
+
+    def setUp(self):
+        self.lab = Lab()
+        self.addCleanup(self.lab.close)
+
+    def plan(self, **state):
+        self.lab.edit(lambda s: s.update(state))
+        code, text = self.lab.run("plan")
+        self.assertEqual(code, 0, text)
+        return text
+
+    def test_global_switch_off_and_no_interface_forwarding_warns(self):
+        self.assertIn("W_NO_FORWARDING", self.plan(ip_forward="0"))
+
+    def test_forwarding_on_the_lab_bridge_and_its_uplink_does_not_warn(self):
+        self.assertNotIn("W_NO_FORWARDING", self.plan(ip_forward="0", if_forwarding={"vmbr1": "1", "vmbr0": "1"}))
+
+    def test_forwarding_on_the_lab_bridge_alone_still_warns(self):
+        self.assertIn("W_NO_FORWARDING", self.plan(ip_forward="0", if_forwarding={"vmbr1": "1"}))
+
+
 class RehearsalDownloads(unittest.TestCase):
     """A rehearsal on a real node fetches the real public files, inside the simulation folder only."""
 

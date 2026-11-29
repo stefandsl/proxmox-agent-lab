@@ -109,6 +109,14 @@ def _context(args, need_lock_file=False):
 def _facts(pve, inv, runner):
     facts = preflight.collect_facts(pve, inv, True)
     facts["ip_forward"] = runner.run(["cat", "/proc/sys/net/ipv4/ip_forward"]).out.strip()
+    if facts["ip_forward"] == "0":
+        # The managed bridge turns on forwarding for its two interfaces only, not the global switch. Lab traffic is
+        # then forwarded although ip_forward reads 0 (a false W_NO_FORWARDING on the first real node).
+        uplink = inv["network"].get("uplink") or inv["target"]["management_bridge"]
+        per_if = [runner.run(["cat", "/proc/sys/net/ipv4/conf/%s/forwarding" % name]).out.strip()
+                  for name in (inv["network"]["bridge"], uplink)]
+        if per_if == ["1", "1"]:
+            facts["ip_forward"] = "1"
     return facts
 
 

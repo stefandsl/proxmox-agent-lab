@@ -721,6 +721,16 @@ class AcceptanceScript(Base):
         self.assertEqual(self.stack.fake.desktops, {}, "no leftover desktop")
         self.assertEqual(self.stack.gateway.store.exports(), [], "no leftover export")
 
+    def test_too_few_free_slots_stops_before_creating_anything(self):
+        for name in ("busy-1", "busy-2"):
+            self.stack.fake.desktops[name] = dict({"state": "running", "label": "", "created_at": 0, "home": {}},
+                                                  **self.stack.fake.fresh_container())
+        code, text = self.run_acceptance()
+        self.assertEqual(code, 1, text)
+        self.assertIn("PAL_ACCEPT setup.capacity FAIL the test needs 2 free desktop slots; 2 of 3 are running", text)
+        self.assertNotIn("setup.create", text)
+        self.assertEqual(sorted(self.stack.fake.desktops), ["busy-1", "busy-2"], "nothing created")
+
     def test_scope_check_fails_when_the_policy_is_removed(self):
         original = policy.check_payload
         policy.check_payload = lambda desktop_id, payload: (True, [])

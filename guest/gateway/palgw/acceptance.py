@@ -157,6 +157,16 @@ def main():
     cookie = {"Cookie": "%s=%s" % (admin.COOKIE, op.token)}
     created = []
     try:
+        # Two disposable desktops need two free slots. Say so before creating anything (the first real node failed
+        # halfway, with one disposable desktop already made, while desk-1 and desk-2 were running).
+        status, overview = op.call("GET", "/lab/api/overview")
+        if status == 200:
+            running = [d["id"] for d in overview.get("desktops", []) if d.get("state") in ("running", "paused", "starting")]
+            limit = int(overview.get("limits", {}).get("max_desktops", 0))
+            if limit and limit - len(running) < 2:
+                record("setup.capacity", False, "the test needs 2 free desktop slots; %d of %d are running (%s). Stop one "
+                       "in the dashboard (Arresta) and run it again." % (len(running), limit, ", ".join(running)))
+                return finish()
         keys = {}
         for desk in (desk_a, desk_b):
             status, job = op.call("POST", "/lab/api/desktops", {"id": desk, "label": "acceptance, disposable"})
