@@ -100,7 +100,11 @@ def main():
         browser = pw.chromium.launch()
         page = browser.new_page(viewport={"width": 1280, "height": 860})
         errors, answers = [], []
-        page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+        # The upstream viewer inside the workspace frame runs noVNC, which writes this one line on every page opened
+        # over plain HTTP at an address that is not localhost (this runner). The screen still paints (checked above
+        # and by the canvas wait). An operator's browser reaches the lab on localhost through the tunnel, or on TLS.
+        known = "noVNC requires a secure context (TLS)"
+        page.on("console", lambda m: errors.append(m.text) if m.type == "error" and known not in m.text else None)
         page.on("response", lambda r: answers.append("%s %s" % (r.status, r.url.split("?")[0].replace(URL, "")))
                 if "/lab/api/" in r.url else None)
         try:
