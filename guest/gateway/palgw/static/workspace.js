@@ -50,7 +50,7 @@ const isComputer = (machine) => machine && machine.kind === "computer";
 function readMachines(overview) {
   const computers = ((overview.computers || {}).items || []).map((c) => ({
     kind: "computer", id: c.id, state: c.state, known: c.known,
-    detail: (c.type_label || "Computer") + " - VM Proxmox" + (c.vmid ? " " + c.vmid : ""),
+    detail: (c.type_label || "Computer") + ", VM Proxmox" + (c.vmid ? " " + c.vmid : ""),
   }));
   const desktops = (overview.desktops || []).map((d) => ({
     kind: "desktop", id: d.id, state: d.state, known: true, detail: "Desktop leggero in container",
@@ -65,11 +65,9 @@ function renderList() {
     const current = state.selected && keyOf(state.selected) === keyOf(machine);
     return el("li", {}, [
       el("a", { class: "ws-item" + (current ? " current" : ""), href: "#" + keyOf(machine), "aria-current": current ? "page" : null }, [
-        el("span", { class: "ws-dot " + machine.state, title: STATE_LABEL[machine.state] || machine.state }),
-        el("span", { class: "ws-item-text" }, [
-          el("span", { class: "mono ws-item-name", text: machine.id }),
-          el("span", { class: "muted small ws-item-detail", text: machine.detail }),
-        ]),
+        el("span", { class: "mono ws-item-name", text: machine.id }),
+        el("span", { class: "pill " + machine.state, text: STATE_LABEL[machine.state] || machine.state }),
+        el("span", { class: "muted small ws-item-detail", text: machine.detail }),
       ]),
     ]);
   }));
@@ -93,7 +91,7 @@ function renderBar() {
     const running = machine.state === "running";
     power.textContent = running ? "Spegni" : "Accendi";
     power.title = state.lifecycle[running ? "stop" : "start"] || "";
-    power.className = running ? "" : "primary";
+    power.className = running ? "" : "strong";
   }
   const full = $("ws-full");
   full.hidden = !machine || machine.state !== "running";
@@ -155,7 +153,7 @@ async function showScreen() {
   const rfb = new RFB(screen, scheme + window.location.host + grant.socket, {
     credentials: { password: grant.password }, wsProtocols: ["binary"], shared: true,
   });
-  rfb.background = "#0d1217";
+  rfb.background = getComputedStyle(document.documentElement).getPropertyValue("--screen").trim();
   rfb.scaleViewport = true;
   rfb.resizeSession = false;
   rfb.focusOnClick = true;
@@ -184,7 +182,7 @@ function describe(event) {
     case "middle_click": return "Clic centrale" + at(input.coordinate);
     case "double_click": return "Doppio clic" + at(input.coordinate);
     case "triple_click": return "Triplo clic" + at(input.coordinate);
-    case "left_click_drag": return "Trascina" + at(input.start_coordinate) + " ->" + at(input.coordinate);
+    case "left_click_drag": return "Trascina da" + at(input.start_coordinate) + " a" + at(input.coordinate);
     case "mouse_move": return "Sposta il mouse" + at(input.coordinate);
     case "scroll": return "Scorre " + (input.scroll_direction === "up" ? "su" : "giù") + " di " + input.scroll_amount;
     case "type": return "Scrive: " + String(input.text || "");
@@ -339,7 +337,7 @@ async function refresh() {
   try {
     const overview = await api("GET", "/lab/api/overview");
     state.machines = readMachines(overview);
-    $("ws-context").textContent = [overview.node && ("Nodo " + overview.node), overview.deployment && ("installazione " + overview.deployment)].filter(Boolean).join(" - ");
+    $("ws-context").textContent = [overview.node && ("Nodo " + overview.node), overview.deployment && ("installazione " + overview.deployment)].filter(Boolean).join(", ");
     pick();
   } catch (err) {
     screenStatus(err.message, false);

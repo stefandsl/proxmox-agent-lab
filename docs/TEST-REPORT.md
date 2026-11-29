@@ -438,3 +438,9 @@ model drives the computer through the computer use toolset of the Claude API (`g
 Limits. The chat works on Proxmox VM computers only, not on container desktops. The conversation is in memory: a
 restart of the console ends it. The model has the screen tools of one computer and nothing else (no `shell`, no power).
 Screenshots and chat text go to the Anthropic API: the page and the guide say so.
+
+Look of the console (since 0.1.19). The stylesheet was restyled by hand after the rules of the Hallmark design skill
+for app screens (theme Console): every colour and face is a token, hairline panels with no shadow, one filled button
+on a page, state as a word in a chip, figures as label and value pairs, no tracked capitals. The skill was read only:
+it was not installed and its scripts (the `sloplint` linter too) were not run, because the pre-install scan rated the
+package CRITICAL. Checked by hand on the dev stack in light and dark at 1440, 1024 and 375 px.

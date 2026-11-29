@@ -88,10 +88,10 @@
       d.resolution ? el("span", { class: "tag", text: d.resolution }) : null,
     ]);
     const actions = el("div", { class: "actions" }, [
-      el("a", { class: "button primary grow", href: "/lab/view/" + d.id, target: "_blank", rel: "noopener", text: "Apri",
+      el("a", { class: "button strong grow", href: "/lab/view/" + d.id, target: "_blank", rel: "noopener", text: "Apri",
                 "aria-disabled": running ? null : "true", hidden: !running }),
       running ? el("button", { type: "button", text: "Arresta", title: state.overview.lifecycle.stop, onclick: function () { simple(d.id, "stop", this); } }) : null,
-      stopped ? el("button", { type: "button", class: "primary grow", text: "Avvia", title: state.overview.lifecycle.start, onclick: function () { simple(d.id, "start", this); } }) : null,
+      stopped ? el("button", { type: "button", class: "strong grow", text: "Avvia", title: state.overview.lifecycle.start, onclick: function () { simple(d.id, "start", this); } }) : null,
       el("button", { type: "button", text: "Accesso agente", onclick: function () { openKey(d); } }),
       running ? el("button", { type: "button", text: "Esporta", title: state.overview.lifecycle.export, onclick: function () { simple(d.id, "export", this); } }) : null,
       el("button", { type: "button", class: "danger", text: "Reset", title: state.overview.lifecycle.reset, disabled: !(running || stopped), onclick: function () { openConfirm("reset", d); } }),
@@ -127,22 +127,22 @@
     ]);
     const what = c.vmid ? "VM Proxmox " + c.vmid + " (QEMU)" : "VM Proxmox";
     const kind = el("div", { class: "kind" }, [
-      el("span", {}, [el("strong", { text: c.type_label || c.type }), " · " + what + (c.template_vmid ? ", clone del template " + c.template_vmid : "") + "."]),
+      el("span", {}, [el("strong", { text: c.type_label || c.type }), ", " + what + (c.template_vmid ? ", clone del template " + c.template_vmid : "") + "."]),
     ]);
     const sizes = [c.cores ? c.cores + " CPU" : null, c.memory_mb ? gb(c.memory_mb) + " RAM" : null, c.disk_gb ? c.disk_gb + " GB disco" : null].filter(Boolean);
     const meta = el("div", { class: "actions" }, [
       c.has_agent_key ? el("span", { class: "tag", text: "Agente dedicato" }) : el("span", { class: "tag warn", text: "Nessuna chiave agente" }),
-      sizes.length ? el("span", { class: "tag", text: sizes.join(" · ") }) : null,
+      sizes.length ? el("span", { class: "tag", text: sizes.join(", ") }) : null,
       c.known ? null : el("span", { class: "tag warn", text: "Non registrato nella dashboard" }),
       running ? (c.app_tools
-        ? el("span", { class: "tag ok", text: "Strumenti app attivi", title: "Agente ospite collegato" + (c.guest && c.guest.agent_desktop ? " · " + c.guest.agent_desktop : "") })
+        ? el("span", { class: "tag ok", text: "Strumenti app attivi", title: "Agente ospite collegato" + (c.guest && c.guest.agent_desktop ? ", " + c.guest.agent_desktop : "") })
         : el("span", { class: "tag", text: "Solo schermo", title: "L'agente ospite non è collegato: funzionano screenshot, mouse e tastiera" })) : null,
     ]);
     const life = state.overview.computers.lifecycle || {};
     const actions = el("div", { class: "actions" }, [
-      running ? el("a", { class: "button primary grow", href: "/lab/computer/" + c.id, target: "_blank", rel: "noopener", text: "Apri" }) : null,
+      running ? el("a", { class: "button strong grow", href: "/lab/computer/" + c.id, target: "_blank", rel: "noopener", text: "Apri" }) : null,
       running ? el("button", { type: "button", text: "Spegni", title: life.stop, onclick: function () { simpleComputer(c.id, "stop", this); } }) : null,
-      stopped ? el("button", { type: "button", class: "primary grow", text: "Accendi", title: life.start, onclick: function () { simpleComputer(c.id, "start", this); } }) : null,
+      stopped ? el("button", { type: "button", class: "strong grow", text: "Accendi", title: life.start, onclick: function () { simpleComputer(c.id, "start", this); } }) : null,
       c.known ? el("button", { type: "button", text: "Accesso agente", onclick: function () { openKey({ kind: "computer", id: c.id, has_agent_key: c.has_agent_key }); } }) : null,
       c.known ? el("button", { type: "button", class: "danger", text: "Reset", title: life.reset, onclick: function () { openConfirm("reset", { id: c.id, state: c.state }, "computer"); } }) : null,
       c.known ? el("button", { type: "button", class: "danger", text: "Elimina", title: life.destroy, onclick: function () { openConfirm("destroy", { id: c.id, state: c.state }, "computer"); } }) : null,
@@ -151,10 +151,11 @@
     return el("article", { class: "card", "data-computer": c.id, "data-state": c.state }, [thumb, body]);
   }
 
-  function quotaText(q) {
-    if (!q || !q.memory_mb) return "";
-    return "Computer " + q.computers.used + " su " + q.computers.max + " · CPU " + q.cores.used + " su " + q.cores.max
-      + " · RAM " + gb(q.memory_mb.used) + " su " + gb(q.memory_mb.max) + " · disco " + q.disk_gb.used + " su " + q.disk_gb.max + " GB";
+  // The figures of the lab as label and value pairs: what is in use and the limit.
+  function quotaRows(q) {
+    if (!q || !q.memory_mb) return [];
+    return [["Computer", q.computers.used + " su " + q.computers.max], ["CPU", q.cores.used + " su " + q.cores.max],
+            ["RAM", gb(q.memory_mb.used) + " su " + gb(q.memory_mb.max)], ["Disco", q.disk_gb.used + " su " + q.disk_gb.max + " GB"]];
   }
 
   function fits(t, q) {
@@ -169,10 +170,10 @@
   function renderTypes() {
     const o = state.overview;
     const c = o.computers || { enabled: false };
-    const options = [{ id: "container", label: "Desktop Linux leggero", detail: "Container Docker nella VM " + o.host_vm + " · " + o.limits.desktop_memory_mb + " MB RAM. Pronto in circa un minuto.", reason: "" }];
+    const options = [{ id: "container", label: "Desktop Linux leggero", detail: "Container Docker nella VM " + o.host_vm + ", " + o.limits.desktop_memory_mb + " MB RAM. Pronto in circa un minuto.", reason: "" }];
     if (c.enabled && c.ok) {
       c.catalog.forEach(function (t) {
-        options.push({ id: t.id, label: t.label, detail: "VM Proxmox · " + t.cores + " CPU · " + gb(t.memory_mb) + " RAM · " + t.disk_gb + " GB disco",
+        options.push({ id: t.id, label: t.label, detail: "VM Proxmox, " + t.cores + " CPU, " + gb(t.memory_mb) + " RAM, " + t.disk_gb + " GB disco",
                        reason: t.available ? fits(t, c.quota) : (t.reason || "Non disponibile.") });
       });
     }
@@ -199,15 +200,18 @@
 
   function render() {
     const o = state.overview;
-    $("context").textContent = o.node ? "Nodo " + o.node + " · installazione " + o.deployment : "";
+    $("context").textContent = o.node ? "Nodo " + o.node + ", installazione " + o.deployment : "";
     $("release").textContent = "Rilascio " + o.release;
     const error = $("backend-error");
     error.hidden = o.backend_ok;
     error.textContent = o.backend_ok ? "" : "Il backend dei desktop non risponde: " + o.backend_error + ". Eseguire 'diagnose' dal nodo.";
     const active = o.desktops.filter(function (d) { return d.state === "running" || d.state === "starting" || d.state === "paused"; }).length;
     const machines = o.computers || { enabled: false };
-    $("desktops-sub").textContent = "Desktop leggeri: " + active + " attivi su " + o.limits.max_desktops + " · " + o.limits.desktop_memory_mb + " MB di RAM per desktop"
-      + (machines.enabled ? (machines.ok ? " · " + quotaText(machines.quota) : " · controller del nodo non raggiungibile") : "");
+    const figures = [["Desktop leggeri", active + " su " + o.limits.max_desktops], ["RAM per desktop", o.limits.desktop_memory_mb + " MB"]]
+      .concat(machines.enabled ? (machines.ok ? quotaRows(machines.quota) : [["Controller del nodo", "non raggiungibile"]]) : []);
+    $("desktops-sub").replaceChildren.apply($("desktops-sub"), figures.map(function (row) {
+      return el("div", {}, [el("dt", { text: row[0] }), el("dd", { text: row[1] })]);
+    }));
     $("open-create").disabled = !o.backend_ok;
 
     const grid = $("desktops");
@@ -243,7 +247,7 @@
       return el("tr", {}, [
         el("td", { class: "mono", text: item.name }),
         el("td", { class: "mono", text: item.desktop_id }),
-        el("td", { text: formatDate(item.created) + (item.note ? " · " + item.note : "") }),
+        el("td", { text: formatDate(item.created) + (item.note ? ", " + item.note : "") }),
         el("td", { text: formatSize(item.bytes) }),
         el("td", { class: "right" }, [
           el("a", { class: "button", href: "/lab/api/exports/" + encodeURIComponent(item.name), text: "Scarica" }),

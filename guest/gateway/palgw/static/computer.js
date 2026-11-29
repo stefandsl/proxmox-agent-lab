@@ -27,7 +27,7 @@ async function connect() {
   rfb = new RFB(screen, scheme + window.location.host + grant.socket, {
     credentials: { password: grant.password }, wsProtocols: ["binary"], shared: true,
   });
-  rfb.background = "#0d1217";
+  rfb.background = getComputedStyle(document.documentElement).getPropertyValue("--screen").trim();
   rfb.scaleViewport = true;
   rfb.resizeSession = false;
   rfb.focusOnClick = true;

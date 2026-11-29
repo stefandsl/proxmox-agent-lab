@@ -14,7 +14,7 @@
     </div>
     <span class="context" id="context"></span>
     <span class="spacer"></span>
-    <a class="button primary" href="/lab/workspace">Workspace</a>
+    <a class="button" href="/lab/workspace">Workspace</a>
     <div class="user">
       <span class="muted small" id="whoami"></span>
       <button class="quiet" id="open-password" type="button">Password</button>
@@ -29,11 +29,14 @@
       <div class="section-head">
         <div>
           <h2 id="desktops-title">Desktop e computer</h2>
-          <p class="muted small" id="desktops-sub"></p>
+          <dl class="quota" id="desktops-sub" aria-label="Risorse del lab"></dl>
         </div>
         <button class="primary" id="open-create" type="button">Nuovo computer</button>
       </div>
-      <div class="grid" id="desktops" aria-live="polite"></div>
+      <div class="grid" id="desktops" aria-live="polite">
+        <div class="card skeleton" aria-hidden="true"></div>
+        <div class="card skeleton" aria-hidden="true"></div>
+      </div>
     </section>
 
     <section aria-labelledby="vms-title">
@@ -89,7 +92,7 @@
     </details>
   </main>
 
-  <footer><span id="release"></span> · <a href="/index.html" target="_blank" rel="noopener">Dashboard avanzata (Screenbox)</a></footer>
+  <footer><span id="release"></span> <a href="/index.html" target="_blank" rel="noopener">Dashboard avanzata (Screenbox)</a></footer>
 
   <dialog id="dlg-create" aria-labelledby="create-title">
     <form method="dialog" id="create-form" novalidate>
