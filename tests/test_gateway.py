@@ -33,6 +33,7 @@ except ImportError:  # pragma: no cover
 import fake_screenbox  # noqa: E402
 from mcpclient import McpClient, McpError  # noqa: E402
 from palgw import acceptance, admin, policy  # noqa: E402
+from palgw.keys import GATEWAY_KEY  # noqa: E402
 from palgw.app import COOKIE, Config, create_app  # noqa: E402
 from palgw.store import Store  # noqa: E402
 
@@ -118,7 +119,7 @@ class Stack:
         self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
         self.thread.start()
         self.fake_app = fake_screenbox.create_app(TOKEN, max_desktops)
-        self.fake = self.fake_app["fake"]
+        self.fake = self.fake_app[fake_screenbox.FAKE_KEY]
         self.fake.create_delay = 0.05
         self.fake_runner, self.fake_port = self._serve(self.fake_app)
         with open(os.path.join(self.dir, "inventory.json"), "w") as fh:
@@ -152,7 +153,7 @@ class Stack:
         self.gw_app = create_app(self.config())
         self.gw_runner, self.gw_port = self._serve(self.gw_app)
         self.base = "http://127.0.0.1:%d" % self.gw_port
-        self.gateway = self.gw_app["gateway"]
+        self.gateway = self.gw_app[GATEWAY_KEY]
 
     def stop_gateway(self):
         self._run(self.gw_runner.cleanup())
@@ -773,7 +774,6 @@ class AcceptanceScript(Base):
             if request.path == "/api/input":
                 return await swallow(request)
             return await original(request)
-        self.stack.fake_app["swallow_input"] = True
         self.stack.fake.swallow_input = True
         code, text = self.run_acceptance()
         self.assertEqual(code, 1, text)

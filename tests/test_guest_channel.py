@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(REPO, "tests"))
 import test_computers_console as tcc  # noqa: E402  (skips when aiohttp is missing)
 import test_gateway as tg  # noqa: E402
 from palgw.guest import create_guest_app  # noqa: E402
+from palgw.keys import COMPUTERS_KEY  # noqa: E402
 
 LINUX_AGENT = os.path.join(REPO, "guest-tools", "linux", "pal-guest.py")
 WINDOWS_AGENT = os.path.join(REPO, "guest-tools", "windows", "pal-guest.ps1")
@@ -46,7 +47,7 @@ class GuestStack(tcc.ComputerStack):
 
     def start_gateway(self):
         tcc.ComputerStack.start_gateway(self)
-        hub = self.gw_app["computers"].hub
+        hub = self.gw_app[COMPUTERS_KEY].hub
         self.guest_app = create_guest_app(hub)
 
         async def go():
@@ -88,7 +89,7 @@ class Base(unittest.TestCase):
         self.addCleanup(self.stack.close)
         self.browser = self.stack.operator()
         self.ctl = self.stack.ctl
-        self.hub = self.stack.gw_app["computers"].hub
+        self.hub = self.stack.gw_app[COMPUTERS_KEY].hub
         self.procs = []
         self.addCleanup(self._stop_agents)
 

@@ -14,6 +14,8 @@ import time
 
 from aiohttp import WSMsgType, web
 
+FAKE_KEY = web.AppKey("fake")
+
 STAGES = ["Controllo capacità", "Clonazione del template", "Controllo della rete", "Accensione"]
 
 
@@ -85,7 +87,7 @@ class FakeController:
 def create_app(secret):
     fake = FakeController(secret)
     app = web.Application()
-    app["fake"] = fake
+    app[FAKE_KEY] = fake
 
     @web.middleware
     async def signed(request, handler):

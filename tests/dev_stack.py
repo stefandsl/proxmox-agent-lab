@@ -43,7 +43,7 @@ async def main(port):
             {"vmid": 9190, "name": "pal-diag", "role": "diagnostic", "ip": "10.77.0.90", "resource_type": "proxmox-vm"}]}, fh)
     Store(os.path.join(data, "pal", "gateway.db")).set_password(DEV_USER, DEV_INITIAL_PASSWORD, must_change=True)
     fake_app = fake_screenbox.create_app(TOKEN, 3)
-    fake_app["fake"].create_delay = 2.5
+    fake_app[fake_screenbox.FAKE_KEY].create_delay = 2.5
     upstream = "http://127.0.0.1:%d" % (port + 1)
     gateway = create_app(Config({"PAL_DATA": os.path.join(data, "pal"), "PAL_UPSTREAM_API": upstream, "PAL_UPSTREAM_DASH": upstream,
                                  "SCREENBOX_API_TOKEN": TOKEN, "PAL_INVENTORY": os.path.join(data, "inventory.json"),
@@ -53,8 +53,8 @@ async def main(port):
     screen.host = "127.0.0.1"
     await screen.start()
     ctl_app = fake_controller.create_app(CONTROLLER_SECRET)
-    ctl_app["fake"].rfb_port = screen.port
-    ctl_app["fake"].limits = {"computers": 3, "cores": 12, "memory_mb": 24576, "disk_gb": 300}
+    ctl_app[fake_controller.FAKE_KEY].rfb_port = screen.port
+    ctl_app[fake_controller.FAKE_KEY].limits = {"computers": 3, "cores": 12, "memory_mb": 24576, "disk_gb": 300}
     for app, listen in ((fake_app, port + 1), (ctl_app, port + 2), (gateway, port)):
         runner = web.AppRunner(app, access_log=None)
         await runner.setup()

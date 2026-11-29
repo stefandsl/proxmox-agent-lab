@@ -23,7 +23,7 @@ class ComputerStack(tg.Stack):
     def config(self):
         if not hasattr(self, "ctl_port"):
             self.ctl_app = fake_controller.create_app(SECRET)
-            self.ctl = self.ctl_app["fake"]
+            self.ctl = self.ctl_app[fake_controller.FAKE_KEY]
             self.ctl_runner, self.ctl_port = self._serve(self.ctl_app)
         base = tg.Stack.config(self)
         env = {k: v for k, v in vars(base).items()}

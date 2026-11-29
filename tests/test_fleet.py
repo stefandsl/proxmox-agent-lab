@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(REPO, "tests"))
 
 import test_gateway as tg  # noqa: E402  (skips when aiohttp is missing)
 import test_guest_channel as tgc  # noqa: E402
+from palgw.keys import COMPUTERS_KEY  # noqa: E402
 
 
 class Base(tgc.Base):
@@ -251,7 +252,7 @@ class Mcp(Base):
         from palgw import fleet
 
         async def call_after_revoke():
-            return await fleet._fleet_tool(self.stack.gw_app["computers"], record, "computers_list", {})
+            return await fleet._fleet_tool(self.stack.gw_app[COMPUTERS_KEY], record, "computers_list", {})
         answer = self.stack._run(call_after_revoke())
         self.assertTrue(answer["isError"])
         self.assertIn("revoked", answer["content"][0]["text"])

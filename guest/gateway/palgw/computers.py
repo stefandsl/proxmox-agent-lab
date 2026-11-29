@@ -19,6 +19,7 @@ from aiohttp import WSMsgType, web
 from . import policy, vmagent
 from .controller import Controller, ControllerError
 from .guest import GuestHub
+from .keys import COMPUTERS_KEY, SESSION_KEY
 from .png import downscale_rgb, encode_rgb
 from .rfb import RfbClient, RfbError
 from .vmagent import VmAgent
@@ -318,7 +319,7 @@ class ComputerService:
 
 # ================================================================== handlers
 def svc(request):
-    return request.app["computers"]
+    return request.app[COMPUTERS_KEY]
 
 
 def computer_id_of(request):
@@ -387,7 +388,7 @@ async def api_create(request):
     if error is not None:
         return error
     try:
-        job = s.create(*values, request["session"]["username"])
+        job = s.create(*values, request[SESSION_KEY]["username"])
     except ControllerError as err:
         return json_error(err.status or 409, str(err))
     return web.json_response(job_view(job), status=202)
@@ -396,7 +397,7 @@ async def api_create(request):
 async def api_action(request):
     s = svc(request)
     computer_id, action = known_or_404(request), request.match_info["action"]
-    actor = request["session"]["username"]
+    actor = request[SESSION_KEY]["username"]
     try:
         body = await request.json() if request.can_read_body else {}
     except ValueError:
@@ -443,7 +444,7 @@ async def api_vnc(request):
         grant = await s.ctl.vnc(computer_id)
     except ControllerError as err:
         return json_error(502, str(err))
-    s.g.store.audit(request["session"]["username"], "computer-view", computer_id)
+    s.g.store.audit(request[SESSION_KEY]["username"], "computer-view", computer_id)
     return web.json_response({"socket": "/lab/ws/computer/%s/%s" % (computer_id, grant["session"]),
                               "password": grant.get("password", "")})
 
@@ -454,7 +455,7 @@ async def ws_screen(request):
     s = svc(request)
     computer_id = known_or_404(request)
     session_id = request.match_info["session"]
-    if request.get("session") is None:
+    if request.get(SESSION_KEY) is None:
         return json_error(401, "Accesso richiesto.")
     try:
         upstream = await s.ctl.vnc_socket(computer_id, session_id)
@@ -555,7 +556,7 @@ async def handle_mcp(request, computer_id):
 
 def setup(app, gateway, url, secret, guest_url="", guest_cert="", controller_pin=""):
     service = ComputerService(gateway, url, secret, guest_url, guest_cert, controller_pin)
-    app["computers"] = service
+    app[COMPUTERS_KEY] = service
     r = app.router
     r.add_get("/lab/computer/{id}", page)
     r.add_post("/lab/api/computers", api_create)

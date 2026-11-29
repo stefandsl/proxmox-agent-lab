@@ -18,6 +18,8 @@ import zlib
 
 from aiohttp import WSMsgType, web
 
+FAKE_KEY = web.AppKey("fake")
+
 TOOLS = ["desktop_screenshot", "desktop_look", "desktop_click", "desktop_type", "desktop_key", "desktop_shell", "desktop_batch",
          "desktop_help", "desktop_chrome", "desktop_window", "desktop_file", "desktop_manage", "desktop_debug",
          "desktop_add_knowledge", "desktop_knowledge_search", "desktop_compile_knowledge", "desktop_merge_knowledge",
@@ -446,7 +448,7 @@ c.addEventListener('click',()=>ws.send('click'));
 def create_app(token, max_desktops=3):
     fake = Fake(token, max_desktops)
     app = web.Application()
-    app["fake"] = fake
+    app[FAKE_KEY] = fake
     r = app.router
     r.add_get("/api/health", fake.health)
     r.add_route("*", "/mcp", fake.mcp)

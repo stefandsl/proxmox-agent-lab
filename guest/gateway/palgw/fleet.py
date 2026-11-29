@@ -14,6 +14,7 @@ from aiohttp import web
 
 from . import computers, policy
 from .controller import ControllerError
+from .keys import COMPUTERS_KEY, SESSION_KEY
 
 PROTOCOL_VERSION = "2025-06-18"
 FAIL_WINDOW = 300
@@ -28,7 +29,7 @@ def json_error(status, message):
 
 
 def svc(request):
-    return request.app["computers"]
+    return request.app[COMPUTERS_KEY]
 
 
 def _job_view(job):
@@ -434,7 +435,7 @@ async def keys_create(request):
         return json_error(400, "Dare un nome alla chiave, per esempio il nome dell'agente che la userà.")
     store = svc(request).g.store
     key_id, key = store.new_fleet_key(label)
-    store.audit(request["session"]["username"], "fleet-key-created", key_id, label)
+    store.audit(request[SESSION_KEY]["username"], "fleet-key-created", key_id, label)
     return web.json_response({"id": key_id, "key": key, "label": label})
 
 
@@ -444,7 +445,7 @@ async def keys_revoke(request):
     if not any(k["id"] == key_id for k in store.fleet_keys()):
         return json_error(404, "Chiave non trovata.")
     store.revoke_fleet_key(key_id)
-    store.audit(request["session"]["username"], "fleet-key-revoked", key_id)
+    store.audit(request[SESSION_KEY]["username"], "fleet-key-revoked", key_id)
     return web.json_response({"ok": True})
 
 

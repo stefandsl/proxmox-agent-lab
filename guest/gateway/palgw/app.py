@@ -19,6 +19,7 @@ import aiohttp
 from aiohttp import WSMsgType, web
 
 from . import computers, fleet, policy
+from .keys import COMPUTERS_KEY, GATEWAY_KEY, SESSION_KEY
 from .store import Store
 from .upstream import Upstream, UpstreamError
 
@@ -331,7 +332,7 @@ class Gateway:
 
 # ============================================================== HTTP handlers
 def gw(request):
-    return request.app["gateway"]
+    return request.app[GATEWAY_KEY]
 
 
 def client_ip(request):
@@ -376,7 +377,7 @@ async def guard(request, handler):
         if wants_page:
             raise web.HTTPFound("/lab/login")
         return json_error(401, "Accesso richiesto.")
-    request["session"] = session
+    request[SESSION_KEY] = session
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         if not same_origin(request):
             return json_error(403, "Origine della richiesta non valida.")
@@ -461,7 +462,7 @@ async def api_logout(request):
 async def api_session(request):
     g = gw(request)
     operator = g.store.operator() or {}
-    return web.json_response({"username": request["session"]["username"], "csrf": request["session"]["csrf"],
+    return web.json_response({"username": request[SESSION_KEY]["username"], "csrf": request[SESSION_KEY]["csrf"],
                               "must_change": bool(operator.get("must_change")), "release": g.cfg.release})
 
 
@@ -469,7 +470,7 @@ async def api_password(request):
     g = gw(request)
     body = await request.json()
     current, new = str(body.get("current", "")), str(body.get("new", ""))
-    username = request["session"]["username"]
+    username = request[SESSION_KEY]["username"]
     if len(new) < 12:
         return json_error(400, "La nuova password deve avere almeno 12 caratteri.")
     if new == current:
@@ -512,13 +513,13 @@ async def api_create(request):
     if any(d["id"] == desktop_id for d in await g.up.list()):
         return json_error(409, "Esiste già un desktop con questo nome.")
     stages = ["Controllo capacità", "Creazione del container", "Identità dell'agente", "Avvio dello schermo"]
-    job = g.start_job("create", desktop_id, stages, lambda stage: g.job_create(desktop_id, label, stage), request["session"]["username"])
+    job = g.start_job("create", desktop_id, stages, lambda stage: g.job_create(desktop_id, label, stage), request[SESSION_KEY]["username"])
     return web.json_response(job_view(job), status=202)
 
 
 async def api_job(request):
     if request.app.get("computers") is not None:
-        request.app["computers"].prune_jobs()
+        request.app[COMPUTERS_KEY].prune_jobs()
     job = gw(request).jobs.get(request.match_info["job"])
     if job is None:
         return json_error(404, "Operazione non trovata.")
@@ -528,7 +529,7 @@ async def api_job(request):
 async def api_action(request):
     g = gw(request)
     desktop_id, action = desktop_id_of(request), request.match_info["action"]
-    actor = request["session"]["username"]
+    actor = request[SESSION_KEY]["username"]
     try:
         body = await request.json() if request.can_read_body else {}
     except ValueError:
@@ -600,7 +601,7 @@ async def api_export_delete(request):
     except OSError:
         pass
     g.store.remove_export(name)
-    g.store.audit(request["session"]["username"], "export-deleted", name)
+    g.store.audit(request[SESSION_KEY]["username"], "export-deleted", name)
     return web.json_response({"ok": True})
 
 
@@ -611,7 +612,7 @@ def forward_headers(request):
 
 async def proxy_http(request):
     g = gw(request)
-    if request.get("session") is None:
+    if request.get(SESSION_KEY) is None:
         # Second lock: nothing is ever forwarded with the admin token unless an operator is signed in.
         return json_error(401, "Accesso richiesto.")
     if request.headers.get("Upgrade", "").lower() == "websocket":
@@ -646,7 +647,7 @@ async def _quiet(coro):
 
 async def proxy_ws(request):
     g = gw(request)
-    if request.get("session") is None:
+    if request.get(SESSION_KEY) is None:
         return json_error(401, "Accesso richiesto.")
     if not request.path.startswith(UPSTREAM_WS):
         return json_error(404, "Percorso non disponibile.")
@@ -799,13 +800,13 @@ def _filter_listing(raw, content_type):
 
 # ------------------------------------------------------------------- wiring
 async def on_startup(app):
-    g = app["gateway"]
+    g = app[GATEWAY_KEY]
     g.ensure_upstream_config()
     g._reconcile_task = asyncio.get_event_loop().create_task(g._reconcile_loop())
 
 
 async def on_cleanup(app):
-    g = app["gateway"]
+    g = app[GATEWAY_KEY]
     if g._reconcile_task:
         g._reconcile_task.cancel()
     await g.up.close()
@@ -814,8 +815,8 @@ async def on_cleanup(app):
 def create_app(config=None):
     config = config or Config()
     app = web.Application(middlewares=[headers, guard], client_max_size=MAX_BODY)
-    app["gateway"] = Gateway(config)
-    app["gateway"].computers = computers.setup(app, app["gateway"], config.controller_url, config.controller_secret,
+    app[GATEWAY_KEY] = Gateway(config)
+    app[GATEWAY_KEY].computers = computers.setup(app, app[GATEWAY_KEY], config.controller_url, config.controller_secret,
                                                config.guest_url, guest_cert=config.guest_tls_cert,
                                                controller_pin=config.controller_tls_sha256)
     fleet.setup(app)
@@ -852,8 +853,8 @@ async def serve(config):
     # No handler_cancellation: a caller that hangs up must not stop a password change or a key rotation halfway
     # (review round 3, #13 and #14). Agent calls stop on hang-up through computers.until_disconnect.
     sites = [(web.AppRunner(app, access_log=None), config.listen_port, None)]
-    if config.guest_url and app["computers"].enabled and app["computers"].guest_pin:
-        sites.append((web.AppRunner(create_guest_app(app["computers"].hub), access_log=None), config.guest_port,
+    if config.guest_url and app[COMPUTERS_KEY].enabled and app[COMPUTERS_KEY].guest_pin:
+        sites.append((web.AppRunner(create_guest_app(app[COMPUTERS_KEY].hub), access_log=None), config.guest_port,
                       computers.guest_tls_context(config.guest_tls_cert, config.guest_tls_key)))
     runners = [runner for runner, _, _ in sites]
     try:
