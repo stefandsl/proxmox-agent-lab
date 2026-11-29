@@ -61,7 +61,7 @@ class FrontPages(unittest.TestCase):
 
     def test_no_em_dash(self):
         for name in list(self.pages) + ["README.it.md"]:
-            self.assertNotIn("—", _read(name), name)
+            self.assertNotIn(chr(0x2014), _read(name), name)
 
 
 if __name__ == "__main__":
