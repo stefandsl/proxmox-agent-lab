@@ -48,7 +48,7 @@ jobs:
         run: >-
           python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway
           tests.test_computers tests.test_controller tests.test_controller_guest tests.test_rfb tests.test_computers_console
-          tests.test_computers_chain tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow
+          tests.test_computers_chain tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs
       - name: Engine also runs on the oldest supported Python (Proxmox VE 8 ships 3.11)
         run: |
           sudo apt-get -qq install -y python3.11 >/dev/null 2>&1 || echo "python3.11 not available on this runner: skipped"

@@ -1,5 +1,7 @@
 # proxmox-agent-lab
 
+**English** | [Italiano](README.it.md) | [Română](README.ro.md) | [Русский](README.ru.md) | [日本語](README.ja.md)
+
 Installer for an agent desktop lab on a dedicated Proxmox VE node.
 
 One command, pasted in the root shell of the node, creates a VM with Docker, a desktop runtime and a dashboard.
@@ -55,7 +57,7 @@ A run without questions, with an inventory file, is in the guide (chapter 10). T
 | Lab console | login, "New computer", one agent key per desktop or computer, start, stop, reset, export, delete | inside the application VM, the only published port |
 | Computer on demand (optional) | a real Proxmox VM cloned from a template you prepare: Linux, Windows, Android or macOS | on the Proxmox node, in the lab's own pool |
 
-The desktop runtime is [Screenbox](https://github.com/dklymentiev/screenbox) 0.16.1 at a pinned commit, with one small patch.
+The desktop runtime is [Screenbox](https://github.com/dklymentiev/screenbox) 0.16.1 at a pinned commit, with five small patches (`guest/patches/`).
 The lab console is this project's own code. It stands in front of Screenbox and is the only way in.
 
 **Computers on demand.** With `[computers]` in the inventory, the **New computer** button also offers Proxmox VMs.
@@ -108,7 +110,7 @@ Exit codes: `0` ok, `2` bad input, `3` permission or credential, `4` node not su
 - A live run never switches to simulation by itself. Simulation needs the explicit `--simulate` option.
 - An agent key opens one desktop. The console refuses every tool call that names another desktop.
 - A desktop is built so that it cannot open connections to other desktops, to the backend, to the Docker API or to
-  the lab network. This rule is designed and fixture-tested. It is not yet shown on a real Docker host.
+  the lab network. The acceptance test probes this from inside a desktop: it passed on real Docker (CI) and on the real node.
 
 ## Status of the evidence
 
@@ -145,7 +147,7 @@ Treat the code as reviewed, not as proven.
 ```bash
 python -W error::ResourceWarning -m unittest tests.test_engine tests.test_guided tests.test_gateway tests.test_computers \
   tests.test_controller tests.test_controller_guest tests.test_rfb tests.test_computers_console tests.test_computers_chain \
-  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow
+  tests.test_guest_channel tests.test_fleet tests.test_gateway_image tests.test_nofollow tests.test_docs
 shellcheck -x -S style bootstrap.sh guest/*.sh guest-tools/linux/*.sh tests/test_distribution.sh
 TOKEN_FILE=<file with a read token> bash tests/test_distribution.sh
 ```
@@ -155,11 +157,13 @@ CI (`.github/workflows/ci.yml`) runs on every push to `main` and on pull request
 as root on Linux, and the real stack on Docker with the acceptance test and a browser run.
 
 A release is two steps: `python release/release.py build`, commit and push, then `python release/release.py commands --ref <commit>`.
-The second step writes the commit and the digests into this file, the Italian guide and the checklist. Do not edit those blocks by hand.
+The second step writes the commit and the digests into this file, its translations, the Italian guide and the checklist.
+Do not edit those blocks by hand. `tests.test_docs` checks that every translation keeps the structure of this file.
 
 ## Documents
 
 - [README.it.md](README.it.md): operator guide (Italian)
+- [README.ro.md](README.ro.md), [README.ru.md](README.ru.md), [README.ja.md](README.ja.md): this page in Romanian, Russian and Japanese
 - [docs/LIVE-CHECKLIST.it.md](docs/LIVE-CHECKLIST.it.md): checklist for the first run on the real node (Italian)
 - [docs/TEST-REPORT.md](docs/TEST-REPORT.md): what is proven, at which level, and what is pending
 - [docs/DECISIONS.md](docs/DECISIONS.md): design decisions and the isolation gaps found in the upstream runtime
@@ -171,4 +175,4 @@ The second step writes the commit and the digests into this file, the Italian gu
 [GNU AGPL-3.0](LICENSE). It matches Screenbox, which the lab installs and patches (`guest/patches/`): if you run a
 changed copy for other people over a network, you must offer them its source. Third-party components keep their own
 licenses ([NOTICE.md](NOTICE.md)).
-Screenbox is AGPL-3.0: see [NOTICE.md](NOTICE.md) for how it is used and for the four patches that the installer applies.
+Screenbox is AGPL-3.0: see [NOTICE.md](NOTICE.md) for how it is used and for the five patches that the installer applies.

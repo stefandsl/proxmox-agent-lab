@@ -1,5 +1,7 @@
 # Lab agenti su Proxmox VE - guida dell'operatore
 
+[English](README.md) | **Italiano** | [Română](README.ro.md) | [Русский](README.ru.md) | [日本語](README.ja.md)
+
 Questa guida è per chi installa e gestisce il lab. Non serve conoscere Docker.
 Ogni comando indica **dove** va eseguito e **cosa** deve apparire.
 

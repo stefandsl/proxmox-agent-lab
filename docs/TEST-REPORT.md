@@ -203,13 +203,13 @@ browser. The same steps are in `python -m palgw.acceptance` for the real stack: 
 | Lifecycle, identity and overview tools are refused to agents | PASS (fixture) | `AgentScope` |
 | The admin token and credentials in the URL do not open the agent endpoint | PASS (fixture) | `AgentScope` |
 | The acceptance test fails when: the policy is removed; the Docker API is reachable; the lab cannot be probed; egress is not as configured; operator input does not arrive | PASS (fixture) | `AcceptanceScript`, five negative tests |
-| From inside desktop A, TCP connections fail to: desktop B (4 ports, each address), backend, dashboard, Docker API proxy, console, VM, lab gateway. Outbound Internet as configured | **PENDING** | `isolation.network`, needs real Docker and iptables |
-| Desktop A sees only its own folder of the data volume | **PENDING** | `isolation.volume`, needs Docker 26+ |
+| From inside desktop A, TCP connections fail to: desktop B (4 ports, each address), backend, dashboard, Docker API proxy, console, VM, lab gateway. Outbound Internet as configured | PASS (real services: CI) and PASS (live PVE) | `isolation.network`: CI acceptance step (section 13); 19 probes on the real node, before and after a reboot (`docs/evidence/live-pve-lab-20261129/07-acceptance.txt`, `14-acceptance-after-reboot.txt`) |
+| Desktop A sees only its own folder of the data volume | PASS (real services: CI) and PASS (live PVE) | `isolation.volume`, same runs |
 | The upstream patch applies to the pinned file and refuses any other file | PASS (real tool) | run on the pinned file, the patched file and an altered file |
 
 The isolation of desktops rests on three upstream gaps found by reading the source (`docs/DECISIONS.md`, D2) and on
-fixes that have **never run on a real stack**. Until `isolation.network` and `isolation.volume` pass on real Docker,
-treat desktop isolation as designed, not as shown. The probes cover the listed addresses and ports only.
+the fixes for them. `isolation.network` and `isolation.volume` pass on real Docker in every CI run and passed on the
+real node. The probes cover the listed addresses and ports only: treat the isolation as shown for those, not as proven in general.
 
 ## 7. Startup and recovery - split
 

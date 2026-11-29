@@ -5,7 +5,7 @@
             digest into bootstrap.sh and write releases/<version>/manifest.json.
   commands  After the release commit is pushed: print the exact operator
             commands for that commit and write them into README.it.md,
-            README.md and the live checklist.
+            README.md, its translations and the live checklist.
 """
 
 import argparse
@@ -26,6 +26,30 @@ PAYLOAD_ROOTS = ("pal/", "guest/", "lock/")
 PAYLOAD_FILES = ("VERSION", "LICENSE", "NOTICE.md", "inventory.example.toml")
 TEXT_SUFFIXES = (".py", ".sh", ".yml", ".yaml", ".json", ".toml", ".md", ".txt", ".html", ".css", ".js", ".lock", ".service", ".conf")
 BEGIN, END = "<!-- BEGIN GENERATED COMMANDS -->", "<!-- END GENERATED COMMANDS -->"
+
+# Front pages: file -> (release line, digest line, introduction of the command). The command itself is the same.
+FRONT_PAGES = {
+    "README.md": (
+        "Release **%s**, commit `%s`",
+        "SHA-256 of `bootstrap.sh`: `%s`",
+        "Paste this in the root shell of the node. It downloads the launcher from this public repository (no token),\n"
+        "checks its digest and starts the guided questions. Nothing is created before you approve the plan."),
+    "README.ro.md": (
+        "Versiunea **%s**, commit `%s`",
+        "SHA-256 pentru `bootstrap.sh`: `%s`",
+        "Lipiți comanda în shell-ul root al nodului. Ea descarcă lansatorul din acest depozit public (fără token),\n"
+        "îi verifică amprenta și pornește întrebările ghidate. Nimic nu este creat înainte să aprobați planul."),
+    "README.ru.md": (
+        "Выпуск **%s**, коммит `%s`",
+        "SHA-256 файла `bootstrap.sh`: `%s`",
+        "Вставьте команду в оболочку root на узле. Она скачивает загрузчик из этого открытого репозитория (без токена),\n"
+        "проверяет его хеш и запускает пошаговые вопросы. До утверждения плана ничего не создаётся."),
+    "README.ja.md": (
+        "リリース **%s**、コミット `%s`",
+        "`bootstrap.sh` の SHA-256: `%s`",
+        "このコマンドをノードの root シェルに貼り付けます。公開リポジトリからランチャーを取得し(トークン不要)、\n"
+        "ダイジェストを検証してから、対話形式の質問を開始します。プランを承認するまで、何も作成されません。"),
+}
 
 
 def git(*args):
@@ -206,27 +230,28 @@ def cmd_commands(args):
             with open(readme, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
             print("README.it.md updated.")
-            # The front page of the repository shows the same release: one command, in English.
-            front = os.path.join(REPO, "README.md")
-            if os.path.isfile(front):
+            # The front page of the repository and its translations show the same release: one command.
+            for name, (release_line, digest_line, intro) in FRONT_PAGES.items():
+                front = os.path.join(REPO, name)
+                if not os.path.isfile(front):
+                    continue
                 with open(front, encoding="utf-8") as fh:
                     page = fh.read()
                 if BEGIN in page and END in page:
-                    block_en = "\n".join([
+                    block_front = "\n".join([
                         BEGIN,
-                        "Release **%s**, commit `%s`" % (ver, ref),
+                        release_line % (ver, ref),
                         "",
-                        "SHA-256 of `bootstrap.sh`: `%s`" % launcher,
+                        digest_line % launcher,
                         "",
-                        "Paste this in the root shell of the node. It downloads the launcher from this public repository (no token),",
-                        "checks its digest and starts the guided questions. Nothing is created before you approve the plan.",
+                        intro,
                         "",
                         "```bash", cmds["guided"], "```",
                         END,
                     ])
                     with open(front, "w", encoding="utf-8", newline="\n") as fh:
-                        fh.write(page[:page.index(BEGIN)] + block_en + page[page.index(END) + len(END):])
-                    print("README.md updated.")
+                        fh.write(page[:page.index(BEGIN)] + block_front + page[page.index(END) + len(END):])
+                    print("%s updated." % name)
             # The live checklist quotes the same command: keep its commit in step with the guide.
             checklist = os.path.join(REPO, "docs", "LIVE-CHECKLIST.it.md")
             if previous and previous.group(1) != ref and os.path.isfile(checklist):
